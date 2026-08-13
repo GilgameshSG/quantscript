@@ -31,7 +31,7 @@
     "@quantscript/journal": "*",
     "@quantscript/sim-broker": "*",
     "@quantscript/ta": "*",
-    "chevrotain": "^11.0.3"
+    "chevrotain": "^13.2.0"
   },
   "devDependencies": {
     "@types/node": "^25.9.3",
