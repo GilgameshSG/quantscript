@@ -195,6 +195,10 @@ node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/simple-example_a3f7
 Run it with no arguments to target the latest journal in
 `mybacktests/qs/runs/`, or `--prefix <name>` to match by strategy name.
 
+## Contributing
+
+Bug reports, feedback and feature suggestions are welcome through GitHub Issues. QuantScript is currently not accepting external pull requests.
+
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE). Copyright 2025-2026 Gilgamesh Pte. Ltd. See [NOTICE](NOTICE).
