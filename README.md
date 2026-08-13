@@ -27,6 +27,11 @@ npm test
 ```
 
 
+## Using QuantScript with Agentic IDE
+
+QuantScript has been designed from the ground up for agentic workflows. For the best development experience, we recommend using QuantScript with your preferred agentic IDE.
+
+
 ## Packages
 
 | Package | Role |
@@ -61,7 +66,7 @@ node packages/lang/dist/cli/index.js run1 path/to/strategy.qs --file path/to/dat
 Candle data is declared inside the strategy:
 
 ```
-candles(adapter: "parquet", symbol: "BTCUSD", resolution_type: "5m");
+candles(adapter: "parquet", symbol: "XAUUSD", resolution_type: "15m");
 ```
 
 and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.parquet` (or `.csv`). See `examples/` for a minimal end-to-end strategy.
@@ -71,9 +76,9 @@ and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIME
 ```javascript
 mode(mode_type: "backtest", script_name: "BasicMeanReversion");
 broker(adapter: "sim", config: { initial_capital: 100000, spread: 25, candle_price: "mid" });
-candles(adapter: "csv", file: "./BTCUSD_1h.csv");
+candles(adapter: "parquet", symbol: "XAUUSD", resolution_type: "15m");
 
-const sym = "BTCUSD";
+const sym = "XAUUSD";
 
 event.onCandle((candle) => {
   let rsi = ta.rsi(close, 14);
