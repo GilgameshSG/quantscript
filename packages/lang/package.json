@@ -1,6 +1,6 @@
 {
   "name": "@quantscript/lang",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "QuantScript language core — lexer, parser, interpreter, and backtest engine",
   "type": "module",
   "main": "./dist/index.js",
@@ -13,7 +13,7 @@
     }
   },
   "bin": {
-    "quantscript": "./dist/cli/index.js"
+    "quantscript": "dist/cli/index.js"
   },
   "files": [
     "dist"
