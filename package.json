@@ -1,0 +1,39 @@
+{
+  "name": "quantscript",
+  "private": true,
+  "version": "0.1.0",
+  "description": "QuantScript — open-source scripting language for quantitative trading. Write strategies in .qs, backtest against historical data, and deploy live.",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=packages/data && npm run build --workspace=packages/journal && npm run build --workspace=packages/analytics && npm run build --workspace=packages/ta && npm run build --workspace=packages/sim-broker && npm run build --workspace=packages/lang",
+    "test": "npm run test --workspace=packages/data && npm run test --workspace=packages/journal && npm run test --workspace=packages/analytics && npm run test --workspace=packages/ta && npm run test --workspace=packages/sim-broker && npm run test --workspace=packages/lang",
+    "backtest": "node packages/lang/dist/cli/index.js run1"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "Apache-2.0",
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GilgameshSG/quantscript.git"
+  },
+  "homepage": "https://quantscript.com",
+  "bugs": {
+    "url": "https://github.com/GilgameshSG/quantscript/issues"
+  },
+  "keywords": [
+    "quantscript",
+    "trading",
+    "backtest",
+    "pine-script",
+    "forex",
+    "crypto",
+    "quantitative-finance"
+  ]
+}

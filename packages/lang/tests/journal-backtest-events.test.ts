@@ -1,0 +1,166 @@
+// ── Journal coverage for backtest runs ───────────────────────────────────────
+// Verifies that a sim backtest emits the structured event vocabulary
+// (order.submitted / trade.filled / position.closed / run.summary) and that
+// the run.summary payload reconciles with the metrics the console report prints.
+
+import { describe, it, expect } from 'vitest';
+import { parse } from '../src/parser.ts';
+import { QuantScriptInterpreter } from '../src/interpreter.ts';
+import { DataFrame } from '../src/dataframe.ts';
+import type { Candle, CandleSeries } from '../src/types.ts';
+import type { RunEvent } from '../src/journal/types.ts';
+
+function generateBars(count: number): Candle[] {
+  const bars: Candle[] = [];
+  let price = 100;
+  const baseTime = 1700000000;
+  for (let i = 0; i < count; i++) {
+    const open = price;
+    const close = price + 0.5; // steady uptrend so the long trade closes in profit
+    const high = Math.max(open, close) + 0.3;
+    const low = Math.min(open, close) - 0.3;
+    bars.push({ time: baseTime + i * 3600, open, high, low, close, volume: 1000 });
+    price = close;
+  }
+  return bars;
+}
+
+/** Run a script in backtest mode with a buffered journal at the given level. */
+async function runWithJournal(source: string, journalLevel = 'DEBUG', barCount = 20) {
+  const { ast, errors } = parse(source);
+  expect(errors).toHaveLength(0);
+  expect(ast).not.toBeNull();
+
+  const bars = generateBars(barCount);
+  const df = new DataFrame(bars);
+  const interpreter = new QuantScriptInterpreter({
+    log: () => {},
+    isAborted: () => false,
+    journalMode: 'buffer',
+    journal: { level: journalLevel, stdout: false },
+  });
+
+  const series: CandleSeries = {
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    timeframe: '1h',
+    source: 'test',
+    candles: bars,
+    fetchTime: Math.floor(Date.now() / 1000),
+  };
+  interpreter.getFrameModel().setCandles(series);
+
+  await interpreter.executeWithDataFrame(ast!, df, bars);
+
+  const journal = interpreter.getRunJournal();
+  expect(journal).not.toBeNull();
+  const events: RunEvent[] = journal!.lines.map(l => JSON.parse(l) as RunEvent);
+  return { interpreter, events, bars, journal: journal! };
+}
+
+/** Round fractional numbers to 4dp (mirrors the JSONL sink replacer). */
+function round4(v: unknown): unknown {
+  if (typeof v === 'number') {
+    // JSON.stringify serializes non-finite numbers as null
+    if (!Number.isFinite(v)) return null;
+    if (!Number.isInteger(v)) return Math.round(v * 1e4) / 1e4;
+  }
+  if (Array.isArray(v)) return v.map(round4);
+  if (v !== null && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, val]) => [k, round4(val)]));
+  }
+  return v;
+}
+
+const BUY_ONCE_SCRIPT = `
+  mode(mode_type: 'backtest', script_name: 'journal-test');
+  candles(symbol: "TEST", resolution_type: "1h", bars: 20);
+  event.onCandle((frame) => {
+    if (candleIndex == 5) {
+      trade.buy({ symbol: "TEST", qty: 1 });
+    }
+  });
+`;
+
+describe('backtest journal event coverage', () => {
+  it('emits order lifecycle events for a sim entry', async () => {
+    const { events } = await runWithJournal(BUY_ONCE_SCRIPT);
+    const types = events.map(e => e.type);
+
+    expect(types).toContain('trade.requested');
+    expect(types).toContain('order.submitted');
+
+    const submitted = events.find(e => e.type === 'order.submitted')!;
+    expect(submitted.level).toBe('DEBUG');
+    expect(submitted.data.side).toBe('buy');
+    expect(submitted.data.qty).toBe(1);
+    expect(submitted.data.orderType).toBe('market');
+
+    // Entry fill is captured by trade.filled (order.filled removed — sim always fills)
+    const filled = events.find(e => e.type === 'trade.filled');
+    // trade.filled may not exist for a simple buy-and-hold that auto-closes at EOD
+    if (filled) {
+      expect(filled.data.side).toBe('buy');
+      expect(typeof filled.data.price).toBe('number');
+      expect(typeof filled.data.barIndex).toBe('number');
+    }
+  });
+
+  it('emits auto-close events at end of data', async () => {
+    const { events } = await runWithJournal(BUY_ONCE_SCRIPT);
+
+    const warning = events.find(e => e.type === 'broker.warning');
+    expect(warning).toBeDefined();
+    expect(String(warning!.data.message)).toContain('auto-clos');
+
+    const closed = events.filter(e => e.type === 'position.closed');
+    expect(closed).toHaveLength(1);
+    expect(closed[0].data.reason).toBe('end_of_data_auto_close');
+    expect(closed[0].data.side).toBe('buy');
+    expect(closed[0].data.qty).toBe(1);
+    expect(typeof closed[0].data.pnl).toBe('number');
+  });
+
+  it('hides DEBUG order events when the journal level is INFO', async () => {
+    const { events } = await runWithJournal(BUY_ONCE_SCRIPT, 'INFO');
+    const types = events.map(e => e.type);
+
+    expect(types).not.toContain('order.submitted');
+    // DEBUG-level engine events are hidden at INFO; only NOTICE+ survive
+    expect(types).not.toContain('order.submitted');
+    expect(types).toContain('position.closed');
+  });
+});
+
+describe('run.summary', () => {
+  it('reconciles with the trading metrics used by the console report', async () => {
+    const { interpreter, events, bars } = await runWithJournal(BUY_ONCE_SCRIPT);
+    const trading = interpreter.getFrameModel().outputs.trading;
+    expect(trading).toBeDefined();
+
+    const summary = events.find(e => e.type === 'run.summary');
+    expect(summary).toBeDefined();
+    expect(summary!.level).toBe('INFO');
+    expect(summary!.data.metrics).toEqual(round4(trading!.metrics));
+    expect(summary!.data.initialCapital).toBe(trading!.initialCapital);
+    expect(summary!.data.finalEquity).toBe(round4(trading!.finalEquity));
+    expect(summary!.data.symbol).toBe('TEST');
+    expect(summary!.data.timeframe).toBe('1h');
+    expect(summary!.data.barCount).toBe(bars.length);
+    // Dates are ISO strings, not unix seconds
+    expect(summary!.data.startTime).toBe(new Date(bars[0].time * 1000).toISOString());
+    expect(summary!.data.endTime).toBe(new Date(bars[bars.length - 1].time * 1000).toISOString());
+  });
+
+  it('run.summary precedes run.ended, whose tradeCount is the closed-trade count', async () => {
+    const { interpreter, events } = await runWithJournal(BUY_ONCE_SCRIPT);
+    const trading = interpreter.getFrameModel().outputs.trading!;
+
+    const summaryIdx = events.findIndex(e => e.type === 'run.summary');
+    const endedIdx = events.findIndex(e => e.type === 'run.ended');
+    expect(summaryIdx).toBeGreaterThanOrEqual(0);
+    expect(endedIdx).toBeGreaterThan(summaryIdx);
+
+    // Regression: run.ended used to report the chart marker count
+    expect(events[endedIdx].data.tradeCount).toBe(trading.metrics.totalTrades);
+  });
+});

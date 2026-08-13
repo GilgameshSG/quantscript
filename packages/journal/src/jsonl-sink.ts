@@ -1,0 +1,218 @@
+// ── QuantScript — JsonlSink ──────────────────────────────────────────────────
+// Writes RunEvents as JSON Lines (one JSON object per line).
+//
+// Two modes:
+//   - 'file'   (CLI/Node): appends to a .jsonl file on disk via fs
+//   - 'buffer' (Browser/Playground): accumulates lines in memory
+//
+// In both modes, getLines() returns the accumulated lines (useful for testing
+// and for the playground's "Download Journal" / "Copy JSONL" features).
+
+import type { RunEvent, RunSink } from './types.ts';
+
+// ── Options ──────────────────────────────────────────────────────────────────
+
+export interface JsonlSinkOptions {
+  /** Output mode: 'file' writes to disk (Node only), 'buffer' keeps in memory. */
+  mode: 'file' | 'buffer';
+  /** Directory for JSONL files (file mode only). Default: ".qs/runs". */
+  runDir?: string;
+  /** Run identifier, used in the filename. */
+  runId?: string;
+  /** Instrument symbol, used in the filename. */
+  symbol?: string | null;
+  /** Timeframe, used in the filename. */
+  timeframe?: string | null;
+  /** Run start time, used in the filename. Default: now. */
+  startTime?: Date;
+  /**
+   * Override the auto-generated filename (file mode only).
+   * When provided, the timestamp/symbol/timeframe pattern is skipped and this
+   * exact name is used (under `runDir`). Must include the `.jsonl` extension.
+   */
+  filename?: string;
+  /** Optional callback for non-fatal sink warnings (setup/write failures). */
+  warnFn?: (msg: string) => void;
+}
+
+// ── Node fs Resolution ───────────────────────────────────────────────────────
+
+/**
+ * Resolve the Node `fs` module in a way that works in both ESM and CJS.
+ *
+ * `process.getBuiltinModule('node:fs')` (Node >= 22.3) is the primary path —
+ * it is synchronous, ESM-safe, and invisible to bundlers. Older CJS Node
+ * falls back to indirect-eval require. Returns null outside Node (browser).
+ */
+function resolveNodeFs(): typeof import('fs') | null {
+  const isNode = typeof process !== 'undefined' && process.versions?.node != null;
+  if (!isNode) return null;
+
+  // Primary: Node >= 22.3, works in ESM and CJS.
+  try {
+    const getBuiltin = (process as unknown as {
+      getBuiltinModule?: (id: string) => unknown;
+    }).getBuiltinModule;
+    if (typeof getBuiltin === 'function') {
+      const fs = getBuiltin.call(process, 'node:fs');
+      if (fs) return fs as typeof import('fs');
+    }
+  } catch {
+    // fall through to legacy path
+  }
+
+  // Legacy fallback: indirect-eval require (CJS contexts on older Node).
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return (0, eval)('require')('fs') as typeof import('fs');
+  } catch {
+    return null;
+  }
+}
+
+// ── Filename Generation ──────────────────────────────────────────────────────
+
+/**
+ * Make a value safe as a single filename segment. Symbols such as "XAU/USD"
+ * would otherwise inject a path separator and send the write into a
+ * non-existent subdirectory.
+ */
+function sanitizeSegment(value: string): string {
+  return value.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'unknown';
+}
+
+function buildFilename(opts: JsonlSinkOptions): string {
+  const d = opts.startTime ?? new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const timeStr = `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const symbol = sanitizeSegment(opts.symbol ?? 'unknown');
+  const timeframe = sanitizeSegment(opts.timeframe ?? 'na');
+  // Extract mode from runId if possible, otherwise default to 'run'
+  const mode = opts.runId?.includes('_live') ? 'live'
+    : opts.runId?.includes('_paper') ? 'paper'
+    : 'backtest';
+  return `${dateStr}_${timeStr}_${symbol}_${timeframe}_${mode}.jsonl`;
+}
+
+// ── JsonlSink ────────────────────────────────────────────────────────────────
+
+export class JsonlSink implements RunSink {
+  /** Accumulated JSONL lines (always available in both modes). */
+  private buffer: string[] = [];
+
+  /** File path (file mode only). */
+  private filePath: string | null = null;
+
+  /** Whether we're in file mode. */
+  private fileMode: boolean;
+
+  /** fs module reference (file mode only, lazily loaded). */
+  private fs: typeof import('fs') | null = null;
+
+  /** Warning callback for non-fatal sink failures. */
+  private warnFn?: (msg: string) => void;
+
+  /** Whether a write failure warning has already been emitted (warn once). */
+  private writeFailed = false;
+
+  constructor(options: JsonlSinkOptions) {
+    this.fileMode = options.mode === 'file';
+    this.warnFn = options.warnFn;
+
+    if (this.fileMode) {
+      // Build file path
+      const dir = options.runDir ?? '.qs/runs';
+      const filename = options.filename ?? buildFilename(options);
+      this.filePath = `${dir}/${filename}`;
+
+      const isNode = typeof process !== 'undefined' && process.versions?.node != null;
+      this.fs = resolveNodeFs();
+
+      if (this.fs) {
+        try {
+          this.fs.mkdirSync(dir, { recursive: true });
+          // One JsonlSink = one run: start with a fresh file. The .mjs backtests
+          // use a fixed `filename` and rerun against the same path, so appending
+          // would mix stale events from earlier runs into the new journal.
+          this.fs.writeFileSync(this.filePath, '', 'utf-8');
+        } catch (e) {
+          // In Node but cannot create the run dir — fail loud, fall back to buffer.
+          this.warnFn?.(`[journal] Cannot create run dir "${dir}": ${e instanceof Error ? e.message : e} — JSONL kept in memory only`);
+          this.fileMode = false;
+          this.filePath = null;
+          this.fs = null;
+        }
+      } else {
+        // Not in Node (browser) — silent buffer fallback is expected.
+        // In Node with no fs, something is wrong — warn.
+        if (isNode) {
+          this.warnFn?.('[journal] Node fs module unavailable — JSONL kept in memory only');
+        }
+        this.fileMode = false;
+        this.filePath = null;
+      }
+    }
+  }
+
+  // ── RunSink Interface ──────────────────────────────────────────────────
+
+  write(event: RunEvent): void {
+    const line = JSON.stringify(event, (_key, value) => {
+      if (typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value)) {
+        return Math.round(value * 1e4) / 1e4;
+      }
+      return value;
+    });
+    this.buffer.push(line);
+
+    // Write to file if in file mode
+    if (this.fileMode && this.fs && this.filePath) {
+      try {
+        this.fs.appendFileSync(this.filePath, line + '\n', 'utf-8');
+      } catch (e) {
+        // Warn once, then stop attempting per-line writes — the in-memory
+        // buffer still retains all events for post-run access.
+        if (!this.writeFailed) {
+          this.writeFailed = true;
+          this.warnFn?.(`[journal] JSONL write failed for "${this.filePath}": ${e instanceof Error ? e.message : e} — further file writes disabled`);
+        }
+        this.fileMode = false;
+      }
+    }
+  }
+
+  flush(): void {
+    // In file mode, appendFileSync is already synchronous, so nothing to flush.
+    // In buffer mode, nothing to flush.
+  }
+
+  close(): void {
+    // Buffer is intentionally retained so consumers (e.g. playground JSONL viewer)
+    // can still read lines after the run ends. The buffer is replaced when a new
+    // JsonlSink is created for the next run.
+  }
+
+  // ── Accessors ──────────────────────────────────────────────────────────
+
+  /** Get all accumulated JSONL lines (always available). */
+  getLines(): string[] {
+    return this.buffer;
+  }
+
+  /** Get the file path (file mode only, null in buffer mode). */
+  getFilePath(): string | null {
+    return this.filePath;
+  }
+
+  /** Get the journal content as a Blob (browser convenience for download). */
+  getBlob(): Blob {
+    const content = this.buffer.join('\n') + '\n';
+    return new Blob([content], { type: 'application/x-jsonl' });
+  }
+
+  /** Get the number of lines written. */
+  getLineCount(): number {
+    return this.buffer.length;
+  }
+}

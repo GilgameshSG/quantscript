@@ -1,0 +1,68 @@
+// ── Trading Engine Snapshot Types ────────────────────────────────────────────────
+// Canonical engine-relevant snapshot shapes. @quantscript/lang re-imports these
+// from this package for its interpreter-level snapshot format.
+
+import type { Candle } from '@quantscript/data';
+import type {
+  StrategyConfig, Trade, Order, ExitOrder, TradeEvent, EquitySnapshot, RiskValueType,
+} from './types.ts';
+
+export interface TradingEngineSnapshot {
+  /** Engine type discriminator. */
+  type: 'sim' | 'live';
+  /** Execution mode (backtest/forwardtest/live). */
+  executionMode: 'backtest' | 'forwardtest' | 'live';
+  /** Strategy configuration (commission, leverage, etc.). */
+  config: StrategyConfig;
+  /** Current cash balance. */
+  cash: number;
+  /** Currently open positions. */
+  openTrades: Trade[];
+  /** Historical closed trades. */
+  closedTrades: Trade[];
+  /** Pending entry orders not yet filled. */
+  pendingOrders: Order[];
+  /** Pending exit orders (TP/SL/trailing). */
+  pendingExits: ExitOrder[];
+  /** Trade event log. */
+  tradeEvents: TradeEvent[];
+  /** Bar index → timestamp mapping for historical bars. */
+  barTimeMap: Record<number, number>;
+  /** Current bar index being processed. */
+  currentBarIndex: number;
+  /** Last processed candle. */
+  lastBar: Candle | null;
+  /** Next sequential ID for order/trade tracking. */
+  nextSeqId: number;
+  /** Cumulative swap charged (negative) or credited (positive), deposit currency. Absent in pre-swap snapshots. */
+  totalSwapCharged?: number;
+  /** Number of bars already processed (forwardtest/live mode gating). */
+  forwardtestModeProcessedBarCount: number;
+  /** Equity curve history (SimEngine only, empty for LiveEngine). */
+  equityHistory: EquitySnapshot[];
+
+  // ── Risk Management State (SimEngine only) ──
+  risk: RiskStateSnapshot;
+}
+
+export interface RiskStateSnapshot {
+  allowedBuy: boolean;
+  allowedSell: boolean;
+  halted: boolean;
+  allowEntryInValue: number | null;
+  allowEntryInType: RiskValueType;
+  maxConsLossDays: number | null;
+  maxDrawdownValue: number | null;
+  maxDrawdownType: RiskValueType;
+  maxIntradayFilledLossValue: number | null;
+  maxIntradayFilledLossType: RiskValueType;
+  maxIntradayLossValue: number | null;
+  maxIntradayLossType: RiskValueType;
+  intradayRealizedPnl: number;
+  lastDayKey: string;
+  consecutiveLossDays: number;
+  currentDayTradeCount: number;
+  currentDayLossCount: number;
+  currentDayWinCount: number;
+  peakEquity: number;
+}

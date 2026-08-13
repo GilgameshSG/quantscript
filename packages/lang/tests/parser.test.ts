@@ -1,0 +1,424 @@
+import { describe, it, expect } from 'vitest';
+import { parse } from '../src/parser.ts';
+
+describe('QuantScript Parser', () => {
+  it('parses script with no declarations', () => {
+    const { ast, errors } = parse('const x = 42;');
+    expect(errors).toHaveLength(0);
+    expect(ast).not.toBeNull();
+    expect(ast!.modeDecl).toBeNull();
+  });
+
+  it('parses strategy() as a function call (no longer a keyword)', () => {
+    const { ast, errors } = parse('strategy("MyStrategy");');
+    expect(errors).toHaveLength(0);
+    // strategy is now a regular identifier — this is an ExpressionStatement with a FunctionCall
+    expect(ast!.body).toHaveLength(1);
+    expect(ast!.body[0].type).toBe('ExpressionStatement');
+  });
+
+  it('parses const declaration', () => {
+    const { ast, errors } = parse('const x = 42;');
+    expect(errors).toHaveLength(0);
+    const body = ast!.body;
+    expect(body.length).toBe(1);
+    expect(body[0].type).toBe('VariableDeclaration');
+    if (body[0].type === 'VariableDeclaration') {
+      expect(body[0].kind).toBe('const');
+      expect(body[0].name).toBe('x');
+    }
+  });
+
+  it('parses let declaration', () => {
+    const { ast, errors } = parse('let y = 3.14;');
+    expect(errors).toHaveLength(0);
+    const body = ast!.body;
+    expect(body[0].type).toBe('VariableDeclaration');
+    if (body[0].type === 'VariableDeclaration') {
+      expect(body[0].kind).toBe('let');
+    }
+  });
+
+  it('parses null literal', () => {
+    const { ast, errors } = parse('let x = null;');
+    expect(errors).toHaveLength(0);
+    const body = ast!.body;
+    expect(body[0].type).toBe('VariableDeclaration');
+    if (body[0].type === 'VariableDeclaration') {
+      const init = body[0].initializer;
+      expect(init.type).toBe('Literal');
+      if (init.type === 'Literal') {
+        expect(init.literalType).toBe('null');
+        expect(init.value).toBeNull();
+      }
+    }
+  });
+
+  it('parses if/else statement', () => {
+    const source = `
+      if (true) {
+        let x = 1;
+      } else {
+        let y = 2;
+      }`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body[0].type).toBe('IfStatement');
+  });
+
+  it('parses C-style for loop', () => {
+    const source = `
+      for (let i = 0; i < 10; i += 1) {
+        let x = i;
+      }`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body[0].type).toBe('ForStatement');
+  });
+
+  it('parses for...of loop', () => {
+    const source = `
+      for (const x of myArray) {
+        let y = x;
+      }`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body[0].type).toBe('ForOfStatement');
+    if (ast!.body[0].type === 'ForOfStatement') {
+      expect(ast!.body[0].variable).toBe('x');
+    }
+  });
+
+  it('parses while loop', () => {
+    const source = `
+      while (true) {
+        break;
+      }`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body[0].type).toBe('WhileStatement');
+  });
+
+  it('parses function declaration', () => {
+    const source = `
+      function add(a, b) {
+        return a + b;
+      }`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body[0].type).toBe('FunctionDeclaration');
+  });
+
+  it('parses ternary expression', () => {
+    const source = `let x = true ? 1 : 0;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('parses member access', () => {
+    const source = `let v = frame.close;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('parses series historical access with [n]', () => {
+    const source = `let prev = frame.close[1];`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('parses named arguments with colon syntax', () => {
+    const source = `let v = ta.sma(frame.close, {length: 14});`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('parses object literal', () => {
+    const source = `let obj = {x: 1, y: 2};`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('parses assignment and compound assignment', () => {
+    const source = `let x = 1; x = 2; x += 3;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body.length).toBe(3);
+    expect(ast!.body[0].type).toBe('VariableDeclaration');
+    expect(ast!.body[1].type).toBe('Assignment');
+    expect(ast!.body[2].type).toBe('CompoundAssignment');
+  });
+
+  it('parses strict equality operators === and !==', () => {
+    const source = `let a = 1 === 1; let b = 1 !== 2;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body.length).toBe(2);
+  });
+
+  it('parses nullish coalescing ??', () => {
+    const source = `let x = null ?? 42;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body[0].type).toBe('VariableDeclaration');
+    if (ast!.body[0].type === 'VariableDeclaration') {
+      expect(ast!.body[0].initializer.type).toBe('NullishCoalesce');
+    }
+  });
+
+  it('parses mode declaration', () => {
+    const source = `mode("live");`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.modeDecl).not.toBeNull();
+    expect(ast!.modeDecl!.type).toBe('ModeDeclaration');
+    // First positional arg should be 'live'
+    const firstArg = ast!.modeDecl!.args[0];
+    expect(firstArg.type).toBe('PositionalArg');
+    if (firstArg.type === 'PositionalArg' && firstArg.value.type === 'Literal') {
+      expect(firstArg.value.value).toBe('live');
+    }
+  });
+
+  it('parses arrow function with expression body', () => {
+    const source = `const add = (a, b) => a + b;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.body[0].type).toBe('VariableDeclaration');
+    if (ast!.body[0].type === 'VariableDeclaration') {
+      expect(ast!.body[0].initializer.type).toBe('ArrowFunction');
+    }
+  });
+
+  it('parses arrow function with block body', () => {
+    const source = `
+      const fn = (x) => {
+        let y = x * 2;
+        return y;
+      };`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    if (ast!.body[0].type === 'VariableDeclaration') {
+      const init = ast!.body[0].initializer;
+      expect(init.type).toBe('ArrowFunction');
+      if (init.type === 'ArrowFunction') {
+        expect(Array.isArray(init.body)).toBe(true);
+      }
+    }
+  });
+
+  it('parses destructuring assignment', () => {
+    const { ast, errors } = parse('let [a, b, c] = foo();');
+    expect(errors).toHaveLength(0);
+    const decl = ast!.body[0];
+    expect(decl.type).toBe('DestructuringDeclaration');
+    if (decl.type === 'DestructuringDeclaration') {
+      expect(decl.kind).toBe('let');
+      expect(decl.names).toEqual(['a', 'b', 'c']);
+    }
+  });
+
+  it('parses const destructuring', () => {
+    const { ast, errors } = parse('const [x, y] = bar();');
+    expect(errors).toHaveLength(0);
+    const decl = ast!.body[0];
+    expect(decl.type).toBe('DestructuringDeclaration');
+    if (decl.type === 'DestructuringDeclaration') {
+      expect(decl.kind).toBe('const');
+      expect(decl.names).toEqual(['x', 'y']);
+    }
+  });
+
+  it('parses logical operators && and ||', () => {
+    const source = `let x = true && false || true;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('parses exponentiation (right-associative)', () => {
+    const source = `let x = 2 ** 3 ** 2;`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+  });
+
+  // ── candles() declaration tests ──────────────────────────────────────────
+
+  it('parses candles() with all args', () => {
+    const source = `candles("BTCUSD", timeframe: "5m", bars: 120, provider: "demotrader.net");`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.candlesDecls).toHaveLength(1);
+    const d = ast!.candlesDecls[0];
+    expect(d.type).toBe('CandlesDeclaration');
+    // positional symbol
+    const posArgs = d.args.filter(a => a.type === 'PositionalArg');
+    expect(posArgs).toHaveLength(1);
+    expect(posArgs[0].value.type).toBe('Literal');
+    if (posArgs[0].value.type === 'Literal') expect(posArgs[0].value.value).toBe('BTCUSD');
+    // named args
+    const namedArgs = d.args.filter(a => a.type === 'NamedArg');
+    expect(namedArgs.length).toBe(3);
+    expect(namedArgs.map(a => a.name)).toEqual(['timeframe', 'bars', 'provider']);
+  });
+
+  it('parses candles() with symbol only', () => {
+    const source = `candles("ETHUSD");`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.candlesDecls).toHaveLength(1);
+    expect(ast!.candlesDecls[0].args).toHaveLength(1);
+    expect(ast!.candlesDecls[0].args[0].type).toBe('PositionalArg');
+  });
+
+  it('parses multiple candles() declarations', () => {
+    const source = `candles("BTCUSD", timeframe: "1m");
+      candles("ETHUSD", timeframe: "5m");`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.candlesDecls).toHaveLength(2);
+  });
+
+  it('parses candles() after mode declaration', () => {
+    const source = `mode("indicator");
+      candles("BTCUSD", timeframe: "1h");`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.candlesDecls).toHaveLength(1);
+  });
+
+  it('returns empty candlesDecls when no candles() is present', () => {
+    const { ast, errors } = parse('const x = 42;');
+    expect(errors).toHaveLength(0);
+    expect(ast!.candlesDecls).toHaveLength(0);
+  });
+
+  it('parses candles() with from/to', () => {
+    const source = `candles("BTCUSD", from: 1700000000, to: 1700100000);`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const namedArgs = ast!.candlesDecls[0].args.filter(a => a.type === 'NamedArg');
+    expect(namedArgs.map(a => a.name)).toEqual(['from', 'to']);
+    for (const a of namedArgs) {
+      expect(a.value.type).toBe('Literal');
+      if (a.value.type === 'Literal') expect(typeof a.value.value).toBe('number');
+    }
+  });
+
+  // ── ticks() declaration tests ────────────────────────────────────────────
+
+  it('parses ticks() with single symbol and provider', () => {
+    const source = `ticks("BTCUSD", provider: "demotrader.net");`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.ticksDecls).toHaveLength(1);
+    const d = ast!.ticksDecls[0];
+    expect(d.type).toBe('TicksDeclaration');
+    const posArgs = d.args.filter(a => a.type === 'PositionalArg');
+    expect(posArgs).toHaveLength(1);
+    expect(posArgs[0].value.type).toBe('Literal');
+    if (posArgs[0].value.type === 'Literal') expect(posArgs[0].value.value).toBe('BTCUSD');
+    const namedArgs = d.args.filter(a => a.type === 'NamedArg');
+    expect(namedArgs).toHaveLength(1);
+    expect(namedArgs[0].name).toBe('provider');
+  });
+
+  it('parses ticks() with array of symbols', () => {
+    const source = `ticks(["BTCUSD", "ETHUSD", "XAUUSD"], provider: "demotrader.net");`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.ticksDecls).toHaveLength(1);
+    const d = ast!.ticksDecls[0];
+    const posArgs = d.args.filter(a => a.type === 'PositionalArg');
+    expect(posArgs).toHaveLength(1);
+    expect(posArgs[0].value.type).toBe('ArrayLiteral');
+  });
+
+  it('parses ticks() alongside candles()', () => {
+    const source = `
+      candles("BTCUSD", timeframe: "5m", bars: 200, provider: "demotrader.net");
+      ticks(["BTCUSD", "ETHUSD"], provider: "demotrader.net");
+    `;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.candlesDecls).toHaveLength(1);
+    expect(ast!.ticksDecls).toHaveLength(1);
+  });
+
+  it('parses ticks() after mode declaration', () => {
+    const source = `
+      mode("forwardtest");
+      ticks("BTCUSD", provider: "demotrader.net");
+    `;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.ticksDecls).toHaveLength(1);
+  });
+
+  it('returns empty ticksDecls when no ticks() is present', () => {
+    const { ast, errors } = parse('candles("BTCUSD", timeframe: "1m");');
+    expect(errors).toHaveLength(0);
+    expect(ast!.ticksDecls).toHaveLength(0);
+  });
+});
+
+describe('named arguments in function calls', () => {
+  it('rejects a named argument in a normal call at parse time with a hint', () => {
+    const source = `const x = input.int(period: 14);`;
+    const { errors } = parse(source);
+    expect(errors.length).toBeGreaterThan(0);
+    const msg = errors.join('\n');
+    expect(msg).toContain("Named arguments are not supported in function calls (got 'period:')");
+    expect(msg).toContain('Use positional arguments');
+    expect(msg).toContain('only valid in top-level declarations');
+    expect(msg).toMatch(/Parse error at line 1:\d+/);
+  });
+
+  it('reports every named argument in one pass', () => {
+    const source = `
+      const a = ta.sma(source: close, period: 20);
+      trade.buy(symbol: "BTCUSD", qty: 1);
+    `;
+    const { errors } = parse(source);
+    const namedArgErrors = errors.filter(e => e.includes('Named arguments are not supported'));
+    expect(namedArgErrors).toHaveLength(4);
+    expect(namedArgErrors[0]).toContain("'source:'");
+    expect(namedArgErrors[1]).toContain("'period:'");
+    expect(namedArgErrors[2]).toContain("'symbol:'");
+    expect(namedArgErrors[3]).toContain("'qty:'");
+  });
+
+  it('rejects named args in method calls on nested namespaces', () => {
+    const { errors } = parse(`chart.plot(rsi, title: "RSI");`);
+    expect(errors.some(e => e.includes("(got 'title:')"))).toBe(true);
+  });
+
+  it('still accepts named args in top-level declarations alongside clean calls', () => {
+    const source = `
+      mode("backtest");
+      candles("BTCUSD", timeframe: "1h", bars: 500);
+      broker(name: "demotrader.net", account: "123", password: "pw", server: "demo");
+      risk(maxDrawdown: 10);
+      const fast = ta.sma(close, 10);
+      trade.buy({ symbol: "BTCUSD", qty: 1 });
+    `;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    expect(ast!.candlesDecls[0].args.some(a => a.type === 'NamedArg')).toBe(true);
+    expect(ast!.brokerDecls[0].args.every(a => a.type === 'NamedArg')).toBe(true);
+  });
+
+  it('recovers and keeps the value as a positional arg in the AST', () => {
+    const { ast, errors } = parse(`foo(x: 42);`);
+    expect(errors.length).toBeGreaterThan(0);
+    const stmt = ast!.body[0];
+    expect(stmt.type).toBe('ExpressionStatement');
+    if (stmt.type === 'ExpressionStatement' && stmt.expression.type === 'FunctionCall') {
+      const args = stmt.expression.args;
+      expect(args).toHaveLength(1);
+      expect(args[0].type).toBe('PositionalArg');
+      if (args[0].type === 'PositionalArg' && args[0].value.type === 'Literal') {
+        expect(args[0].value.value).toBe(42);
+      }
+    }
+  });
+});

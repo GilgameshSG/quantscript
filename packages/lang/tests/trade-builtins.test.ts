@@ -1,0 +1,688 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { getTradeBuiltins, createSelectionState } from '../src/builtins/trade.ts';
+import type { CanonicalBroker } from '@quantscript/sim-broker';
+import type { QSValue } from '../src/environment.ts';
+
+// ── CanonicalBroker mock ─────────────────────────────────────────────────────────
+// The trade.* builtins are mode-agnostic: they parse QSValues, apply host
+// concerns (historical-bar guard, journal/audit emission), and dispatch through
+// whatever CanonicalBroker they are given. These tests verify the host layer
+// against a mock broker; mode-specific behavior (size resolution, risk guards,
+// metadata stamping) is covered in live-broker-adapter.test.ts.
+
+describe('Trade Builtins', () => {
+  let mockBroker: any; // CanonicalBroker mock — loosely typed so tests can override members
+
+  function makeMockBroker(): CanonicalBroker & Record<string, any> {
+    const broker: any = {
+      id: 'test',
+      // Mutable state tests can seed
+      positionsData: [] as any[],
+      ordersData: [] as any[],
+      quotesMap: new Map<string, { bid: number; ask: number; last: number }>(),
+
+      async createOrder(req: any) {
+        return {
+          success: true, orderId: 'sim-123', symbol: req.symbol, side: req.side,
+          type: req.type, qty: req.qty, status: 'pending',
+        };
+      },
+      async modifyOrder(p: any) {
+        return { success: true, orderId: p.orderId, status: 'pending' };
+      },
+      async cancelOrder(p: any) {
+        return { success: true, orderId: p.orderId, status: 'cancelled' };
+      },
+      // Sim-style close: success with no orderId (no order_placed/probe path)
+      async closePosition(_p: any) {
+        return { success: true };
+      },
+      async modifyPosition(_p: any) {
+        return { success: true };
+      },
+      async positions() { return broker.positionsData; },
+      async orders() { return broker.ordersData; },
+      async fills() { return []; },
+      async account() {
+        return {
+          id: 'test-account', name: 'Test Account', currency: 'USD',
+          balance: 10000, equity: 10050, cash: 10000, buyingPower: 9550,
+          marginUsed: 500, marginAvailable: 9550, openPnl: 50, closedPnl: 0,
+          leverage: 100, positions: 0, marginLevel: 0,
+        };
+      },
+      async symbolInfo(symbol?: string) {
+        if (symbol === 'NOPE') return null;
+        return {
+          symbol: symbol ?? 'EURUSD', description: 'Euro vs US Dollar',
+          minTick: 0.00001, lotSize: 100000, minLot: 0.01, maxLot: 100,
+          lotStep: 0.01, contractSize: 100000, marginRate: 0.01, currency: 'USD',
+          digits: 5, point: 0.00001, spread: 2, bid: 1.1, ask: 1.1002, last: 1.1001,
+        };
+      },
+      async instruments() { return []; },
+      async quotes(symbol?: string) {
+        return broker.quotesMap.get(symbol ?? '') ?? { bid: 0, ask: 0, last: 0 };
+      },
+      async formingCandle(_symbol?: string) { return null; },
+      capabilities() {
+        return { marketOrders: true, limitOrders: true, stopOrders: true };
+      },
+    };
+    return broker;
+  }
+
+  function builtins(opts: {
+    logFn?: (msg: string) => void;
+    tradeContext?: any;
+    isHistoricalBarRef?: any;
+  } = {}) {
+    return getTradeBuiltins(
+      mockBroker,
+      undefined,                    // runLoggerRef
+      undefined,                    // barHadTradeRef
+      opts.logFn as any,            // logFn
+      undefined,                    // currentBarRef
+      undefined,                    // auditSinkRef
+      opts.tradeContext,            // tradeContext
+      opts.isHistoricalBarRef,      // isHistoricalBarRef
+    );
+  }
+
+  beforeEach(() => {
+    mockBroker = makeMockBroker();
+  });
+
+  it('should return trade builtin definitions with CCXT-style names', () => {
+    const defs = builtins();
+
+    expect(defs).toBeDefined();
+    expect(Array.isArray(defs)).toBe(true);
+    expect(defs.length).toBeGreaterThan(0);
+
+    const names = defs.map(b => b.name);
+
+    // Order placement
+    expect(names).toContain('createOrder');
+    expect(names).toContain('buy');
+    expect(names).toContain('sell');
+    expect(names).toContain('buyLimit');
+    expect(names).toContain('sellLimit');
+    expect(names).toContain('buyStop');
+    expect(names).toContain('sellStop');
+
+    // Order management
+    expect(names).toContain('modifyOrder');
+    expect(names).toContain('cancelOrder');
+    expect(names).toContain('closePosition');
+    expect(names).toContain('modifyPosition');
+
+    // Introspection
+    expect(names).toContain('positions');
+    expect(names).toContain('orders');
+    expect(names).toContain('fills');
+
+    // Account & symbol info
+    expect(names).toContain('account');
+    expect(names).toContain('symbolInfo');
+
+    // Capabilities & instruments
+    expect(names).toContain('capabilities');
+    expect(names).toContain('instruments');
+  });
+
+  it('should NOT contain old MQL5-style method names', () => {
+    const names = builtins().map(b => b.name);
+
+    // Old MQL5-style names should be gone
+    expect(names).not.toContain('Buy');
+    expect(names).not.toContain('Sell');
+    expect(names).not.toContain('BuyLimit');
+    expect(names).not.toContain('SellLimit');
+    expect(names).not.toContain('orderSend');
+    expect(names).not.toContain('orderModify');
+    expect(names).not.toContain('orderDelete');
+    expect(names).not.toContain('positionClose');
+    expect(names).not.toContain('positionModify');
+    expect(names).not.toContain('positionsTotal');
+    expect(names).not.toContain('positionGetTicket');
+    expect(names).not.toContain('accountInfoDouble');
+    expect(names).not.toContain('symbolInfoDouble');
+  });
+
+  it('should create selection state with canonical types', () => {
+    const selection = createSelectionState();
+    expect(selection).toBeDefined();
+    expect(selection.orders).toEqual([]);
+    expect(selection.fills).toEqual([]);
+    expect(selection.positions).toEqual([]);
+    expect(selection.accountInfo).toBeNull();
+    expect(selection.instrumentCache).toBeDefined();
+    expect(selection.latestQuotes).toBeDefined();
+  });
+
+  describe('reason → order metadata wiring', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const num = (value: number): QSValue => ({ kind: 'number', value });
+    const arr = (values: QSValue[]): QSValue => ({ kind: 'array', values } as QSValue);
+
+    it('should merge reason into metadata sent to broker.createOrder', async () => {
+      let captured: any = null;
+      mockBroker.createOrder = async (req: any) => {
+        captured = req;
+        return { success: true, orderId: 'sim-456', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      const buy = builtins().find(b => b.name === 'buy')!;
+
+      await buy.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+        ['reason', str('RSI oversold + trend up')],
+      ])], {} as any);
+
+      expect(captured).not.toBeNull();
+      expect(captured.metadata).toBeDefined();
+      expect(captured.metadata.reason).toBe('RSI oversold + trend up');
+    });
+
+    it('should let explicit metadata.reason take precedence over top-level reason', async () => {
+      let captured: any = null;
+      mockBroker.createOrder = async (req: any) => {
+        captured = req;
+        return { success: true, orderId: 'sim-789', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      const sell = builtins().find(b => b.name === 'sell')!;
+
+      await sell.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+        ['reason', str('top-level reason')],
+        ['metadata', obj([['reason', str('explicit metadata reason')]])],
+      ])], {} as any);
+
+      expect(captured.metadata.reason).toBe('explicit metadata reason');
+    });
+
+    it('should not set metadata when no reason or metadata is provided', async () => {
+      let captured: any = null;
+      mockBroker.createOrder = async (req: any) => {
+        captured = req;
+        return { success: true, orderId: 'sim-000', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      const buy = builtins().find(b => b.name === 'buy')!;
+
+      await buy.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+      ])], {} as any);
+
+      expect(captured.metadata).toBeUndefined();
+    });
+
+    it('should forward reason and tags as canonical closePosition params', async () => {
+      let captured: any = null;
+      mockBroker.closePosition = async (p: any) => {
+        captured = p;
+        return { success: true };
+      };
+      const closePosition = builtins().find(b => b.name === 'closePosition')!;
+
+      await closePosition.handler([obj([
+        ['positionId', str('pos-1')],
+        ['qty', num(1000)],
+        ['reason', str('take profit hit manually')],
+        ['tags', arr([str('exit'), str('take-profit')])],
+      ])], {} as any);
+
+      expect(captured).not.toBeNull();
+      expect(captured.positionId).toBe('pos-1');
+      expect(captured.qty).toBe(1000);
+      expect(captured.reason).toBe('take profit hit manually');
+      expect(captured.tags).toEqual(['exit', 'take-profit']);
+    });
+
+    it('should merge array-form tags into metadata sent to broker.createOrder', async () => {
+      let captured: any = null;
+      mockBroker.createOrder = async (req: any) => {
+        captured = req;
+        return { success: true, orderId: 'sim-t1', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      const buy = builtins().find(b => b.name === 'buy')!;
+
+      await buy.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+        ['tags', arr([str('momentum'), str('ema-cross')])],
+      ])], {} as any);
+
+      expect(captured.metadata).toBeDefined();
+      expect(captured.metadata.tags).toEqual(['momentum', 'ema-cross']);
+    });
+
+    it('should merge object-form tags into metadata as-is', async () => {
+      let captured: any = null;
+      mockBroker.createOrder = async (req: any) => {
+        captured = req;
+        return { success: true, orderId: 'sim-t2', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      const buy = builtins().find(b => b.name === 'buy')!;
+
+      await buy.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+        ['tags', obj([['setup', str('breakout')]])],
+      ])], {} as any);
+
+      expect(captured.metadata).toBeDefined();
+      // Object form lands in req.tags and wins in metadata — preserves pre-refactor
+      // live semantics (journal-only key normalization happens in extractJournalMeta).
+      expect(captured.metadata.tags).toEqual({ setup: 'breakout' });
+    });
+
+    it('should let explicit metadata.tags take precedence over top-level tags', async () => {
+      let captured: any = null;
+      mockBroker.createOrder = async (req: any) => {
+        captured = req;
+        return { success: true, orderId: 'sim-t3', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      const sell = builtins().find(b => b.name === 'sell')!;
+
+      await sell.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+        ['tags', arr([str('top-level')])],
+        ['metadata', obj([['tags', arr([str('explicit')])]])],
+      ])], {} as any);
+
+      expect(captured.metadata.tags).toEqual(['explicit']);
+    });
+  });
+
+  describe('historical bar guard', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const num = (value: number): QSValue => ({ kind: 'number', value });
+
+    function getField(result: QSValue, name: string): QSValue | undefined {
+      if (typeof result !== 'object' || result.kind !== 'object') return undefined;
+      return result.fields.get(name);
+    }
+
+    function errorCode(result: QSValue): string | undefined {
+      const error = getField(result, 'error');
+      if (!error || error.kind !== 'object') return undefined;
+      const code = error.fields.get('code');
+      return code && code.kind === 'string' ? code.value : undefined;
+    }
+
+    function buildBuiltins(isHistoricalBarRef: { current: boolean }) {
+      return builtins({ isHistoricalBarRef });
+    }
+
+    it('suppresses trade.buy on a historical bar and never calls broker.createOrder', async () => {
+      let createOrderCalls = 0;
+      mockBroker.createOrder = async () => {
+        createOrderCalls++;
+        throw new Error('createOrder must not be called on a historical bar');
+      };
+      const buy = buildBuiltins({ current: true }).find(b => b.name === 'buy')!;
+
+      const result = await buy.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+      ])], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: false });
+      expect(errorCode(result)).toBe('HISTORICAL_BAR');
+      expect(createOrderCalls).toBe(0);
+    });
+
+    it('suppresses closePosition on a historical bar and never calls broker.closePosition', async () => {
+      let closeCalls = 0;
+      mockBroker.closePosition = async () => {
+        closeCalls++;
+        throw new Error('closePosition must not be called on a historical bar');
+      };
+      const closePosition = buildBuiltins({ current: true }).find(b => b.name === 'closePosition')!;
+
+      const result = await closePosition.handler([obj([
+        ['positionId', str('pos-1')],
+      ])], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: false });
+      expect(errorCode(result)).toBe('HISTORICAL_BAR');
+      expect(closeCalls).toBe(0);
+    });
+
+    it('suppresses cancelOrder on a historical bar and never calls broker.cancelOrder', async () => {
+      let cancelCalls = 0;
+      mockBroker.cancelOrder = async () => {
+        cancelCalls++;
+        throw new Error('cancelOrder must not be called on a historical bar');
+      };
+      const cancelOrder = buildBuiltins({ current: true }).find(b => b.name === 'cancelOrder')!;
+
+      const result = await cancelOrder.handler([obj([
+        ['orderId', str('ord-1')],
+      ])], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: false });
+      expect(errorCode(result)).toBe('HISTORICAL_BAR');
+      expect(cancelCalls).toBe(0);
+    });
+
+    it('suppresses modifyOrder and modifyPosition on a historical bar', async () => {
+      let modifyOrderCalls = 0;
+      let modifyPositionCalls = 0;
+      mockBroker.modifyOrder = async () => { modifyOrderCalls++; throw new Error('must not be called'); };
+      mockBroker.modifyPosition = async () => { modifyPositionCalls++; throw new Error('must not be called'); };
+      const defs = buildBuiltins({ current: true });
+
+      const modifyOrder = defs.find(b => b.name === 'modifyOrder')!;
+      const orderResult = await modifyOrder.handler([obj([['orderId', str('ord-1')], ['price', num(1.1)]])], {} as any);
+      expect(errorCode(orderResult)).toBe('HISTORICAL_BAR');
+      expect(modifyOrderCalls).toBe(0);
+
+      const modifyPosition = defs.find(b => b.name === 'modifyPosition')!;
+      const posResult = await modifyPosition.handler([obj([['positionId', str('pos-1')], ['stopLoss', num(1.05)]])], {} as any);
+      expect(errorCode(posResult)).toBe('HISTORICAL_BAR');
+      expect(modifyPositionCalls).toBe(0);
+    });
+
+    it('passes orders through when the ref is false (latest bar)', async () => {
+      let createOrderCalls = 0;
+      mockBroker.createOrder = async (req: any) => {
+        createOrderCalls++;
+        return { success: true, orderId: 'sim-live', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      const buy = buildBuiltins({ current: false }).find(b => b.name === 'buy')!;
+
+      const result = await buy.handler([obj([
+        ['symbol', str('EURUSD')],
+        ['qty', num(1000)],
+      ])], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: true });
+      expect(createOrderCalls).toBe(1);
+    });
+
+    it('logs only one suppression WARN per run even with many suppressed calls', async () => {
+      const logs: string[] = [];
+      const logFn = (msg: string) => { logs.push(msg); };
+      const ref = { current: true, suppressedCount: 0 };
+      const buy = builtins({ logFn, isHistoricalBarRef: ref }).find(b => b.name === 'buy')!;
+
+      for (let k = 0; k < 5; k++) {
+        const result = await buy.handler([obj([
+          ['symbol', str('EURUSD')],
+          ['qty', num(1000)],
+        ])], {} as any);
+        expect(errorCode(result)).toBe('HISTORICAL_BAR');
+      }
+
+      expect(ref.suppressedCount).toBe(5);
+      expect(logs.filter(m => m.includes('suppressed')).length).toBe(1);
+    });
+
+    it('does not gate read-only introspection on a historical bar', async () => {
+      const positions = buildBuiltins({ current: true }).find(b => b.name === 'positions')!;
+
+      const result = await positions.handler([], {} as any);
+      expect(result.kind).toBe('array');
+    });
+  });
+
+  describe('filtered introspection (positions/orders filter object)', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const bool = (value: boolean): QSValue => ({ kind: 'boolean', value });
+
+    const mkPos = (id: string, symbol: string, side: 'buy' | 'sell', comment: string | null, qty = 100): any => ({
+      id, symbol, side, qty,
+      avgEntryPrice: 1.1, markPrice: 1.1, openPnl: 0, closedPnl: 0,
+      marginUsed: 0, leverage: null, liquidationPrice: null,
+      stopLoss: null, takeProfit: null, deploymentId: null, strategyId: null,
+      comment, openedAt: 0, updatedAt: 0, rawBrokerPayload: null,
+    });
+
+    const mkOrder = (id: string, symbol: string, side: 'buy' | 'sell', type: string, status: string, comment: string | null): any => ({
+      id, clientOrderId: '', brokerOrderId: null, symbol, side,
+      type, status, qty: 100, filledQty: 0, remainingQty: 100,
+      avgFillPrice: null, price: 1.1, stopPrice: null, timeInForce: 'GTC',
+      deploymentId: null, strategyId: null, runId: null, comment,
+      tags: {}, createdAt: 0, updatedAt: 0, expiresAt: null,
+    });
+
+    function idsOf(result: QSValue): string[] {
+      if (result.kind !== 'array') return [];
+      return result.values.map(v => {
+        if (v.kind !== 'object') return '';
+        const id = v.fields.get('id');
+        return id && id.kind === 'string' ? id.value : '';
+      });
+    }
+
+    beforeEach(() => {
+      mockBroker.positionsData = [
+        mkPos('pos-1', 'EURUSD', 'buy', 'MyStrat|a'),
+        mkPos('pos-2', 'EURUSD', 'sell', 'MyStrat|b', 50),
+        mkPos('pos-3', 'BTCUSD', 'buy', 'Other|c', 1),
+        mkPos('pos-4', 'EURUSD', 'buy', null, 10),
+      ];
+      mockBroker.ordersData = [
+        mkOrder('ord-1', 'EURUSD', 'buy', 'limit', 'open', 'MyStrat|x'),
+        mkOrder('ord-2', 'EURUSD', 'sell', 'stop', 'pending', 'MyStrat|y'),
+        mkOrder('ord-3', 'BTCUSD', 'buy', 'limit', 'filled', 'Other|z'),
+        mkOrder('ord-4', 'EURUSD', 'buy', 'limit', 'cancelled', 'MyStrat|w'),
+      ];
+    });
+
+    it('zero-arg positions() returns everything (unchanged behavior)', async () => {
+      const positions = builtins().find(b => b.name === 'positions')!;
+      const result = await positions.handler([], {} as any);
+      expect(idsOf(result)).toEqual(['pos-1', 'pos-2', 'pos-3', 'pos-4']);
+    });
+
+    it('positions tag filter matches on comment prefix', async () => {
+      const positions = builtins().find(b => b.name === 'positions')!;
+      const result = await positions.handler([obj([['tag', str('MyStrat|')]])], {} as any);
+      expect(idsOf(result)).toEqual(['pos-1', 'pos-2']);
+    });
+
+    it('positions symbol + side filters AND together', async () => {
+      const positions = builtins().find(b => b.name === 'positions')!;
+      const result = await positions.handler([obj([['symbol', str('EURUSD')], ['side', str('buy')]])], {} as any);
+      expect(idsOf(result)).toEqual(['pos-1', 'pos-4']);
+    });
+
+    it('positions with null comment never matches a tag filter', async () => {
+      const positions = builtins().find(b => b.name === 'positions')!;
+      const result = await positions.handler([obj([['tag', str('')]])], {} as any);
+      // Empty tag matches everything (unset semantics)
+      expect(idsOf(result)).toEqual(['pos-1', 'pos-2', 'pos-3', 'pos-4']);
+    });
+
+    it('zero-arg orders() returns everything including terminal statuses', async () => {
+      const orders = builtins().find(b => b.name === 'orders')!;
+      const result = await orders.handler([], {} as any);
+      expect(idsOf(result)).toEqual(['ord-1', 'ord-2', 'ord-3', 'ord-4']);
+    });
+
+    it('filtered orders exclude terminal statuses by default', async () => {
+      const orders = builtins().find(b => b.name === 'orders')!;
+      const result = await orders.handler([obj([['tag', str('MyStrat|')]])], {} as any);
+      // ord-4 is cancelled — excluded by default when filtering
+      expect(idsOf(result)).toEqual(['ord-1', 'ord-2']);
+    });
+
+    it('includeTerminal: true restores terminal orders', async () => {
+      const orders = builtins().find(b => b.name === 'orders')!;
+      const result = await orders.handler([obj([['tag', str('MyStrat|')], ['includeTerminal', bool(true)]])], {} as any);
+      expect(idsOf(result)).toEqual(['ord-1', 'ord-2', 'ord-4']);
+    });
+
+    it('orders type filter narrows by order type', async () => {
+      const orders = builtins().find(b => b.name === 'orders')!;
+      const result = await orders.handler([obj([['tag', str('MyStrat|')], ['type', str('limit')]])], {} as any);
+      expect(idsOf(result)).toEqual(['ord-1']);
+    });
+
+    it('non-object filter throws (fail-loud)', async () => {
+      const positions = builtins().find(b => b.name === 'positions')!;
+      await expect(positions.handler([str('MyStrat|')], {} as any))
+        .rejects.toThrow(/filter must be an object/);
+    });
+  });
+
+  describe('bulk operations (cancelAll / closeAll)', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const arr = (values: QSValue[]): QSValue => ({ kind: 'array', values } as QSValue);
+    const idArr = (...ids: string[]): QSValue => arr(ids.map(id => obj([['id', str(id)]])));
+
+    function getField(result: QSValue, name: string): QSValue | undefined {
+      if (typeof result !== 'object' || result.kind !== 'object') return undefined;
+      return result.fields.get(name);
+    }
+
+    it('cancelAll cancels each order and counts successes', async () => {
+      const cancelled: string[] = [];
+      mockBroker.cancelOrder = async (p: any) => {
+        cancelled.push(p.orderId);
+        return { success: true, orderId: p.orderId, status: 'cancelled' };
+      };
+      const cancelAll = builtins().find(b => b.name === 'cancelAll')!;
+
+      const result = await cancelAll.handler([idArr('ord-1', 'ord-2', 'ord-3')], {} as any);
+
+      expect(cancelled).toEqual(['ord-1', 'ord-2', 'ord-3']);
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: true });
+      expect(getField(result, 'cancelled')).toEqual({ kind: 'number', value: 3 });
+      expect(getField(result, 'cancelFailed')).toEqual({ kind: 'number', value: 0 });
+    });
+
+    it('cancelAll is best-effort: continues after individual failure and counts it', async () => {
+      mockBroker.cancelOrder = async (p: any) => {
+        if (p.orderId === 'ord-2') throw new Error('order not found');
+        return { success: true, orderId: p.orderId, status: 'cancelled' };
+      };
+      const cancelAll = builtins().find(b => b.name === 'cancelAll')!;
+
+      const result = await cancelAll.handler([idArr('ord-1', 'ord-2', 'ord-3')], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: true });
+      expect(getField(result, 'cancelled')).toEqual({ kind: 'number', value: 2 });
+      expect(getField(result, 'cancelFailed')).toEqual({ kind: 'number', value: 1 });
+    });
+
+    it('closeAll closes each position and forwards reason/tags', async () => {
+      const closeParams: any[] = [];
+      mockBroker.closePosition = async (p: any) => {
+        closeParams.push(p);
+        return { success: true };
+      };
+      mockBroker.positionsData = [
+        { id: 'pos-1', symbol: 'EURUSD', side: 'buy', qty: 100 } as any,
+        { id: 'pos-2', symbol: 'EURUSD', side: 'sell', qty: 50 } as any,
+      ];
+      const closeAll = builtins().find(b => b.name === 'closeAll')!;
+
+      const result = await closeAll.handler([
+        idArr('pos-1', 'pos-2'),
+        obj([['reason', str('trend flatten')], ['tags', arr([str('exit')])]]),
+      ], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: true });
+      expect(getField(result, 'closed')).toEqual({ kind: 'number', value: 2 });
+      expect(getField(result, 'closeFailed')).toEqual({ kind: 'number', value: 0 });
+      expect(closeParams).toHaveLength(2);
+      expect(closeParams[0].reason).toBe('trend flatten');
+      expect(closeParams[0].tags).toEqual(['exit']);
+    });
+
+    it('HISTORICAL_BAR rejections are silently skipped, not counted as failures', async () => {
+      let cancelCalls = 0;
+      mockBroker.cancelOrder = async () => {
+        cancelCalls++;
+        throw new Error('cancelOrder must not be called on a historical bar');
+      };
+      const ref = { current: true, suppressedCount: 0 };
+      const cancelAll = builtins({ isHistoricalBarRef: ref }).find(b => b.name === 'cancelAll')!;
+
+      const result = await cancelAll.handler([idArr('ord-1', 'ord-2')], {} as any);
+
+      expect(cancelCalls).toBe(0);
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: true });
+      expect(getField(result, 'cancelled')).toEqual({ kind: 'number', value: 0 });
+      expect(getField(result, 'cancelFailed')).toEqual({ kind: 'number', value: 0 });
+    });
+
+    it('non-array input throws (fail-loud)', async () => {
+      const cancelAll = builtins().find(b => b.name === 'cancelAll')!;
+      await expect(cancelAll.handler([str('ord-1')], {} as any))
+        .rejects.toThrow(/expects an array/);
+    });
+  });
+
+  describe('contractSize', () => {
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+
+    it('returns the contract size when symbolInfo is available', async () => {
+      const contractSize = builtins().find(b => b.name === 'contractSize')!;
+
+      const result = await contractSize.handler([str('EURUSD')], {} as any);
+      expect(result).toEqual({ kind: 'number', value: 100000 });
+    });
+
+    it('returns null when symbolInfo is unavailable (no silent 1.0 default)', async () => {
+      const logs: string[] = [];
+      const logFn = (msg: string) => { logs.push(msg); };
+      const contractSize = builtins({ logFn }).find(b => b.name === 'contractSize')!;
+
+      const result = await contractSize.handler([str('NOPE')], {} as any);
+      expect(result.kind).toBe('null');
+      expect(logs.some(m => m.includes('returning null'))).toBe(true);
+    });
+
+    it('defaults to the strategy symbol from tradeContext', async () => {
+      const tradeContext = {
+        deploymentId: 'd', strategyId: 's', deployRef: 'r', scriptId: 'sc',
+        runId: 'run', symbol: 'EURUSD', mode: 'LIVE',
+      };
+      const contractSize = builtins({ tradeContext }).find(b => b.name === 'contractSize')!;
+
+      const result = await contractSize.handler([], {} as any);
+      expect(result).toEqual({ kind: 'number', value: 100000 });
+    });
+  });
+
+
+  describe('orderStatus', () => {
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+
+    function errorCode(result: QSValue): string | undefined {
+      if (result.kind !== 'object') return undefined;
+      const error = result.fields.get('error');
+      if (!error || error.kind !== 'object') return undefined;
+      const code = error.fields.get('code');
+      return code && code.kind === 'string' ? code.value : undefined;
+    }
+
+    it('reports NOT_SUPPORTED when the broker lacks getOrderStatus', async () => {
+      const orderStatus = builtins().find(b => b.name === 'orderStatus')!;
+      const result = await orderStatus.handler([str('ord-1')], {} as any);
+      expect(errorCode(result)).toBe('NOT_SUPPORTED');
+    });
+  });
+
+  describe('indicator-mode stubs', () => {
+    it('includes the new builtins so indicator mode never throws on them', async () => {
+      const { getTradeIndicatorStubs } = await import('../src/builtins/trade.ts');
+      const names = getTradeIndicatorStubs(() => {}).map((b: any) => b.name);
+      expect(names).toContain('cancelAll');
+      expect(names).toContain('closeAll');
+      expect(names).toContain('contractSize');
+    });
+  });
+});

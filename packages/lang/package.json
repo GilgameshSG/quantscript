@@ -1,0 +1,64 @@
+{
+  "name": "@quantscript/lang",
+  "version": "0.1.0",
+  "description": "QuantScript language core — lexer, parser, interpreter, and backtest engine",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "quantscript": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev": "tsx src/cli/index.ts"
+  },
+  "dependencies": {
+    "@quantscript/analytics": "*",
+    "@quantscript/data": "*",
+    "@quantscript/journal": "*",
+    "@quantscript/sim-broker": "*",
+    "@quantscript/ta": "*",
+    "chevrotain": "^11.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "tsx": "^4.19.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.1"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GilgameshSG/quantscript.git",
+    "directory": "packages/lang"
+  },
+  "homepage": "https://quantscript.com",
+  "bugs": {
+    "url": "https://github.com/GilgameshSG/quantscript/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "quantscript",
+    "trading",
+    "language",
+    "dsl",
+    "interpreter",
+    "backtest",
+    "pine-script"
+  ]
+}

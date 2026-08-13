@@ -1,0 +1,53 @@
+{
+  "name": "@quantscript/journal",
+  "version": "0.1.0",
+  "description": "QuantScript Run Journal — structured event logging for backtest and live runs",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@quantscript/data": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "tsx": "^4.19.4",
+    "typescript": "^5.7.3",
+    "vitest": "^3.2.1"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GilgameshSG/quantscript.git",
+    "directory": "packages/journal"
+  },
+  "homepage": "https://quantscript.com",
+  "bugs": {
+    "url": "https://github.com/GilgameshSG/quantscript/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "quantscript",
+    "trading",
+    "journal",
+    "jsonl",
+    "backtest"
+  ]
+}

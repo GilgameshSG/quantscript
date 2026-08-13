@@ -1,0 +1,195 @@
+# QuantScript — Open-Source Trading SDK
+
+A domain-specific language, backtesting engine, and simulated broker for quantitative trading. Write strategies in QuantScript (`.qs`), a JavaScript-compatible DSL, run offline backtests against parquet or CSV candle data, and deploy live to real brokers.
+
+This open-source repository contains the core QuantScript SDK — the language interpreter, technical indicator library, data adapters, simulated broker, and run journal.
+
+QuantScript is owned and developed by **Gilgamesh Pte. Ltd.**, a company incorporated in Singapore.
+
+- Official website & language reference: <https://www.quantscript.org>
+- QuantScript Platform: <https://www.quantscript.com>
+
+
+## Quick start
+
+```bash
+npm install @quantscript/lang
+```
+
+Or clone the repo:
+
+```bash
+git clone https://github.com/GilgameshSG/quantscript.git
+cd quantscript
+npm install
+npm run build
+npm test
+```
+
+
+## Packages
+
+| Package | Role |
+|---|---|
+| `@quantscript/lang` | QuantScript language core — lexer, parser, interpreter, and backtest engine (CLI: `quantscript run1`) |
+| `@quantscript/ta` | Technical analysis library — `sma`, `ema`, `rsi`, `atr`, `adx`, `supertrend`, and more |
+| `@quantscript/data` | Candle adapters — parquet and CSV loading with symbol defaults |
+| `@quantscript/sim-broker` | Simulated broker — `SimEngine`/`SimBroker` with bar-match-hedging execution and fee models |
+| `@quantscript/journal` | Structured run journal — JSONL event logging for backtests and live runs |
+| `@quantscript/analytics` | Trading performance analytics — equity curve, risk metrics, benchmark comparison |
+
+## Requirements
+
+- Node.js >= 22 (see `.nvmrc`)
+
+## Install, build, test
+
+```bash
+npm install
+npm run build      # builds packages in dependency order (data → journal → analytics → ta → sim-broker → lang)
+npm test           # runs the vitest suite for every package
+```
+
+## Running a backtest
+
+The `quantscript` CLI is provided by `@quantscript/lang`. After a build:
+
+```bash
+node packages/lang/dist/cli/index.js run1 path/to/strategy.qs --file path/to/data-dir
+```
+
+Candle data is declared inside the strategy:
+
+```
+candles(adapter: "parquet", symbol: "BTCUSD", resolution_type: "5m");
+```
+
+and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.parquet` (or `.csv`). See `examples/` for a minimal end-to-end strategy.
+
+## Example strategy
+
+```javascript
+mode(mode_type: "backtest", script_name: "BasicMeanReversion");
+broker(adapter: "sim", config: { initial_capital: 100000, spread: 25, candle_price: "mid" });
+candles(adapter: "csv", file: "./BTCUSD_1h.csv");
+
+const sym = "BTCUSD";
+
+event.onCandle((candle) => {
+  let rsi = ta.rsi(close, 14);
+  if (rsi < 30) { trade.buy({ symbol: sym, size: { lots: 0.1 }, reason: "oversold" }); }
+  if (rsi > 70) { trade.sell({ symbol: sym, size: { lots: 0.1 }, reason: "overbought" }); }
+});
+```
+
+## Running the example strategy (`simple-example.qs`)
+
+The repo ships a working strategy at `mybacktests/qs/simple-example.qs` — XAUUSD
+15m EMA crossover with `initial_capital: 10000`, 0.02-lot positions, 0.50
+spread, and a -30 pt/day swap charge on both sides. OHLC data lives in
+`mybacktests/ohlc/` as monthly `XAUUSD_15m_YYYY-MM.parquet` chunks.
+
+There are two equivalent ways to backtest it. Both produce the same ASCII
+report and write a JSONL journal into `mybacktests/qs/runs/` — the journal is
+the persistent results artifact.
+
+### Option A — QuantScript CLI interpreter (runs the `.qs` directly)
+
+The `quantscript` CLI (from `@quantscript/lang`) executes the `.qs` file as-is.
+Data paths, symbol, timeframe, and the date window are passed as flags — the
+`.qs` file is never edited for scheduling.
+
+The window is given as **integer Unix seconds** (UTC); `--to` is the exclusive
+midnight of the day after the last day you want. The full dataset window is
+2020-05-01 → 2026-07-01:
+
+```powershell
+# Compute the timestamps (or just use the literals below):
+# node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-07-01T00:00:00Z')/1000)"
+# → 1588291200 1782864000
+
+node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
+  --file mybacktests/ohlc --fill-file mybacktests/ohlc `
+  --symbol XAUUSD --timeframe 15m `
+  --from 1588291200 --to 1782864000 `
+  --snapshot-freq daily `
+  --journal-dir mybacktests/qs/runs `
+  --journal-name simple-example_a3f71c.jsonl `
+  --quiet --summary-json > $null
+```
+
+`npm run backtest -- <same args>` is a shorthand for the
+`node packages/lang/dist/cli/index.js run1` prefix.
+
+| Flag | Purpose |
+|---|---|
+| `run1` | Backtest command — plain `run` is live mode only |
+| `--file <dir>` / `--fill-file <dir>` | OHLC data dir; auto-discovers `{SYMBOL}_{TF}_{YYYY-MM}.parquet` chunks |
+| `--symbol` / `--timeframe` | Select the data file prefix / segment (overrides the script declaration) |
+| `--from` / `--to` | Window as **integer Unix seconds** — `YYYY-MM-DD` strings fail silently |
+| `--snapshot-freq` | `daily` (default) or `monthly` account snapshots |
+| `--journal-dir` / `--journal-name` | JSONL journal output (default dir: `.qs/runs`) |
+
+stdout is discarded — the journal is the single source of truth (see
+"Reading results" below).
+
+### Option B — `qsto.mjs` converter + standalone `.mjs` port
+
+`qsto.mjs` transpiles the `.qs` strategy into a standalone Node script built on
+the same `@quantscript/*` packages:
+
+```powershell
+node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
+# qs2mjs: Converting mybacktests/qs/simple-example.qs...
+#   Output: mybacktests/qs/simple-example.mjs (274 lines)
+```
+
+Usage: `node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <dir>]`.
+The port is written next to the input (override with `--output`).
+
+Then run the port. Note it takes the window as **`YYYY-MM` strings** — not Unix
+seconds — and prints the full report to the console:
+
+```powershell
+node mybacktests/qs/simple-example.mjs `
+  --jsonl --runs-dir mybacktests/qs/runs `
+  --from 2020-05 --to 2026-07
+```
+
+```
+Period: 2020-05-01 → 2026-07-01 (140798 bars)
+Net Profit: 1012.48 (10.12%)
+Total Trades: 833
+...
+Minimum Balance: 8447.20
+Total Swap: -1382.40 (negative = charged, positive = credited)
+```
+
+| Flag | Purpose |
+|---|---|
+| `--jsonl` | Write the JSONL journal (omit for console-only output) |
+| `--runs-dir <dir>` | Journal output dir (default `mybacktests/qs/runs`) |
+| `--from` / `--to` | Window as `YYYY-MM` (e.g. `--from 2020-05 --to 2026-07`) |
+| `--data-dir <dir>` | OHLC data dir (default `mybacktests/ohlc`) |
+| `--symbol` / `--timeframe` | Override the strategy symbol / timeframe |
+| `--lotsize <n>` | Override the "Position Lots" input (default 0.02) |
+| `--fastlen` / `--slowlen` | Override the MA-length inputs |
+| `--journal-name <file>` | Journal filename (defaults to a generated hash name) |
+| `--quiet` | Suppress the console report |
+
+### Reading results (both workflows)
+
+Both workflows emit the same JSONL journal. Parse it with the general-purpose
+parser to produce a Markdown report (metrics + monthly equity table) written
+next to the journal:
+
+```powershell
+node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/simple-example_a3f71c.jsonl
+```
+
+Run it with no arguments to target the latest journal in
+`mybacktests/qs/runs/`, or `--prefix <name>` to match by strategy name.
+
+## License
+
+Apache-2.0 — see [LICENSE](LICENSE). Copyright 2025-2026 Gilgamesh Pte. Ltd. See [NOTICE](NOTICE).

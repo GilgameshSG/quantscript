@@ -1,0 +1,91 @@
+// ── Money Flow Index (MFI) ───────────────────────────────────────────────────
+// MFI uses typical price * volume to measure buying/selling pressure.
+// Range: 0-100. Similar to RSI but volume-weighted.
+
+/**
+ * Compute MFI over full OHLCV arrays.
+ * Returns NaN for indices where the window hasn't filled yet.
+ *
+ * @param highs - High price series.
+ * @param lows - Low price series.
+ * @param closes - Close price series.
+ * @param volumes - Volume series.
+ * @param period - Lookback period (typically 14).
+ * @returns Array of MFI values (0-100).
+ */
+export function mfi(
+  highs: number[], lows: number[], closes: number[], volumes: number[],
+  period: number,
+): number[] {
+  const len = Math.min(highs.length, lows.length, closes.length, volumes.length);
+  const result: number[] = new Array(len).fill(NaN);
+  if (period <= 0 || len <= period) return result;
+
+  // Compute typical price
+  const tp: number[] = new Array(len);
+  for (let i = 0; i < len; i++) {
+    tp[i] = (highs[i] + lows[i] + closes[i]) / 3;
+  }
+
+  for (let i = period; i < len; i++) {
+    let posMF = 0, negMF = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      const rawMF = tp[j] * volumes[j];
+      if (tp[j] > tp[j - 1]) posMF += rawMF;
+      else if (tp[j] < tp[j - 1]) negMF += rawMF;
+    }
+    if (negMF === 0) result[i] = 100;
+    else {
+      const mfr = posMF / negMF;
+      result[i] = 100 - 100 / (1 + mfr);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Stateful MFI indicator — processes one OHLCV bar at a time.
+ */
+export class MFI {
+  private period: number;
+  private tpBuf: number[];
+  private volBuf: number[];
+  private count = 0;
+
+  constructor(period: number) {
+    this.period = period;
+    this.tpBuf = new Array(period + 1).fill(0);
+    this.volBuf = new Array(period + 1).fill(0);
+  }
+
+  /** Feed the next bar and return the current MFI (or NaN if not yet ready). */
+  update(high: number, low: number, close: number, volume: number): number {
+    const idx = this.count % (this.period + 1);
+    this.tpBuf[idx] = (high + low + close) / 3;
+    this.volBuf[idx] = volume;
+    this.count++;
+
+    if (this.count <= this.period) return NaN;
+
+    let posMF = 0, negMF = 0;
+    for (let j = 0; j < this.period; j++) {
+      const currIdx = (this.count - this.period + j + 1) % (this.period + 1);
+      const prevIdx = (this.count - this.period + j) % (this.period + 1);
+      const rawMF = this.tpBuf[currIdx] * this.volBuf[currIdx];
+      if (this.tpBuf[currIdx] > this.tpBuf[prevIdx]) posMF += rawMF;
+      else if (this.tpBuf[currIdx] < this.tpBuf[prevIdx]) negMF += rawMF;
+    }
+
+    if (negMF === 0) return 100;
+    const mfr = posMF / negMF;
+    return 100 - 100 / (1 + mfr);
+  }
+
+  /** Reset the indicator state. */
+  reset(): void {
+    this.tpBuf.fill(0);
+    this.volBuf.fill(0);
+    this.count = 0;
+  }
+}

@@ -1,0 +1,192 @@
+---
+name: backtest
+description: Run QuantScript (.qs) strategy backtests in the quantscript repo. Two equivalent pipelines — the QuantScript CLI interpreter (node packages/lang/dist/cli/index.js run1, executes the .qs directly) and the standalone .mjs port produced by mybacktests/tools/qsto.mjs. Use when asked to backtest a strategy, test a date range, compare cost models, or validate a strategy. All scheduling parameters (date range, data dir) are passed via CLI flags — never edit the .qs/.mjs for scheduling. Outputs a JSONL journal (the sole source of truth) plus a Markdown report via mybacktests/tools/parse-results.mjs.
+---
+
+# QuantScript Backtest
+
+## What this repo is
+
+A domain-specific language and backtest engine. Write strategies in QuantScript
+(`.qs`, a JavaScript-compatible DSL) and run offline backtests against monthly
+parquet candle data with a simulated broker (`SimEngine`/`SimBroker`). No
+platform, no live trading — backtest engine only.
+
+## Repo layout
+
+| Path | Contents |
+|---|---|
+| `mybacktests/qs/` | Strategy sources (`.qs`) and their generated `.mjs` ports |
+| `mybacktests/qs/runs/` | JSONL journals + `.md` reports (created on demand) |
+| `mybacktests/ohlc/` | Monthly candle data `{SYMBOL}_{TF}_{YYYY-MM}.parquet` |
+| `mybacktests/tools/` | `qsto.mjs` (converter), `parse-results.mjs` (report), `csv-to-parquet.mjs` |
+| `packages/lang/dist/cli/index.js` | The QuantScript CLI (`run1` = backtest command) |
+
+Data availability (as of writing): **15m parquet only** —
+`XAUUSD_15m_YYYY-MM.parquet`, from 2020-05.
+There is no 1m fill series and no CSV fallback in this repo, so `--fill-dir`
+(`--fill-file`) is a no-op here.
+
+Reference strategy: `mybacktests/qs/simple-example.qs` (XAUUSD 15m EMA
+crossover, `initial_capital: 10000`, 0.02 lots, spread 0.50, swap -30/-30
+pts/day).
+
+## Two ways to run a backtest
+
+Both pipelines share the strategy body, broker cost model, data, and journal
+format; results are in parity.
+
+| | Option A — CLI interpreter | Option B — `.mjs` port |
+|---|---|---|
+| What runs | The `.qs` directly (SimEngine) | Standalone JS port (SimBroker) |
+| Convert first? | No | Yes — `qsto.mjs` |
+| Date window | `--from`/`--to` Unix **seconds** | `--from`/`--to` **YYYY-MM** strings |
+| Data dir flag | `--file` / `--fill-file` | `--data-dir` / `--fill-dir` |
+| Journal | Always written (`--journal-dir`) | Opt-in via `--jsonl` |
+| Console | Discarded (`> $null`) | Human-readable report (or `--quiet`) |
+
+**The JSONL journal is the sole persistent artifact and the ONLY source of
+truth for results.** Always parse results from the journal with
+`parse-results.mjs`; never parse console output.
+
+## Workflow
+
+1. Decide the date window (default **2020-05 → 2026-07**).
+2. (Option B only) Convert `.qs` → `.mjs` with `qsto.mjs`.
+3. Run the backtest, writing the JSONL journal.
+4. Parse the journal with `parse-results.mjs` → `.md` report.
+5. Report headline metrics + a **monthly equity & stats table**; treat Max
+   Drawdown (mark-to-market) as a primary constraint alongside P&L.
+
+## Step 1 — Date window
+
+`--from` is inclusive; `--to` is **exclusive** (the month specified is NOT
+included — `--to 2026-07` means data through end of June 2026).
+
+- CLI interpreter: integer Unix seconds UTC:
+  `node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-07-01T00:00:00Z')/1000)"`
+  → `1588291200 1782864000`
+- `.mjs` port: `--from 2020-05 --to 2026-07` (YYYY-MM strings).
+
+## Step 2 — CLI interpreter (Option A)
+
+`run1` is the backtest command; plain `run` is live mode only. Run from the
+repo root:
+
+```powershell
+node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
+  --file mybacktests/ohlc --fill-file mybacktests/ohlc `
+  --symbol XAUUSD --timeframe 15m `
+  --from 1588291200 --to 1782864000 `
+  --snapshot-freq daily `
+  --journal-dir mybacktests/qs/runs `
+  --journal-name simple-example_a3f71c.jsonl `
+  --quiet --summary-json > $null
+```
+
+`npm run backtest -- <same args>` is shorthand for
+`node packages/lang/dist/cli/index.js run1`.
+
+| Flag | Purpose |
+|---|---|
+| `run1` | Backtest command — `run` is live mode only |
+| `--file` / `--fill-file <dir>` | OHLC data dir; auto-discovers `{SYMBOL}_{TF}_{YYYY-MM}.parquet` |
+| `--symbol` / `--timeframe` | Select data prefix/segment (overrides script declaration) |
+| `--from` / `--to` | Window as **integer Unix seconds** — `YYYY-MM-DD` strings fail silently |
+| `--snapshot-freq` | `daily` (default) or `monthly` account snapshots |
+| `--journal-dir` / `--journal-name` | Journal output (default dir: `.qs/runs`) |
+
+stdout is discarded (`> $null`) — the journal is the source of truth.
+
+## Step 3 — Convert with `qsto.mjs` (Option B)
+
+Always re-convert before running; it is fast and deterministic:
+
+```powershell
+node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
+# qs2mjs: Converting mybacktests/qs/simple-example.qs...
+#   Output: mybacktests/qs/simple-example.mjs (274 lines)
+qs2mjs: Done.
+```
+
+Usage: `node mybacktests/tools/qsto.mjs <input.qs> [--output <out.mjs>]
+[--runs-dir <dir>]`. The port is written next to the input (override with
+`--output`). Strategy `input.*` values become CLI flags on the port
+(`--lotsize`, `--fastlen`, `--slowlen`, …).
+
+## Step 4 — Run the `.mjs` port (Option B)
+
+```powershell
+node mybacktests/qs/simple-example.mjs `
+  --jsonl --runs-dir mybacktests/qs/runs `
+  --from 2020-05 --to 2026-07
+```
+
+The port prints the full report to the console and, with `--jsonl`, writes the
+journal. Relative `--runs-dir`/`--data-dir` resolve against the repo root
+(found from the script's own location via the nearest `package.json`), never
+the shell CWD; absolute paths are used as-is.
+
+| Flag | Purpose |
+|---|---|
+| `--jsonl` | Write the JSONL journal (omit for console-only output) |
+| `--runs-dir <dir>` | Journal dir (default `mybacktests/qs/runs`) |
+| `--from` / `--to` | Window as `YYYY-MM` (exclusive `--to`) |
+| `--data-dir <dir>` | OHLC data dir (default `mybacktests/ohlc`) |
+| `--symbol` / `--timeframe` | Override strategy symbol / timeframe |
+| `--lotsize <n>` etc. | Override strategy `input.*` defaults |
+| `--journal-name <file>` | Journal filename (hash default baked at conversion) |
+| `--quiet` | Suppress per-bar console output |
+
+Journal filename format: `{strategy-name}_{6-char-hash}.jsonl`. Find the
+latest: `Get-ChildItem mybacktests/qs/runs/*.jsonl | Sort-Object LastWriteTime -Descending | Select-Object -First 1`.
+
+## Step 5 — Parse results (both pipelines)
+
+```powershell
+node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/simple-example_a3f71c.jsonl
+```
+
+Writes `<basename>.md` next to the journal containing: overall metrics (Net
+P&L, Max DD, PF, WR, Sharpe/Sortino/Calmar), **monthly equity table** (End
+Equity, Net P&L, Open P&L, Max DD%, Pos Size, Notional), the full run report
+box, and analysis. Also accepts `--prefix <name>` and no-args (latest journal
+in `mybacktests/qs/runs/`). An explicit journal path wins over `--runs-dir`.
+
+**Always include the monthly equity & stats table in reports** (Month, Net
+P&L, PF, WR%, Max DD%, Trades), aggregated from the daily `account.snapshot`
+events — even a single-month run gets a one-row table. **Max Drawdown
+(mark-to-market) is a primary optimization target**: a variant with +20% P&L
+but double Max DD is not an improvement; report P&L/Max DD ratios.
+
+## Key journal fields
+
+- `run.summary` → `data`: `netPnl`, `maxDrawdownOpen` (always report this
+  one), `totalTrades`, `winRate`, `profitFactor`, `finalEquity`, `activity`,
+  `barCount`
+- `run.manifest` → `data`: `strategyFile` (source `.qs` path), `portFile`
+  (`.mjs` runs; `null` for CLI runs), `scriptName`, `symbol`, `timeframe`,
+  `broker` (spread/perLotFee/capital/swapLong/swapShort/swapMode/candlePrice)
+- `account.snapshot` → `data`: `time` (Unix seconds — derive date with
+  `new Date(t * 1000).toISOString()`), `equity`, `cash`, `openPnl`,
+  `netProfit`, `drawdown`, `positionSize`, `notional` — one per trading day
+  with `--snapshot-freq daily`
+- `console.journal` → strategy-authored notes (`message`, `tags`)
+
+## PowerShell traps (all hit in practice)
+
+- **NEVER parse journals with PowerShell.** `ConvertFrom-Json` silently
+  coerces ISO 8601 strings to `[System.DateTime]`, breaking `.Substring()`.
+  Always use the `.mjs` parser.
+- NEVER pipe a run through `Select-Object -First N` — it terminates the
+  pipeline and **kills the backtest mid-run**.
+- Do NOT create `.log` files — the journal is the persistent artifact.
+- Run backtests synchronously; even multi-year runs complete in seconds.
+
+## Sanity commands
+
+```powershell
+node -e "import('@quantscript/sim-broker').then(m => console.log('sim-broker OK:', Object.keys(m).join(', ')))"
+npx vitest run --root packages/sim-broker
+npx vitest run --root packages/lang
+```

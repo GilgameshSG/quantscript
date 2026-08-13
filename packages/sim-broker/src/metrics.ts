@@ -1,0 +1,366 @@
+// ── Performance Metrics Calculator ─────────────────────────────────────────────────
+
+import type { Trade, EquitySnapshot, PerformanceMetrics, AggregatedRiskMetrics } from './types.ts';
+
+/**
+ * Compute comprehensive performance metrics from closed trades and equity history.
+ * Pure function — no side effects.
+ */
+export function computeMetrics(
+  closedTrades: Trade[],
+  equityHistory: EquitySnapshot[],
+  initialCapital: number,
+): PerformanceMetrics {
+  const totalTrades = closedTrades.length;
+
+  // ── Cost totals (commission + swap are already netted into each trade's pnl) ──
+  let totalCommission = 0;
+  let totalSwap = 0;
+  for (const t of closedTrades) {
+    totalCommission += t.commission ?? 0;
+    totalSwap += t.swap ?? 0;
+  }
+
+  // ── Realized drawdown (realized equity = initialCapital + cumulative closed PnL) ──
+  let maxDrawdownClosed = 0;
+  let maxDrawdownClosedPercent = 0;
+  let peak = initialCapital;
+
+  for (const snap of equityHistory) {
+    const realizedEquity = initialCapital + snap.netProfit;
+    if (realizedEquity > peak) peak = realizedEquity;
+    const dd = peak - realizedEquity;
+    if (dd > maxDrawdownClosed) maxDrawdownClosed = dd;
+    const ddPct = peak > 0 ? (dd / peak) * 100 : 0;
+    if (ddPct > maxDrawdownClosedPercent) maxDrawdownClosedPercent = ddPct;
+  }
+
+  // ── Max drawdown (mark-to-market equity = realized + unrealized PnL) ─────────
+  // This is THE risk metric: an open basket sitting underwater shows up here
+  // immediately, whereas the realized figure above stays flat until it closes.
+  let maxDrawdownOpen = 0;
+  let maxDrawdownOpenPercent = 0;
+  let maxDrawdownDurationBars = 0;
+  let floatingPeak = initialCapital;
+  let barsUnderwater = 0;
+  let first = true;
+
+  // Worst open PnL: the most negative openProfit across all equity snapshots
+  let worstOpenPnl = 0;
+  // Minimum balance: lowest realized balance (initial capital + cumulative closed PnL)
+  let minimumBalance = initialCapital;
+
+  for (const snap of equityHistory) {
+    const equity = snap.equity;
+    if (first || equity >= floatingPeak) {
+      // New (or initial) high-water mark: reset the underwater streak. Using >=
+      // means a flat equity curve at the peak counts as zero-duration drawdown.
+      floatingPeak = equity;
+      barsUnderwater = 0;
+      first = false;
+    } else {
+      barsUnderwater++;
+      if (barsUnderwater > maxDrawdownDurationBars) maxDrawdownDurationBars = barsUnderwater;
+    }
+    const dd = floatingPeak - equity;
+    if (dd > maxDrawdownOpen) maxDrawdownOpen = dd;
+    const ddPct = floatingPeak > 0 ? (dd / floatingPeak) * 100 : 0;
+    if (ddPct > maxDrawdownOpenPercent) maxDrawdownOpenPercent = ddPct;
+    if (snap.openProfit < worstOpenPnl) worstOpenPnl = snap.openProfit;
+    // Track minimum realized balance
+    const realizedBalance = initialCapital + snap.netProfit;
+    if (realizedBalance < minimumBalance) minimumBalance = realizedBalance;
+  }
+
+  // ── Sharpe / Sortino (computed from per-trade returns for accuracy) ────────────
+  const sharpeRatio = computeSharpeRatio(closedTrades, initialCapital);
+  const sortinoRatio = computeSortinoRatio(closedTrades, initialCapital);
+
+  if (totalTrades === 0) {
+    return {
+      ...emptyMetrics(initialCapital),
+      maxDrawdownClosed, maxDrawdownClosedPercent,
+      maxDrawdownOpen, maxDrawdownOpenPercent,
+      worstOpenPnl, minimumBalance, maxDrawdownDurationBars,
+      sharpeRatio, sortinoRatio,
+      totalCommission, totalSwap,
+    };
+  }
+
+  // ── Win / Loss breakdown ─────────────────────────────────────────────────────────
+  const winningTrades = closedTrades.filter(t => t.pnl > 0);
+  const losingTrades = closedTrades.filter(t => t.pnl <= 0);
+
+  const winCount = winningTrades.length;
+  const lossCount = losingTrades.length;
+
+  const grossProfit = winningTrades.reduce((sum, t) => sum + t.pnl, 0);
+  const grossLoss = Math.abs(losingTrades.reduce((sum, t) => sum + t.pnl, 0));
+
+  const netProfit = grossProfit - grossLoss;
+  const netProfitPercent = initialCapital > 0 ? (netProfit / initialCapital) * 100 : 0;
+
+  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? Infinity : 0);
+
+  const winRate = totalTrades > 0 ? (winCount / totalTrades) * 100 : 0;
+  const percentProfitable = winRate;
+
+  const avgWin = winCount > 0 ? grossProfit / winCount : 0;
+  const avgLoss = lossCount > 0 ? grossLoss / lossCount : 0;
+
+  const largestWin = winningTrades.length > 0
+    ? winningTrades.reduce((max, t) => Math.max(max, t.pnl), -Infinity)
+    : 0;
+  const largestLoss = losingTrades.length > 0
+    ? losingTrades.reduce((min, t) => Math.min(min, t.pnl), Infinity)
+    : 0;
+
+  const avgTrade = totalTrades > 0 ? netProfit / totalTrades : 0;
+  const expectancy = avgTrade;
+
+  // ── Risk ratios anchored on max drawdown ──────────────────────────────────────────
+  const calmarRatio = maxDrawdownOpen > 0 ? netProfit / maxDrawdownOpen : 0;
+  const recoveryFactor = calmarRatio;
+
+  // ── Aggregated risk metrics (daily & monthly) ────────────────────────────────
+  const daily = computeAggregatedRiskMetrics(equityHistory, 'daily');
+  const monthly = computeAggregatedRiskMetrics(equityHistory, 'monthly');
+
+  return {
+    netProfit,
+    netProfitPercent,
+    grossProfit,
+    grossLoss,
+    profitFactor,
+    totalTrades,
+    winningTrades: winCount,
+    losingTrades: lossCount,
+    winRate,
+    avgWin,
+    avgLoss,
+    largestWin,
+    largestLoss,
+    maxDrawdownClosed,
+    maxDrawdownClosedPercent,
+    maxDrawdownOpen,
+    maxDrawdownOpenPercent,
+    worstOpenPnl,
+    minimumBalance,
+    maxDrawdownDurationBars,
+    calmarRatio,
+    recoveryFactor,
+    sortinoRatio,
+    avgTrade,
+    sharpeRatio,
+    percentProfitable,
+    expectancy,
+    totalCommission,
+    totalSwap,
+    daily,
+    monthly,
+  };
+}
+
+/**
+ * Compute simplified annualized Sharpe ratio from closed trade returns.
+ */
+function computeSharpeRatio(closedTrades: Trade[], initialCapital: number): number {
+  if (closedTrades.length < 2) return 0;
+
+  const sorted = [...closedTrades].sort((a, b) => (a.exitBar ?? 0) - (b.exitBar ?? 0));
+  const returns: number[] = [];
+  let runningEquity = initialCapital;
+
+  for (const trade of sorted) {
+    if (runningEquity > 0) {
+      returns.push(trade.pnl / runningEquity);
+    }
+    runningEquity += trade.pnl;
+  }
+
+  if (returns.length < 2) return 0;
+
+  const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
+  const variance = returns.reduce((s, r) => s + (r - mean) ** 2, 0) / (returns.length - 1);
+  const stdev = Math.sqrt(variance);
+
+  if (stdev === 0) return 0;
+  return (mean / stdev) * Math.sqrt(252);
+}
+
+/**
+ * Compute simplified annualized Sortino ratio from closed trade returns.
+ * Like {@link computeSharpeRatio} but the dispersion term only counts losing
+ * trades (downside deviation), so profitable upside volatility is not penalized.
+ */
+function computeSortinoRatio(closedTrades: Trade[], initialCapital: number): number {
+  if (closedTrades.length < 2) return 0;
+
+  const sorted = [...closedTrades].sort((a, b) => (a.exitBar ?? 0) - (b.exitBar ?? 0));
+  const returns: number[] = [];
+  let runningEquity = initialCapital;
+
+  for (const trade of sorted) {
+    if (runningEquity > 0) {
+      returns.push(trade.pnl / runningEquity);
+    }
+    runningEquity += trade.pnl;
+  }
+
+  if (returns.length < 2) return 0;
+
+  const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
+  const downside = returns.filter(r => r < 0);
+  if (downside.length === 0) return 0;
+  const downsideDev = Math.sqrt(downside.reduce((s, r) => s + r * r, 0) / downside.length);
+
+  if (downsideDev === 0) return 0;
+  return (mean / downsideDev) * Math.sqrt(252);
+}
+
+// ── Aggregated Risk Metrics (daily / monthly) ─────────────────────────────────────
+// Collapses bar-level equity history into daily or monthly period-end snapshots,
+// then computes Sharpe, Sortino, Calmar, Max DD, and volatility from the
+// period-end returns series. These are directly comparable to the metrics
+// reported by hedge funds and quant desks on monthly factsheets.
+
+/**
+ * Collapse bar-level equity snapshots into period-end (daily or monthly) values.
+ * Keeps the last snapshot per calendar period (UTC).
+ */
+function collapseEquityCurve(
+  equityHistory: EquitySnapshot[],
+  period: 'daily' | 'monthly',
+): EquitySnapshot[] {
+  if (equityHistory.length === 0) return [];
+  const collapsed = new Map<string, EquitySnapshot>();
+  for (const snap of equityHistory) {
+    const d = new Date(snap.time * 1000);
+    const key = period === 'daily'
+      ? d.toISOString().slice(0, 10)   // "2024-01-15"
+      : d.toISOString().slice(0, 7);   // "2024-01"
+    collapsed.set(key, snap);           // last snap per period wins (iteration is chronological)
+  }
+  return [...collapsed.values()];
+}
+
+/**
+ * Compute risk metrics from a period-aggregated equity curve.
+ * Returns null if there are fewer than 3 period-end points (need ≥2 returns).
+ */
+function computeAggregatedRiskMetrics(
+  equityHistory: EquitySnapshot[],
+  period: 'daily' | 'monthly',
+): AggregatedRiskMetrics | null {
+  const collapsed = collapseEquityCurve(equityHistory, period);
+  if (collapsed.length < 3) return null;
+
+  const periodsPerYear = period === 'daily' ? 365 : 12;
+  const n = collapsed.length;
+
+  // ── Returns series ───────────────────────────────────────────────────────────
+  const returns: number[] = [];
+  for (let i = 1; i < n; i++) {
+    const prev = collapsed[i - 1].equity;
+    returns.push(prev !== 0 ? (collapsed[i].equity - prev) / Math.abs(prev) : 0);
+  }
+  if (returns.length < 2) return null;
+
+  // ── Basic statistics ─────────────────────────────────────────────────────────
+  const meanReturn = returns.reduce((s, r) => s + r, 0) / returns.length;
+  const variance = returns.reduce((s, r) => s + (r - meanReturn) ** 2, 0) / (returns.length - 1);
+  const stdReturn = Math.sqrt(variance);
+  const downsideReturns = returns.filter(r => r < 0);
+  const downsideDev = downsideReturns.length > 0
+    ? Math.sqrt(downsideReturns.reduce((s, r) => s + r * r, 0) / downsideReturns.length)
+    : 0;
+
+  // ── Max drawdown ─────────────────────────────────────────────────────────────
+  let peak = collapsed[0].equity;
+  let maxDD = 0;
+  let maxDDPct = 0;
+  let maxDDDuration = 0;
+  let peakIdx = 0;
+
+  for (let i = 0; i < n; i++) {
+    const eq = collapsed[i].equity;
+    if (eq > peak) {
+      peak = eq;
+      const duration = i - peakIdx;
+      if (duration > maxDDDuration) maxDDDuration = duration;
+      peakIdx = i;
+    }
+    const dd = peak - eq;
+    if (dd > maxDD) maxDD = dd;
+    const ddPct = peak > 0 ? (dd / peak) * 100 : 0;
+    if (ddPct > maxDDPct) maxDDPct = ddPct;
+  }
+  // Check trailing drawdown duration
+  const trailingDuration = (n - 1) - peakIdx;
+  if (trailingDuration > maxDDDuration) maxDDDuration = trailingDuration;
+
+  // ── Annualized metrics ───────────────────────────────────────────────────────
+  const volatility = stdReturn * Math.sqrt(periodsPerYear);
+  const sharpeRatio = stdReturn > 0
+    ? (meanReturn / stdReturn) * Math.sqrt(periodsPerYear)
+    : 0;
+  const sortinoRatio = downsideDev > 0
+    ? (meanReturn / downsideDev) * Math.sqrt(periodsPerYear)
+    : 0;
+
+  // ── Total return & Calmar ────────────────────────────────────────────────────
+  const totalReturn = collapsed[0].equity > 0
+    ? (collapsed[n - 1].equity - collapsed[0].equity) / collapsed[0].equity
+    : 0;
+  // Annualized return: totalReturn × (periodsPerYear / n)
+  const annualizedReturn = totalReturn * (periodsPerYear / n);
+  const calmarRatio = maxDDPct > 0 ? annualizedReturn / (maxDDPct / 100) : 0;
+
+  return {
+    sharpeRatio,
+    sortinoRatio,
+    calmarRatio,
+    maxDrawdown: maxDD,
+    maxDrawdownPercent: maxDDPct,
+    maxDrawdownDurationPeriods: maxDDDuration,
+    volatility,
+    totalReturn,
+    periodsCount: n,
+  };
+}
+
+function emptyMetrics(initialCapital: number): PerformanceMetrics {
+  return {
+    netProfit: 0,
+    netProfitPercent: 0,
+    grossProfit: 0,
+    grossLoss: 0,
+    profitFactor: 0,
+    totalTrades: 0,
+    winningTrades: 0,
+    losingTrades: 0,
+    winRate: 0,
+    avgWin: 0,
+    avgLoss: 0,
+    largestWin: 0,
+    largestLoss: 0,
+    maxDrawdownClosed: 0,
+    maxDrawdownClosedPercent: 0,
+    maxDrawdownOpen: 0,
+    maxDrawdownOpenPercent: 0,
+    worstOpenPnl: 0,
+    minimumBalance: initialCapital,
+    maxDrawdownDurationBars: 0,
+    calmarRatio: 0,
+    recoveryFactor: 0,
+    sortinoRatio: 0,
+    avgTrade: 0,
+    sharpeRatio: 0,
+    percentProfitable: 0,
+    expectancy: 0,
+    totalCommission: 0,
+    totalSwap: 0,
+    daily: null,
+    monthly: null,
+  };
+}
