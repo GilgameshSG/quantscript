@@ -178,7 +178,7 @@ describe('Stateful Incremental Indicators', () => {
     expect(differCount).toBeGreaterThan(20);
   });
 
-  it('ta.ema first called late (warmup skip) matches streaming rolling semantics', async () => {
+  it('ta.ema first called late (warmup skip) matches full-history replay seeding', async () => {
     const { result, interpreter } = await runScript(`
       event.onCandle((candle) => {
         // Warmup skip: first ta.ema call happens at candleIndex 25.
@@ -192,22 +192,19 @@ describe('Stateful Incremental Indicators', () => {
     const ema10 = interpreter.getChartData().plots.find(p => p.title === 'EMA10_LATE');
     expect(ema10).toBeDefined();
 
-    // The seed must feed only the current bar (no history backfill), so the
-    // EMA stays NaN until 10 bars have been fed from the first call onward —
-    // matching the @quantscript/ta streaming classes used by .mjs ports.
+    // Replay seeding: the seed feeds ALL loaded bars oldest -> current, so the
+    // late first call already carries full history — the value at bar 25 must
+    // equal a streaming EMA fed from bar 0, and every plotted bar is finite.
     const bars = generateBars(60);
     const streaming = new EMA(10);
-    for (let i = 25; i < 60; i++) {
+    let expected = NaN;
+    for (let i = 0; i < 60; i++) {
       const val = streaming.update(bars[i].close);
+      if (i < 25) continue;
+      expected = val;
       const plotted = ema10!.values[i];
-      if (i < 25 + 9) {
-        // Period not yet satisfied: bars 25..33 are NaN.
-        expect(plotted === null || !Number.isFinite(plotted)).toBe(true);
-      } else {
-        // Bar 34+ must exactly equal the streaming EMA fed only from bar 25.
-        expect(Number.isFinite(plotted)).toBe(true);
-        expect(Math.abs(plotted - val)).toBeLessThan(1e-9);
-      }
+      expect(Number.isFinite(plotted)).toBe(true);
+      expect(Math.abs(plotted - expected)).toBeLessThan(1e-9);
     }
   });
 

@@ -31,26 +31,5 @@
     "typescript": "^5.7.3",
     "vitest": "^3.2.1"
   },
-  "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/GilgameshSG/quantscript.git",
-    "directory": "packages/sim-broker"
-  },
-  "homepage": "https://quantscript.com",
-  "bugs": {
-    "url": "https://github.com/GilgameshSG/quantscript/issues"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "keywords": [
-    "quantscript",
-    "trading",
-    "broker",
-    "simulator",
-    "backtest",
-    "fx",
-    "cfd"
-  ]
+  "license": "MIT"
 }

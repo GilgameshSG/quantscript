@@ -54,7 +54,7 @@ import { StdoutSink } from '@quantscript/journal';
 import { JsonlSink } from '@quantscript/journal';
 import type { JournalOutput, AuditSinkFn, JournalConfig } from '@quantscript/journal';
 import {
-  type StateSnapshot, CURRENT_SNAPSHOT_VERSION,
+  type StateSnapshot, type TradingEngineSnapshot, CURRENT_SNAPSHOT_VERSION,
   computeHash, computeObjectHash, migrateStateSnapshot,
 } from './state-snapshot.ts';
 import { StatementExprEvaluator } from './evaluator.ts';
@@ -142,6 +142,10 @@ export class QuantScriptInterpreter {
   // Prevents duplicate registration when ensureTradingEngine() is called multiple times,
   // while still allowing registration when the engine was pre-created by importState().
   private _eventBuiltinsRegistered = false;
+  // Trading engine state deferred by importState() in live mode. Live engine creation is
+  // owned by the live runtime and must happen after the host connects the transport, so
+  // the restore is applied when ensureTradingEngine() creates the live engine.
+  private _pendingTradingStateRestore?: TradingEngineSnapshot | null;
   private tradeContext?: import('./builtins/trade.ts').TradeContext;
   /** Live runtime injected by the host (strategy-do, CLI `run`) for live mode. */
   private liveRuntime?: LiveBrokerRuntime;
@@ -687,6 +691,18 @@ export class QuantScriptInterpreter {
         this._liveRiskGuard = result.riskGuard;
       } else {
         this.engineLifecycle.createEngineForMode(this.mode, initialConfig);
+      }
+
+      // Apply trading state deferred by importState() (CF worker cold start with a
+      // restored snapshot — the live engine didn't exist then, so the restore was
+      // stashed until this point).
+      if (this._pendingTradingStateRestore) {
+        this.engineLifecycle.tradingEngine!.importState(this._pendingTradingStateRestore);
+        this._pendingTradingStateRestore = undefined;
+        // Snapshots exported by a non-live engine (stale sim-era snapshots) carry
+        // a stale executionMode — force the freshly created engine back to the
+        // resolved mode.
+        this.engineLifecycle.tradingEngine!.setExecutionMode(this.mode);
       }
 
       // Configure virtual account if allocated_capital was set
@@ -1318,29 +1334,51 @@ export class QuantScriptInterpreter {
     // 3. Restore trading engine state (if present in snapshot and not a config mismatch)
     const configMismatch = warnings.some(w => w.includes('Config hash mismatch'));
     if (migrated.trading && !configMismatch) {
-      // If we don't have an engine yet, create one based on the interpreter mode.
-      // Use interpreter.mode (not trading.executionMode) to ensure the engine type
-      // matches the intended mode. This handles cases where the snapshot was created
-      // with a different engine type (e.g., SIM mode snapshot for a LIVE script).
-      if (!this.engineLifecycle.tradingEngine) {
+      if (this.engineLifecycle.tradingEngine) {
+        // Engine already exists — restore the mutable state into it
+        this.engineLifecycle.tradingEngine.importState(migrated.trading);
+      } else if (this.mode === 'live') {
+        // Live engine creation is owned by the live runtime (ensureLiveEngine) and
+        // must run after the host connects the transport (setLiveWire/setLiveBroker).
+        // Creating a sim engine here via createEngineForMode() would bypass the
+        // LiveBrokerAdapter and leave orders local. Defer the restore until
+        // ensureTradingEngine() creates the live engine.
+        this._pendingTradingStateRestore = migrated.trading;
+        this.logFn(
+          '[importState] live mode — deferred trading engine restore until live engine creation',
+          LogLevel.INFO,
+        );
+      } else {
+        // Create one based on the interpreter mode. Use interpreter.mode (not
+        // trading.executionMode) to ensure the engine type matches the intended
+        // mode. This handles cases where the snapshot was created with a different
+        // engine type (e.g., SIM mode snapshot for a LIVE script).
         const engineMode = this.mode === 'indicator' ? 'backtest' : this.mode;
         this.engineLifecycle.createEngineForMode(
           engineMode,
           migrated.trading.config as unknown as Record<string, unknown>,
         );
+        this.engineLifecycle.tradingEngine!.importState(migrated.trading);
       }
-      // Restore the mutable state into the engine
-      this.engineLifecycle.tradingEngine!.importState(migrated.trading);
     } else if (migrated.trading && configMismatch) {
       // Config changed — restore trading engine but reset derived state
-      if (!this.engineLifecycle.tradingEngine) {
+      if (this.engineLifecycle.tradingEngine) {
+        this.engineLifecycle.tradingEngine.importState(migrated.trading);
+      } else if (this.mode === 'live') {
+        // Same as above — defer until the live runtime creates the live engine.
+        this._pendingTradingStateRestore = migrated.trading;
+        this.logFn(
+          '[importState] live mode (config mismatch) — deferred trading engine restore until live engine creation',
+          LogLevel.INFO,
+        );
+      } else {
         const engineMode = this.mode === 'indicator' ? 'backtest' : this.mode;
         this.engineLifecycle.createEngineForMode(
           engineMode,
           migrated.trading.config as unknown as Record<string, unknown>,
         );
+        this.engineLifecycle.tradingEngine!.importState(migrated.trading);
       }
-      this.engineLifecycle.tradingEngine!.importState(migrated.trading);
       // Note: the engine's importState restores everything; the host environment
       // should be aware that input-dependent derived values may be stale.
     }

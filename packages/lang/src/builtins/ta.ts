@@ -212,8 +212,10 @@ function classBasedIndicator<T>(
   let state = _runtimeCtx.getIndicatorState(key);
 
   if (!state) {
-    // ── Seed ── Create instance and feed the current bar (rolling, matching
-    // the @quantscript/ta streaming classes — no history backfill).
+    // ── Seed ── Create instance and replay all loaded history (bar 0 -> barIdx)
+    // through it, so state matches a run that streamed every bar from the start
+    // (see replaySeed* helpers). Critical for hosts that begin executing
+    // mid-series, e.g. CF-DO live deployments.
     state = createState(barIdx, DEFAULT_HISTORY_DEPTH, fnName);
     const instance = ops.create();
     (state as any).instance = instance;
@@ -245,6 +247,78 @@ function classBasedIndicator<T>(
   const val = readHistory(state, 0);
   const result = historyToQS(val);
   return withLazySeriesFromState(result, state, fallbackFn);
+}
+
+// ── Replay seeding ───────────────────────────────────────────────────────────
+// On the first call of an indicator (state seed), feed EVERY loaded bar from
+// oldest (offset barIdx) to current (offset 0) through the streaming instance
+// in chronological order. This is bit-identical to having streamed the bars
+// one by one since the start of the loaded history — required for hosts that
+// begin executing mid-series (e.g. CF-DO live deployments), where a single-bar
+// seed would leave recursive indicators (EMA/RMA/RSI/ATR/...) NaN or far off
+// their converged values. Feeding all bars (no early return) keeps the state
+// identical to a full bar-0 replay.
+
+function replaySeed(
+  inst: { update(v: number): number },
+  s: Series<QSValue>,
+  barIdx: number,
+): number {
+  let result = NaN;
+  for (let i = barIdx; i >= 0; i--) {
+    const v = s.get(i);
+    if (!v || isNull(v)) continue;
+    result = inst.update(toNumber(v));
+  }
+  return result;
+}
+
+function replaySeedHL(
+  inst: { update(h: number, l: number): number },
+  hS: Series<QSValue>,
+  lS: Series<QSValue>,
+  barIdx: number,
+): number {
+  let result = NaN;
+  for (let i = barIdx; i >= 0; i--) {
+    const h = hS.get(i), l = lS.get(i);
+    if (!h || !l || isNull(h) || isNull(l)) continue;
+    result = inst.update(toNumber(h), toNumber(l));
+  }
+  return result;
+}
+
+function replaySeedHLC(
+  inst: { update(h: number, l: number, c: number): number },
+  hS: Series<QSValue>,
+  lS: Series<QSValue>,
+  cS: Series<QSValue>,
+  barIdx: number,
+): number {
+  let result = NaN;
+  for (let i = barIdx; i >= 0; i--) {
+    const h = hS.get(i), l = lS.get(i), c = cS.get(i);
+    if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) continue;
+    result = inst.update(toNumber(h), toNumber(l), toNumber(c));
+  }
+  return result;
+}
+
+function replaySeedHLCV(
+  inst: { update(h: number, l: number, c: number, v: number): number },
+  hS: Series<QSValue>,
+  lS: Series<QSValue>,
+  cS: Series<QSValue>,
+  vS: Series<QSValue>,
+  barIdx: number,
+): number {
+  let result = NaN;
+  for (let i = barIdx; i >= 0; i--) {
+    const h = hS.get(i), l = lS.get(i), c = cS.get(i), v = vS.get(i);
+    if (!h || !l || !c || !v || isNull(h) || isNull(l) || isNull(c) || isNull(v)) continue;
+    result = inst.update(toNumber(h), toNumber(l), toNumber(c), toNumber(v));
+  }
+  return result;
 }
 
 /** Compute SMA over a source series at a given historical offset. */
@@ -954,14 +1028,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'sma', series, {
         extraKey: `${len}`,
         create: () => new SMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -983,14 +1050,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'ema', series, {
         extraKey: `${len}`,
         create: () => new EMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1009,14 +1069,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'rma', series, {
         extraKey: `${len}`,
         create: () => new RMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1035,14 +1088,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'wma', series, {
         extraKey: `${len}`,
         create: () => new WMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1061,14 +1107,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'swma', series, {
         extraKey: `${len}`,
         create: () => new SWMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1087,14 +1126,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'hma', series, {
         extraKey: `${len}`,
         create: () => new HMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1115,14 +1147,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'alma', series, {
         extraKey: `${len}:${almaOffset}:${sigma}`,
         create: () => new ALMA(len, almaOffset, sigma),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1141,14 +1166,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'linreg', series, {
         extraKey: `${len}`,
         create: () => new LinReg(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1170,14 +1188,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'rsi', series, {
         extraKey: `${len}`,
         create: () => new RSI(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1239,11 +1250,10 @@ export function getTaBuiltins(): BuiltinDef[] {
         const instance = new MACD(fastLen, slowLen, signalLen);
         (state as any).instance = instance;
         let lastResult: { macd: number; signal: number; histogram: number } | null = null;
-        // Rolling seed: feed only the current bar. No history backfill —
-        // matches the @quantscript/ta streaming classes (NaN until the
-        // indicator's period is satisfied from the first call onward).
-        const v = series.get(0);
-        if (v && !isNull(v)) {
+        // Replay seed: feed all loaded bars oldest -> current (see replaySeed).
+        for (let i = barIdx; i >= 0; i--) {
+          const v = series.get(i);
+          if (!v || isNull(v)) continue;
           const result = instance.update(toNumber(v));
           if (!isNaN(result.macd)) lastResult = result;
         }
@@ -1322,14 +1332,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'stoch', srcSeries, {
         extraKey: `${len}:${seriesId(hS)}:${seriesId(lS)}`,
         create: () => new Stoch(len),
-        seed: (inst, _s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const h = hS.get(0), l = lS.get(0), c = srcSeries.get(0);
-          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
-          return inst.update(toNumber(h), toNumber(l), toNumber(c));
-        },
+        seed: (inst, _s, barIdx) => replaySeedHLC(inst, hS, lS, srcSeries, barIdx),
         step: (inst, _s, offsetFromCurrent) => {
           const h = hS.get(offsetFromCurrent), l = lS.get(offsetFromCurrent), c = srcSeries.get(offsetFromCurrent);
           if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
@@ -1348,14 +1351,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'roc', series, {
         extraKey: `${len}`,
         create: () => new ROC(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1374,14 +1370,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'mom', series, {
         extraKey: `${len}`,
         create: () => new MOM(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1402,14 +1391,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'stdev', series, {
         extraKey: `${len}`,
         create: () => new STDEV(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1428,14 +1410,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'variance', series, {
         extraKey: `${len}`,
         create: () => new Variance(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1454,14 +1429,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'dev', series, {
         extraKey: `${len}`,
         create: () => new DEV(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -1505,11 +1473,10 @@ export function getTaBuiltins(): BuiltinDef[] {
         const instance = new BBands(len, mult);
         (state as any).instance = instance;
         let lastResult: [number, number, number] | null = null;
-        // Rolling seed: feed only the current bar. No history backfill —
-        // matches the @quantscript/ta streaming classes (NaN until the
-        // indicator's period is satisfied from the first call onward).
-        const v = series.get(0);
-        if (v && !isNull(v)) {
+        // Replay seed: feed all loaded bars oldest -> current (see replaySeed).
+        for (let i = barIdx; i >= 0; i--) {
+          const v = series.get(i);
+          if (!v || isNull(v)) continue;
           const result = instance.update(toNumber(v));
           if (!isNaN(result[0])) lastResult = result;
         }
@@ -1626,14 +1593,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'atr', primarySeries, {
         extraKey: `${len}:${seriesId(lowSeries)}:${seriesId(closeSeries)}`,
         create: () => new ATR(len),
-        seed: (inst, _s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const h = highSeries.get(0), l = lowSeries.get(0), c = closeSeries.get(0);
-          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
-          return inst.update(toNumber(h), toNumber(l), toNumber(c));
-        },
+        seed: (inst, _s, barIdx) => replaySeedHLC(inst, highSeries, lowSeries, closeSeries, barIdx),
         step: (inst, _s, offsetFromCurrent) => {
           const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent);
           if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
@@ -1656,14 +1616,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'vwma', sourceSeries, {
         extraKey: `${len}:${seriesId(volumeSeries)}`,
         create: () => new VWMA(len),
-        seed: (inst, _s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const p = sourceSeries.get(0), v = volumeSeries.get(0);
-          if (!p || !v || isNull(p) || isNull(v)) return NaN;
-          return inst.update(toNumber(p), toNumber(v));
-        },
+        seed: (inst, _s, barIdx) => replaySeedHL(inst, sourceSeries, volumeSeries, barIdx),
         step: (inst, _s, offsetFromCurrent) => {
           const p = sourceSeries.get(offsetFromCurrent), v = volumeSeries.get(offsetFromCurrent);
           if (!p || !v || isNull(p) || isNull(v)) return NaN;
@@ -1724,14 +1677,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'sar', highSeries, {
         extraKey: `${start}:${increment}:${maxAF}:${seriesId(lowSeries)}`,
         create: () => new SAR(start, increment, maxAF),
-        seed: (inst, _s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const h = highSeries.get(0), l = lowSeries.get(0);
-          if (!h || !l || isNull(h) || isNull(l)) return NaN;
-          return inst.update(toNumber(h), toNumber(l));
-        },
+        seed: (inst, _s, barIdx) => replaySeedHL(inst, highSeries, lowSeries, barIdx),
         step: (inst, _s, offsetFromCurrent) => {
           const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent);
           if (!h || !l || isNull(h) || isNull(l)) return NaN;
@@ -1781,11 +1727,10 @@ export function getTaBuiltins(): BuiltinDef[] {
         const instance = new Supertrend(factor, length);
         (state as any).instance = instance;
         let lastResult: [number, number] | null = null;
-        // Rolling seed: feed only the current bar. No history backfill —
-        // matches the @quantscript/ta streaming classes (NaN until the
-        // indicator's period is satisfied from the first call onward).
-        const h = highSeries.get(0), l = lowSeries.get(0), c = closeSeries.get(0);
-        if (h && l && c && !isNull(h) && !isNull(l) && !isNull(c)) {
+        // Replay seed: feed all loaded bars oldest -> current (see replaySeed).
+        for (let i = barIdx; i >= 0; i--) {
+          const h = highSeries.get(i), l = lowSeries.get(i), c = closeSeries.get(i);
+          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) continue;
           const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
           if (!isNaN(result[0])) lastResult = result;
         }
@@ -2166,14 +2111,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'dema', series, {
         extraKey: `${len}`,
         create: () => new DEMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -2192,14 +2130,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'tema', series, {
         extraKey: `${len}`,
         create: () => new TEMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -2226,14 +2157,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'willr', srcSeries, {
         extraKey: `${len}:${seriesId(hS)}:${seriesId(lS)}`,
         create: () => new WillR(len),
-        seed: (inst, _s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const h = hS.get(0), l = lS.get(0), c = srcSeries.get(0);
-          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
-          return inst.update(toNumber(h), toNumber(l), toNumber(c));
-        },
+        seed: (inst, _s, barIdx) => replaySeedHLC(inst, hS, lS, srcSeries, barIdx),
         step: (inst, _s, offsetFromCurrent) => {
           const h = hS.get(offsetFromCurrent), l = lS.get(offsetFromCurrent), c = srcSeries.get(offsetFromCurrent);
           if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
@@ -2252,14 +2176,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'cmo', series, {
         extraKey: `${len}`,
         create: () => new CMO(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -2317,14 +2234,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'cci', highSeries, {
         extraKey: `${len}:${seriesId(lowSeries)}:${seriesId(closeSeries)}`,
         create: () => new CCI(len),
-        seed: (inst, _s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const h = highSeries.get(0), l = lowSeries.get(0), c = closeSeries.get(0);
-          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
-          return inst.update(toNumber(h), toNumber(l), toNumber(c));
-        },
+        seed: (inst, _s, barIdx) => replaySeedHLC(inst, highSeries, lowSeries, closeSeries, barIdx),
         step: (inst, _s, offsetFromCurrent) => {
           const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent);
           if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) return NaN;
@@ -2345,14 +2255,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'mfi', highSeries, {
         extraKey: `${len}:${seriesId(lowSeries)}:${seriesId(closeSeries)}:${seriesId(volumeSeries)}`,
         create: () => new MFI(len),
-        seed: (inst, _s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const h = highSeries.get(0), l = lowSeries.get(0), c = closeSeries.get(0), v = volumeSeries.get(0);
-          if (!h || !l || !c || !v || isNull(h) || isNull(l) || isNull(c) || isNull(v)) return NaN;
-          return inst.update(toNumber(h), toNumber(l), toNumber(c), toNumber(v));
-        },
+        seed: (inst, _s, barIdx) => replaySeedHLCV(inst, highSeries, lowSeries, closeSeries, volumeSeries, barIdx),
         step: (inst, _s, offsetFromCurrent) => {
           const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent), v = volumeSeries.get(offsetFromCurrent);
           if (!h || !l || !c || !v || isNull(h) || isNull(l) || isNull(c) || isNull(v)) return NaN;
@@ -2404,11 +2307,10 @@ export function getTaBuiltins(): BuiltinDef[] {
         const instance = new ADX(len);
         (state as any).instance = instance;
         let lastResult: [number, number, number] | null = null;
-        // Rolling seed: feed only the current bar. No history backfill —
-        // matches the @quantscript/ta streaming classes (NaN until the
-        // indicator's period is satisfied from the first call onward).
-        const h = highSeries.get(0), l = lowSeries.get(0), c = closeSeries.get(0);
-        if (h && l && c && !isNull(h) && !isNull(l) && !isNull(c)) {
+        // Replay seed: feed all loaded bars oldest -> current (see replaySeed).
+        for (let i = barIdx; i >= 0; i--) {
+          const h = highSeries.get(i), l = lowSeries.get(i), c = closeSeries.get(i);
+          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) continue;
           const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
           if (!isNaN(result[0])) lastResult = result;
         }
@@ -2506,11 +2408,10 @@ export function getTaBuiltins(): BuiltinDef[] {
         const instance = new DMI(len);
         (state as any).instance = instance;
         let lastResult: [number, number] | null = null;
-        // Rolling seed: feed only the current bar. No history backfill —
-        // matches the @quantscript/ta streaming classes (NaN until the
-        // indicator's period is satisfied from the first call onward).
-        const h = highSeries.get(0), l = lowSeries.get(0), c = closeSeries.get(0);
-        if (h && l && c && !isNull(h) && !isNull(l) && !isNull(c)) {
+        // Replay seed: feed all loaded bars oldest -> current (see replaySeed).
+        for (let i = barIdx; i >= 0; i--) {
+          const h = highSeries.get(i), l = lowSeries.get(i), c = closeSeries.get(i);
+          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) continue;
           const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
           if (!isNaN(result[0])) lastResult = result;
         }
@@ -2574,14 +2475,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'fisher', series, {
         extraKey: `${len}`,
         create: () => new Fisher(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
@@ -2603,14 +2497,7 @@ export function getTaBuiltins(): BuiltinDef[] {
       return classBasedIndicator(ctx, 'ewma', series, {
         extraKey: `${len}`,
         create: () => new EMA(len),
-        seed: (inst, s) => {
-          // Rolling seed: feed only the current bar. No history backfill —
-          // matches the @quantscript/ta streaming classes (NaN until the
-          // indicator's period is satisfied from the first call onward).
-          const v = s.get(0);
-          if (!v || isNull(v)) return NaN;
-          return inst.update(toNumber(v));
-        },
+        seed: (inst, s, barIdx) => replaySeed(inst, s, barIdx),
         step: (inst, s, offsetFromCurrent) => {
           const v = s.get(offsetFromCurrent);
           if (!v || isNull(v)) return NaN;
