@@ -77,7 +77,19 @@ export abstract class AbstractTradeEngine {
   }
 
   getEquity(bar: Candle): number {
-    const eq = (this.cash ?? 0) + this.getOpenProfit(bar);
+    // equity = cash + positionValue (NOT cash + openPnl).
+    // The engine's cash already reflects position costs (debits for buys,
+    // credits for sells), so adding openPnl would double-count entry proceeds
+    // for shorts and double-debit entry cost for longs.
+    // Long:  positionValue = +mark·qty  (asset you hold)
+    // Short: positionValue = −mark·qty  (liability you owe)
+    let positionValue = 0;
+    for (const t of this.openTrades) {
+      const qty = t.qty ?? 0;
+      const markPrice = this.exitMarkPrice(t.direction, bar.close);
+      positionValue += t.direction === 'buy' ? markPrice * qty : -markPrice * qty;
+    }
+    const eq = (this.cash ?? 0) + positionValue;
     return Number.isFinite(eq) ? eq : 0;
   }
 

@@ -1444,11 +1444,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         // Long: position value = mark-to-market of the asset held
         positionValue += this.exitMarkPrice('buy', bar.close) * qty;
       } else {
-        // Short: cash already holds the short proceeds (entry·qty).
-        // positionValue must be the open P&L (entry − mark)·qty so that
-        // cash + positionValue = cash₀ + (entry − mark)·qty = correct equity.
+        // Short: cash already holds the short proceeds (entry·qty was credited
+        // at open). The position's value is the liability (−mark·qty), NOT the
+        // open PnL. Using (entry−mark)·qty would double-count the entry proceeds
+        // already in cash, inflating equity by the full short notional.
+        // Correct: equity = (cash₀ + entry·qty) + (−mark·qty) = cash₀ + (entry−mark)·qty
         const markPrice = this.exitMarkPrice('sell', bar.close);
-        positionValue += ((t.entryPrice ?? 0) - markPrice) * qty;
+        positionValue -= markPrice * qty;
       }
     }
     const equity = this.cash + positionValue;
