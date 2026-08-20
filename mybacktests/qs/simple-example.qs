@@ -17,9 +17,9 @@
 //       then node the generated .mjs --jsonl (see mjs-backtest workflow)
 // ─────────────────────────────────────────────────────────────────────────────
 
-mode(mode_type: "backtest", script_name: "Simple Example");
+mode({ type: "backtest", name: "Simple Example" });
 
-broker(adapter: "sim", config: {
+broker({ adapter: "sim", config: {
   initial_capital: 10000,
   execution_strategy: "bar-match-hedging",
   fee_model: "per-lot",
@@ -28,9 +28,9 @@ broker(adapter: "sim", config: {
   swap_long: -30,
   swap_short: -30,
   candle_price: "mid"
-});
+} });
 
-candles(adapter: "parquet", symbol: "XAUUSD", resolution_type: "15m"); // 15m main bars, bar-close fills
+candles({ symbol: "XAUUSD", resolution: "15m", adapter: "parquet" }); // 15m main bars, bar-close fills
 
 // ── Symbol ───────────────────────────────────────────────────────────────────
 const sym = "XAUUSD";
