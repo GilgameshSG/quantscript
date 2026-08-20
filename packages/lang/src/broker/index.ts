@@ -54,6 +54,5 @@ export {
 // Live wire abstraction (transport between LiveBrokerAdapter and the broker)
 export type { LiveWire, LiveWireDispatchResult } from './live-wire.ts';
 
-// Implementations
-export { BrokerRegistry } from './registry.ts';
-export { BrokerFactory, defaultBrokerFactory, type BrokerFactoryOptions, type BrokerFactoryFn } from './factory.ts';
+// Types
+export type { BrokerFactoryOptions } from './factory.ts';

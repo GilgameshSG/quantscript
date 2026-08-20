@@ -1,10 +1,7 @@
 // ── QuantScript — LiveWire ──────────────────────────────────────────────────────
 // The transport abstraction between LiveBrokerAdapter and the broker backend.
 //
-// Two implementations:
-//   - BrokerAPIWire        — wraps a broker-native BrokerAPI + canonical mappers.
-//                            Transitional: Bruno speaks BrokerAPI until its
-//                            gateway migrates to the canonical contract.
+// Single implementation:
 //   - CanonicalGatewayWire — forwards canonical QS types over HTTP to a gateway
 //                            implementing CanonicalSession. Zero mapping.
 //
@@ -22,9 +19,7 @@ import type { BrokerCredentials, BrokerConnectionInfo } from './types.ts';
 
 /**
  * Outcome of an order dispatch through the wire: the canonical result plus
- * broker-assigned IDs for real-time ownership tracking, and — when the wire
- * can provide it (BrokerAPIWire) — the broker's order response in canonical
- * form so LiveBrokerAdapter can reflect it in selection.orders immediately.
+ * broker-assigned IDs for real-time ownership tracking.
  */
 export interface LiveWireDispatchResult {
   result: QSTradeResult;
@@ -46,7 +41,7 @@ export interface LiveWireDispatchResult {
  * fail-loud by design).
  */
 export interface LiveWire {
-  /** Wire identifier (broker id for BrokerAPIWire, gateway URL-based for canonical). */
+  /** Wire identifier (gateway URL-based for canonical wires). */
   readonly id: string;
 
   // ── Mutations ──────────────────────────────────────────────────────────────

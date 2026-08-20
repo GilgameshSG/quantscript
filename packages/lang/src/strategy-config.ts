@@ -6,19 +6,16 @@ import type { StrategyConfig } from './trading/types.ts';
 import type { BuiltinStrategyName, SwapMode } from '@quantscript/sim-broker';
 
 /**
- * Extract script name from mode() declaration's second positional argument.
- * mode("backtest", "My Strategy Name");
+ * Extract script name from mode() declaration.
+ * mode({ type: "backtest", name: "My Strategy Name" });  — new object syntax
+ * mode("backtest", "My Strategy Name");                  — positional
+ * mode(script_name: "My Strategy Name");                 — named-arg (legacy)
  * Returns undefined if no name is provided.
  */
 export function extractScriptName(decl: ModeDeclaration): string | undefined {
-  for (const arg of decl.args) {
-    if (arg.type === 'NamedArg' && arg.name === 'script_name') {
-      if (arg.value.type === 'Literal' && typeof arg.value.value === 'string') {
-        return arg.value.value;
-      }
-    }
-  }
-  return undefined;
+  const fields = normalizeDeclArgs(decl.args, { 0: 'mode', 1: 'script_name' });
+  const name = fields.script_name;
+  return typeof name === 'string' ? name : undefined;
 }
 
 // ── Script Data Configuration ────────────────────────────────────────────────────
@@ -52,8 +49,8 @@ export interface ScriptDataConfig {
  * Extract data configuration from candles() declaration.
  * 
  * Syntax:
- *   candles(symbol: "BTCUSD", resolution_type: "1m", bars: 120, adapter: "demotrader.net");
- *   candles(adapter: "csv", file: "./data/BTCUSD_1h.csv");
+ *   candles({ symbol: "BTCUSD", resolution_type: "1m", bars: 120, adapter: "demotrader.net" });
+ *   candles(symbol: "BTCUSD", resolution_type: "1m", bars: 120, adapter: "demotrader.net");  — legacy
  * 
  * Uses the first candles() declaration if multiple exist.
  */
@@ -62,52 +59,46 @@ export function extractDataConfig(candlesDecls: CandlesDeclaration[]): ScriptDat
 
   const decl = candlesDecls[0];
   const config: ScriptDataConfig = {};
+  const fields = normalizeDeclArgs(decl.args);
 
-  for (const arg of decl.args) {
-    if (arg.type === 'NamedArg') {
-      const val = arg.value;
-      if (val.type !== 'Literal') continue;
-
-      switch (arg.name) {
-        case 'symbol':
-          if (typeof val.value === 'string') config.symbol = val.value;
-          break;
-        case 'resolution_type':
-          if (typeof val.value === 'string') config.timeframe = val.value;
-          break;
-        case 'bars':
-          if (typeof val.value === 'number') config.bars = val.value;
-          break;
-        case 'from_timestamp':
-          if (typeof val.value === 'number') config.from = val.value;
-          break;
-        case 'from':
-          // backward-compat alias
-          if (typeof val.value === 'number') config.from ??= val.value;
-          break;
-        case 'to_timestamp':
-          if (typeof val.value === 'number') config.to = val.value;
-          break;
-        case 'to':
-          // backward-compat alias
-          if (typeof val.value === 'number') config.to ??= val.value;
-          break;
-        case 'adapter':
-          if (typeof val.value === 'string') config.provider = val.value;
-          break;
-        case 'file':
-          if (typeof val.value === 'string') config.file = val.value;
-          break;
-        case 'fill_file':
-          if (typeof val.value === 'string') config.fillFile = val.value;
-          break;
-        case 'stream':
-          if (typeof val.value === 'string') config.stream = val.value;
-          break;
-        case 'poll':
-          if (typeof val.value === 'number') config.poll = val.value;
-          break;
-      }
+  for (const [key, val] of Object.entries(fields)) {
+    switch (key) {
+      case 'symbol':
+        if (typeof val === 'string') config.symbol = val;
+        break;
+      case 'resolution':
+        if (typeof val === 'string') config.timeframe = val;
+        break;
+      case 'bars':
+        if (typeof val === 'number') config.bars = val;
+        break;
+      case 'from_timestamp':
+        if (typeof val === 'number') config.from = val;
+        break;
+      case 'from':
+        if (typeof val === 'number') config.from ??= val;
+        break;
+      case 'to_timestamp':
+        if (typeof val === 'number') config.to = val;
+        break;
+      case 'to':
+        if (typeof val === 'number') config.to ??= val;
+        break;
+      case 'adapter':
+        if (typeof val === 'string') config.provider = val;
+        break;
+      case 'file':
+        if (typeof val === 'string') config.file = val;
+        break;
+      case 'fill_file':
+        if (typeof val === 'string') config.fillFile = val;
+        break;
+      case 'stream':
+        if (typeof val === 'string') config.stream = val;
+        break;
+      case 'poll':
+        if (typeof val === 'number') config.poll = val;
+        break;
     }
   }
 
@@ -128,8 +119,9 @@ export interface TicksConfig {
  * Extract ticks configuration from ticks() declarations.
  * 
  * Syntax:
- *   ticks(symbol: "EURUSD", adapter: "demotrader.net");
- *   ticks(symbols: ["EURUSD", "GBPUSD"], adapter: "demotrader.net");
+ *   ticks({ symbol: "EURUSD", adapter: "demotrader.net" });
+ *   ticks({ symbols: ["EURUSD", "GBPUSD"], adapter: "demotrader.net" });
+ *   ticks(symbol: "EURUSD", adapter: "demotrader.net");  — legacy
  * 
  * Uses the first ticks() declaration if multiple exist.
  */
@@ -138,21 +130,16 @@ export function extractTicksConfig(ticksDecls: TicksDeclaration[]): TicksConfig 
 
   const decl = ticksDecls[0];
   const config: TicksConfig = { symbols: [], provider: '' };
+  const fields = normalizeDeclArgs(decl.args);
 
-  for (const arg of decl.args) {
-    if (arg.type === 'NamedArg') {
-      if (arg.name === 'adapter') {
-        const val = evalLiteralExpr(arg.value);
-        if (typeof val === 'string') config.provider = val;
-      } else if (arg.name === 'symbol' || arg.name === 'symbols') {
-        const val = evalLiteralExpr(arg.value);
-        if (typeof val === 'string') {
-          config.symbols = [val];
-        } else if (Array.isArray(val)) {
-          config.symbols = val.filter((v): v is string => typeof v === 'string');
-        }
-      }
-    }
+  const adapter = fields.adapter;
+  if (typeof adapter === 'string') config.provider = adapter;
+
+  const symbols = fields.symbols ?? fields.symbol;
+  if (typeof symbols === 'string') {
+    config.symbols = [symbols];
+  } else if (Array.isArray(symbols)) {
+    config.symbols = symbols.filter((v): v is string => typeof v === 'string');
   }
 
   return config.symbols.length > 0 && config.provider ? config : undefined;
@@ -186,12 +173,71 @@ function evalLiteralExpr(expr: Expr): unknown {
   }
 }
 
+// ── Declaration Argument Normalization ──────────────────────────────────────────
+// Converts declaration args (object-literal, named-arg, or positional) into a
+// uniform flat key-value map so extraction functions don't need to branch on syntax.
+
+/** Field aliases: legacy names → canonical names. */
+const DECL_FIELD_ALIASES: Record<string, string> = {
+  // mode() — canonical: mode
+  type: 'mode',
+  mode_type: 'mode',
+  // candles() — canonical: resolution
+  resolution_type: 'resolution',
+  // broker() — canonical: position_mode
+  position_type: 'position_mode',
+  // risk() — canonical: required_position_mode
+  required_position_type: 'required_position_mode',
+  // mode() — canonical: script_name (no alias needed, passes through)
+  name: 'script_name',
+};
+
+/**
+ * Normalize declaration arguments into a flat key-value map.
+ *
+ * Handles three syntax forms:
+ *   1. Object literal:  candles({ symbol: "BTCUSD", ... })
+ *   2. Named args:      candles(symbol: "BTCUSD", ...)
+ *   3. Positional args: mode("backtest", "MyStrategy") — mapped via positionalMap
+ *
+ * Field aliases (e.g. `type` → `mode_type`) are applied so downstream code
+ * can use the same canonical keys regardless of syntax.
+ */
+function normalizeDeclArgs(
+  args: CallArg[],
+  positionalMap?: Record<number, string>,
+): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+
+  if (args.length === 1 && args[0].type === 'PositionalArg' && args[0].value.type === 'ObjectLiteral') {
+    // Object-literal syntax: candles({ symbol: "BTCUSD", ... })
+    const obj = args[0].value;
+    for (const prop of obj.properties) {
+      const key = DECL_FIELD_ALIASES[prop.key] ?? prop.key;
+      fields[key] = evalLiteralExpr(prop.value);
+    }
+  } else {
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i];
+      if (arg.type === 'NamedArg') {
+        const key = DECL_FIELD_ALIASES[arg.name] ?? arg.name;
+        fields[key] = evalLiteralExpr(arg.value);
+      } else if (positionalMap && positionalMap[i] !== undefined) {
+        fields[positionalMap[i]] = evalLiteralExpr(arg.value);
+      }
+    }
+  }
+
+  return fields;
+}
+
 
 /**
  * Extract broker configuration from a broker() declaration.
- * broker(saved: "MyBrokerAccount1");
- * broker(adapter: "demotrader.net", email: "...", password: "...", token: "...", account_id: "...", position_type: "hedging");
- * broker(adapter: "demotrader.net", email: "...", password: "...", config: { allocated_capital: 10000 });
+ * broker({ saved: "MyBrokerAccount1" });
+ * broker({ adapter: "demotrader.net", email: "...", password: "...", token: "...", login: "...", position_type: "hedging" });
+ * broker({ adapter: "demotrader.net", email: "...", password: "...", config: { allocated_capital: 10000 } });
+ * broker(saved: "MyBrokerAccount1");  — legacy named-arg syntax
  */
 export function extractBrokerConfigFromDecl(decl: BrokerDeclaration): BrokerConfigExtract {
   const result: BrokerConfigExtract = {
@@ -199,61 +245,45 @@ export function extractBrokerConfigFromDecl(decl: BrokerDeclaration): BrokerConf
     hasCredentials: false,
   };
 
-  for (const arg of decl.args) {
-    // Enforce named arguments only — positional args are not allowed
-    if (arg.type === 'PositionalArg') {
-      throw new Error('broker() requires named arguments only (e.g., broker(saved: "..."), broker(adapter: "...", email: "..."))');
+  const fields = normalizeDeclArgs(decl.args);
+
+  // Handle config: { ... } object (allocated_capital etc.)
+  const configObj = fields.config;
+  if (configObj && typeof configObj === 'object' && !Array.isArray(configObj)) {
+    const alloc = (configObj as Record<string, unknown>).allocated_capital;
+    if (typeof alloc === 'number') {
+      result.allocatedCapital = alloc;
     }
-    if (arg.type === 'NamedArg') {
-      const val = arg.value;
+  }
 
-      // Handle config: { ... } object literal (allocated_capital etc.)
-      if (arg.name === 'config' && val.type === 'ObjectLiteral') {
-        for (const prop of val.properties) {
-          const propVal = evalLiteralExpr(prop.value);
-          if (prop.key === 'allocated_capital' && typeof propVal === 'number') {
-            result.allocatedCapital = propVal;
+  for (const [key, val] of Object.entries(fields)) {
+    switch (key) {
+      case 'saved':
+        if (typeof val === 'string') result.saved = val;
+        break;
+      case 'adapter':
+        if (typeof val === 'string') result.adapter = val;
+        break;
+      case 'email':
+        if (typeof val === 'string') result.email = val;
+        break;
+      case 'password':
+        if (typeof val === 'string') result.password = val;
+        break;
+      case 'token':
+        if (typeof val === 'string') result.token = val;
+        break;
+      case 'login':
+        if (typeof val === 'string') result.login = val;
+        break;
+      case 'position_mode': {
+        if (typeof val === 'string') {
+          const pm = val;
+          if (pm === 'hedging' || pm === 'netting' || pm === 'any') {
+            result.positionType = pm;
           }
         }
-        continue;
-      }
-
-      if (val.type !== 'Literal') continue;
-
-      switch (arg.name) {
-        case 'saved':
-          if (typeof val.value === 'string') result.saved = val.value;
-          break;
-        case 'adapter':
-          if (typeof val.value === 'string') result.adapter = val.value;
-          break;
-        case 'email':
-          if (typeof val.value === 'string') result.email = val.value;
-          break;
-        case 'password':
-          if (typeof val.value === 'string') result.password = val.value;
-          break;
-        case 'token':
-          if (typeof val.value === 'string') result.token = val.value;
-          break;
-        case 'account_id':
-          if (typeof val.value === 'string') result.accountId = val.value;
-          break;
-        case 'login':
-          if (typeof val.value === 'string') result.login = val.value;
-          break;
-        case 'trader_login':
-          if (typeof val.value === 'string') result.traderLogin = val.value;
-          break;
-        case 'position_type': {
-          if (typeof val.value === 'string') {
-            const pm = val.value;
-            if (pm === 'hedging' || pm === 'netting' || pm === 'any') {
-              result.positionType = pm;
-            }
-          }
-          break;
-        }
+        break;
       }
     }
   }
@@ -264,74 +294,70 @@ export function extractBrokerConfigFromDecl(decl: BrokerDeclaration): BrokerConf
 
 /**
  * Extract risk configuration from risk() declarations.
- * risk(max_position_pct: 20, daily_loss_limit: 3);
+ * risk({ max_position_pct: 20, daily_loss_limit: 3 });
+ * risk(max_position_pct: 20, daily_loss_limit: 3);  — legacy
  */
 export function extractRiskConfig(decls: RiskDeclaration[]): Record<string, unknown> | undefined {
   if (decls.length === 0) return undefined;
 
   const risk: Record<string, unknown> = {};
-  // Use the first risk declaration (multiple risk() decls are unusual but supported)
   const decl = decls[0];
+  const fields = normalizeDeclArgs(decl.args);
 
-  for (const arg of decl.args) {
-    if (arg.type === 'NamedArg') {
-      const val = arg.value;
-      if (val.type !== 'Literal') continue;
-
-      // Map snake_case script args to camelCase risk config keys
-      switch (arg.name) {
-        case 'max_order_qty':
-          if (typeof val.value === 'number') risk.maxOrderQty = val.value;
-          break;
-        case 'max_daily_orders':
-          if (typeof val.value === 'number') risk.maxDailyOrders = val.value;
-          break;
-        case 'max_trades_per_day':
-          if (typeof val.value === 'number') risk.maxTradesPerDay = val.value;
-          break;
-        case 'daily_loss_limit':
-          if (typeof val.value === 'number') risk.dailyLossLimit = val.value;
-          break;
-        case 'daily_profit_target':
-          if (typeof val.value === 'number') risk.dailyProfitTarget = val.value;
-          break;
-        case 'weekly_loss_limit':
-          if (typeof val.value === 'number') risk.weeklyLossLimit = val.value;
-          break;
-        case 'max_consecutive_losses':
-          if (typeof val.value === 'number') risk.maxConsecutiveLosses = val.value;
-          break;
-        case 'max_positions':
-          if (typeof val.value === 'number') risk.maxPositions = val.value;
-          break;
-        case 'max_loss_per_trade':
-          if (typeof val.value === 'number') risk.maxLossPerTrade = val.value;
-          break;
-        case 'min_balance':
-          if (typeof val.value === 'number') risk.minBalance = val.value;
-          break;
-        case 'min_equity':
-          if (typeof val.value === 'number') risk.minEquity = val.value;
-          break;
-        case 'max_margin_pct':
-          if (typeof val.value === 'number') risk.maxMarginPct = val.value;
-          break;
-        case 'max_position_pct':
-          if (typeof val.value === 'number') risk.maxPositionPct = val.value;
-          break;
-        case 'kill_switch':
-          if (val.value === true || val.value === 'true') risk.killSwitch = true;
-          break;
-        case 'required_currency':
-          if (typeof val.value === 'string') risk.requiredCurrency = val.value;
-          break;
-        case 'min_leverage':
-          if (typeof val.value === 'number') risk.minLeverage = val.value;
-          break;
-        case 'required_position_type':
-          if (typeof val.value === 'string') risk.requiredPositionType = val.value;
-          break;
-      }
+  for (const [key, val] of Object.entries(fields)) {
+    // Map snake_case script args to camelCase risk config keys
+    switch (key) {
+      case 'max_order_qty':
+        if (typeof val === 'number') risk.maxOrderQty = val;
+        break;
+      case 'max_daily_orders':
+        if (typeof val === 'number') risk.maxDailyOrders = val;
+        break;
+      case 'max_trades_per_day':
+        if (typeof val === 'number') risk.maxTradesPerDay = val;
+        break;
+      case 'daily_loss_limit':
+        if (typeof val === 'number') risk.dailyLossLimit = val;
+        break;
+      case 'daily_profit_target':
+        if (typeof val === 'number') risk.dailyProfitTarget = val;
+        break;
+      case 'weekly_loss_limit':
+        if (typeof val === 'number') risk.weeklyLossLimit = val;
+        break;
+      case 'max_consecutive_losses':
+        if (typeof val === 'number') risk.maxConsecutiveLosses = val;
+        break;
+      case 'max_positions':
+        if (typeof val === 'number') risk.maxPositions = val;
+        break;
+      case 'max_loss_per_trade':
+        if (typeof val === 'number') risk.maxLossPerTrade = val;
+        break;
+      case 'min_balance':
+        if (typeof val === 'number') risk.minBalance = val;
+        break;
+      case 'min_equity':
+        if (typeof val === 'number') risk.minEquity = val;
+        break;
+      case 'max_margin_pct':
+        if (typeof val === 'number') risk.maxMarginPct = val;
+        break;
+      case 'max_position_pct':
+        if (typeof val === 'number') risk.maxPositionPct = val;
+        break;
+      case 'kill_switch':
+        if (val === true || val === 'true') risk.killSwitch = true;
+        break;
+      case 'required_currency':
+        if (typeof val === 'string') risk.requiredCurrency = val;
+        break;
+      case 'min_leverage':
+        if (typeof val === 'number') risk.minLeverage = val;
+        break;
+      case 'required_position_mode':
+        if (typeof val === 'string') risk.requiredPositionType = val;
+        break;
     }
   }
 
@@ -340,31 +366,30 @@ export function extractRiskConfig(decls: RiskDeclaration[]): Record<string, unkn
 
 /**
  * Extract mode configuration from a mode() declaration.
- * mode("backtest", "My Script");
+ * mode({ type: "backtest" });
+ * mode("backtest", "My Script");  — positional
+ * mode(mode_type: "backtest");    — legacy named-arg
  * 
  * mode() sets the execution mode and optional script name.
- * All simulation parameters are configured via broker("sim", { ... }).
+ * All simulation parameters are configured via broker({ adapter: "sim", ... }).
  */
 export function extractModeConfig(decl: ModeDeclaration): ScriptDataConfig {
   const config: ScriptDataConfig = {};
+  const fields = normalizeDeclArgs(decl.args, { 0: 'mode' });
 
-  for (const arg of decl.args) {
-    if (arg.type === 'NamedArg' && arg.name === 'mode_type') {
-      const val = arg.value;
-      if (val.type === 'Literal' && typeof val.value === 'string') {
-        config.mode = val.value;
-      }
-    }
+  const modeVal = fields.mode;
+  if (typeof modeVal === 'string') {
+    config.mode = modeVal;
   }
 
   return config;
 }
 
 /**
- * Extract SimEngine config from broker() declaration's `config` named argument.
+ * Extract SimEngine config from broker() declaration's `config` property.
  * 
  * Syntax:
- *   broker(adapter: "sim", config: {
+ *   broker({ adapter: "sim", config: {
  *     initial_capital: 100000,
  *     fee_model: "per-lot",
  *     per_lot_fee: 3,
@@ -382,112 +407,109 @@ export function extractModeConfig(decl: ModeDeclaration): ScriptDataConfig {
  *     swap_long: -9.19,
  *     swap_short: 4.9,
  *     swap_3day: 3
- *   });
+ *   }});
+ * 
+ * Legacy named-arg syntax also supported:
+ *   broker(adapter: "sim", config: { ... });
  * 
  * Returns Partial<StrategyConfig> for SimEngine instantiation.
  */
 export function extractSimEngineConfigFromBrokerDecl(decl: BrokerDeclaration): Partial<StrategyConfig> {
   const config: Partial<StrategyConfig> = {};
+  const fields = normalizeDeclArgs(decl.args);
 
-  // Find the named 'config' argument (object literal with SimEngine config)
-  for (const arg of decl.args) {
-    if (arg.type === 'NamedArg' && arg.name === 'config') {
-      if (arg.value.type !== 'ObjectLiteral') break;
-      const obj = arg.value;
-      for (const prop of obj.properties) {
-        const val = evalLiteralExpr(prop.value);
+  const configObj = fields.config;
+  if (!configObj || typeof configObj !== 'object' || Array.isArray(configObj)) return config;
 
-        switch (prop.key) {
-          case 'initial_capital':
-            if (typeof val === 'number') config.initialCapital = val;
-            break;
-          case 'commission':
-          case 'commission_type':
-            throw new Error(`broker config "${prop.key}" was removed \u2014 use fee_model: "percent" with fee_percent, or fee_model: "per-lot" with per_lot_fee`);
-          case 'slippage':
-            if (typeof val === 'number') config.slippage = val;
-            break;
-          case 'spread':
-            if (typeof val === 'number' && val >= 0) config.spread = val;
-            break;
-          case 'swap_long':
-            if (typeof val === 'number') config.swapLong = val;
-            break;
-          case 'swap_short':
-            if (typeof val === 'number') config.swapShort = val;
-            break;
-          case 'swap_3day':
-            if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 6) config.swap3Day = val;
-            break;
-          case 'swap_mode':
-            if (typeof val === 'string' && ['disabled', 'points', 'money', 'interest'].includes(val)) {
-              config.swapMode = val as SwapMode;
-            } else if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 6) {
-              // MT5 EnSwapMode numeric aliases: 0=disabled, 1=points, 2=money, 3-6=interest.
-              config.swapMode = val === 0 ? 'disabled' : val === 1 ? 'points' : val === 2 ? 'money' : 'interest';
-            }
-            break;
-          case 'swap_year_days':
-            if (val === 360 || val === 365) config.swapYearDays = val;
-            break;
-          case 'swap_rates':
-            if (Array.isArray(val) && val.length === 7 && val.every(v => typeof v === 'number')) {
-              config.swapWeekdayMultipliers = val as number[];
-            }
-            break;
-          case 'candle_price':
-            if (val === 'bid' || val === 'mid') config.candlePrice = val;
-            break;
-          case 'leverage':
-            if (typeof val === 'number') config.leverage = val;
-            break;
-          case 'currency':
-            if (typeof val === 'string') config.currency = val;
-            break;
-          case 'execution_strategy':
-            if (typeof val === 'string') {
-              const validStrategies: BuiltinStrategyName[] = [
-                'bar-match-netting',
-                'bar-match-hedging',
-                'crypto-spot',
-                'crypto-futures',
-                'us-equities',
-              ];
-              if (validStrategies.includes(val as BuiltinStrategyName)) {
-                config.executionStrategy = val as BuiltinStrategyName;
-              }
-            }
-            break;
-          case 'fill_model':
-            if (typeof val === 'string') config.executionOverrides = { ...config.executionOverrides, fill_model: val };
-            break;
-          case 'fee_model':
-            if (typeof val === 'string') config.executionOverrides = { ...config.executionOverrides, fee_model: val };
-            break;
-          case 'per_lot_fee':
-            if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, per_lot_fee: val };
-            break;
-          case 'fee_percent':
-            if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, fee_percent: val };
-            break;
-          case 'maker_fee':
-            if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, maker_fee: val };
-            break;
-          case 'taker_fee':
-            if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, taker_fee: val };
-            break;
-          case 'margin_model':
-            if (typeof val === 'string') config.executionOverrides = { ...config.executionOverrides, margin_model: val };
-            break;
-          case 'stop_out_level':
-            if (typeof val === 'number') config.executionOverrides = { ...config.executionOverrides, stop_out_level: val };
-            break;
-          case 'fill_timeframe':
-            if (typeof val === 'string') config.fillTimeframe = val;
-            break;
+  for (const [propKey, val] of Object.entries(configObj as Record<string, unknown>)) {
+    switch (propKey) {
+      case 'initial_capital':
+        if (typeof val === 'number') config.initialCapital = val;
+        break;
+      case 'commission':
+      case 'commission_type':
+        throw new Error(`broker config "${propKey}" was removed \u2014 use fee_model: "percent" with fee_percent, or fee_model: "per-lot" with per_lot_fee`);
+      case 'slippage':
+        if (typeof val === 'number') config.slippage = val;
+        break;
+      case 'spread':
+        if (typeof val === 'number' && val >= 0) config.spread = val;
+        break;
+      case 'swap_long':
+        if (typeof val === 'number') config.swapLong = val;
+        break;
+      case 'swap_short':
+        if (typeof val === 'number') config.swapShort = val;
+        break;
+      case 'swap_3day':
+        if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 6) config.swap3Day = val;
+        break;
+      case 'swap_mode':
+        if (typeof val === 'string' && ['disabled', 'points', 'money', 'interest'].includes(val)) {
+          config.swapMode = val as SwapMode;
+        } else if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 6) {
+          // MT5 EnSwapMode numeric aliases: 0=disabled, 1=points, 2=money, 3-6=interest.
+          config.swapMode = val === 0 ? 'disabled' : val === 1 ? 'points' : val === 2 ? 'money' : 'interest';
         }
-      }
-      break;
+        break;
+      case 'swap_year_days':
+        if (val === 360 || val === 365) config.swapYearDays = val;
+        break;
+      case 'swap_rates':
+        if (Array.isArray(val) && val.length === 7 && val.every(v => typeof v === 'number')) {
+          config.swapWeekdayMultipliers = val as number[];
+        }
+        break;
+      case 'candle_price':
+        if (val === 'bid' || val === 'mid') config.candlePrice = val;
+        break;
+      case 'leverage':
+        if (typeof val === 'number') config.leverage = val;
+        break;
+      case 'currency':
+        if (typeof val === 'string') config.currency = val;
+        break;
+      case 'execution_strategy':
+        if (typeof val === 'string') {
+          const validStrategies: BuiltinStrategyName[] = [
+            'bar-match-netting',
+            'bar-match-hedging',
+            'crypto-spot',
+            'crypto-futures',
+            'us-equities',
+          ];
+          if (validStrategies.includes(val as BuiltinStrategyName)) {
+            config.executionStrategy = val as BuiltinStrategyName;
+          }
+        }
+        break;
+      case 'fill_model':
+        if (typeof val === 'string') config.executionOverrides = { ...config.executionOverrides, fill_model: val };
+        break;
+      case 'fee_model':
+        if (typeof val === 'string') config.executionOverrides = { ...config.executionOverrides, fee_model: val };
+        break;
+      case 'per_lot_fee':
+        if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, per_lot_fee: val };
+        break;
+      case 'fee_percent':
+        if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, fee_percent: val };
+        break;
+      case 'maker_fee':
+        if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, maker_fee: val };
+        break;
+      case 'taker_fee':
+        if (typeof val === 'number' && val >= 0) config.executionOverrides = { ...config.executionOverrides, taker_fee: val };
+        break;
+      case 'margin_model':
+        if (typeof val === 'string') config.executionOverrides = { ...config.executionOverrides, margin_model: val };
+        break;
+      case 'stop_out_level':
+        if (typeof val === 'number') config.executionOverrides = { ...config.executionOverrides, stop_out_level: val };
+        break;
+      case 'fill_timeframe':
+        if (typeof val === 'string') config.fillTimeframe = val;
+        break;
     }
   }
 
@@ -535,11 +557,10 @@ export interface BrokerConfigExtract {
   email?: string;
   password?: string;
   token?: string;
-  accountId?: string;
-  /** MT5 Manager Web API login (mintmarkets.mu adapter). */
+  /** Trading account PK (integer). Common to all brokers — selects which
+   *  trading account to use. The MT5 Manager Web API admin login is NOT
+   *  this field; it lives in the gateway's own env config. */
   login?: string;
-  /** MT5 trader account login (mintmarkets.mu adapter). */
-  traderLogin?: string;
   /** Capital allocated to this strategy from the shared broker account (live mode only). */
   allocatedCapital?: number;
   hasCredentials: boolean;

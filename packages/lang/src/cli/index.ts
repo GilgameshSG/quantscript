@@ -203,7 +203,10 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
   const source = fs.readFileSync(resolvedPath, 'utf-8');
 
   // Parse
-  const { ast, errors } = parse(source);
+  const { ast, errors, warnings } = parse(source);
+  for (const warn of warnings) {
+    console.warn(warn);
+  }
   if (errors.length > 0) {
     for (const err of errors) {
       console.error(err);

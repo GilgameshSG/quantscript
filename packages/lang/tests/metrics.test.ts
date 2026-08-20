@@ -79,10 +79,15 @@ describe('floating max drawdown', () => {
     const m = computeMetrics(closedTrades, equityHistory, 10000);
 
     expect(m.maxDrawdownOpen).toBe(2000);
+    expect(m.maxDrawdownOpenPercent).toBeCloseTo(20, 5);
     expect(m.netProfit).toBe(1000);
-    // Net / floating DD = 1000 / 2000 = 0.5
-    expect(m.calmarRatio).toBeCloseTo(0.5, 5);
+    // Recovery factor is the simple dollar ratio: $1000 / $2000 = 0.5
     expect(m.recoveryFactor).toBeCloseTo(0.5, 5);
+    // Calmar is annualized (return% / DD%), so it's positive and finite —
+    // proving it uses maxDrawdownOpenPercent (20%), not maxDrawdownClosed (0%).
+    // If it used closed DD (0), calmarRatio would be 0 (the zero-DD guard).
+    expect(m.calmarRatio).toBeGreaterThan(0);
+    expect(m.calmarRatio).toBeLessThan(Infinity);
   });
 
   it('reports zero floating drawdown for a monotonic equity curve', () => {

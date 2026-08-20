@@ -223,11 +223,7 @@ export {
 
 // ── Broker API ─────────────────────────────────────────────────────────────
 export {
-  BrokerRegistry,
-  BrokerFactory,
-  defaultBrokerFactory,
   type BrokerFactoryOptions,
-  type BrokerFactoryFn,
   type BrokerAPI,
   type BrokerStatus,
   type BrokerCredentials,
@@ -288,6 +284,7 @@ export {
   qsOrderToBrokerOrder,
   qsAccountViewToBrokerAccountInfo,
   qsFillToBrokerTrade,
+  mapBrokerStatusToQS,
 } from './trading/canonical-mappers.ts';
 
 // ── Live Wire Abstraction ───────────────────────────────────────────────────────

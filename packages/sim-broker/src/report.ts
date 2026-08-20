@@ -142,7 +142,7 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
   lines.push(`Max DD Duration: ${m.maxDrawdownDurationBars} bars`);
   lines.push(`Sharpe Ratio: ${m.sharpeRatio.toFixed(3)}`);
   lines.push(`Sortino Ratio: ${m.sortinoRatio.toFixed(3)}`);
-  lines.push(`Calmar (Net / Max DD): ${m.calmarRatio.toFixed(3)}`);
+  lines.push(`Calmar (ann.): ${m.calmarRatio.toFixed(3)}`);
   lines.push(`Recovery Factor: ${m.recoveryFactor.toFixed(3)}`);
 
   // ── Multi-granularity comparison ─────────────────────────────────────────────
@@ -177,6 +177,9 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
     lines.push(padR('Calmar', 18) + padL(barCalmar, 10) + padL(dCalmar, 10) + padL(mCalmar, 10));
     lines.push(padR('Volatility (ann.)', 18) + padL(barVol, 10) + padL(dVol, 10) + padL(mVol, 10));
     lines.push(padR('Periods', 18) + padL('every bar', 10) + padL(m.daily ? `${m.daily.periodsCount}d` : '—', 10) + padL(m.monthly ? `${m.monthly.periodsCount}m` : '—', 10));
+    lines.push('');
+    lines.push('  All ratios annualized. Bar: per-trade returns × √252. Daily: period-end returns × √365. Monthly: × √12.');
+    lines.push('  Calmar = annualized return / max DD %. Daily values are the authoritative risk metrics.');
   }
 
   // ── Account ─────────────────────────────────────────────────────────────────

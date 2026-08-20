@@ -10,7 +10,6 @@
 // depends on lang, never the reverse).
 
 import type * as AST from './ast.ts';
-import type { BrokerAPI } from './broker/broker-api.ts';
 import type { LiveWire } from './broker/live-wire.ts';
 import type {
   BrokerAccountInfo,
@@ -81,7 +80,6 @@ export interface LiveBrokerStateSyncLike {
 
 /** Broker-native facade surface consumed by harness code (strategy-do). */
 export interface LiveBrokerBridgeLike {
-  readonly isCanonical: boolean;
   readonly getDeploymentPositions?: (deploymentId: string) => Promise<BrokerPosition[]>;
   readonly getDeploymentPendingOrders?: (deploymentId: string) => Promise<BrokerOrder[]>;
   readonly getOrderStatus?: (orderId: string) => Promise<BrokerOrderStatusResult | null>;
@@ -97,7 +95,6 @@ export interface LiveBrokerBridgeLike {
 /** Result of creating the live trading engine (replaces createEngineForMode('live')). */
 export interface LiveEngineResult {
   tradingEngine: ITradeEngine;
-  brokerAPI?: BrokerAPI;
   canonicalBroker?: CanonicalBroker;
   riskGuard: RiskGuardLike;
 }
@@ -113,8 +110,6 @@ export interface TickOrchestrationDeps {
   dispatchTick: (event: TickEvent) => Promise<void>;
   /** Append a completed bar to the core FrameModel (reactive onNewCandle). */
   onBarComplete: (symbol: string, candle: Candle) => void;
-  /** Broker API surface (present on the BrokerAPI wire path only). */
-  brokerAPI?: BrokerAPI;
   /** Symbols declared in ticks() — subscribed by the tick engine. */
   tickSymbols: string[];
   /** Primary candle symbol (auto-subscribed alongside ticks() symbols). */
@@ -128,11 +123,9 @@ export interface TickOrchestrationDeps {
 export interface LiveBrokerRuntime {
   // ── Connection ────────────────────────────────────────────────────────────
   hasLiveConnection(): boolean;
-  setLiveBroker(broker: BrokerAPI): void;
   setLiveWire(wire: LiveWire): void;
   setLiveConfig(config: Partial<LiveConfig>): void;
   clearLiveBroker(): void;
-  getLiveBroker(): BrokerAPI | undefined;
   getLiveWire(): LiveWire | undefined;
   getLiveBrokerBridge(): LiveBrokerBridgeLike | undefined;
   autoConnectLiveBroker(ast: AST.ScriptRoot): Promise<void>;

@@ -69,7 +69,7 @@ export function qsOrderRequestToBrokerRequest(req: QSOrderRequest): BrokerOrderR
 /**
  * Map a BrokerOrderStatus to the canonical QSOrderStatus.
  */
-function mapBrokerStatusToQS(status: string): QSOrderStatus {
+export function mapBrokerStatusToQS(status: string): QSOrderStatus {
   switch (status) {
     case 'pending':         return 'acknowledged';
     case 'working':         return 'acknowledged';
@@ -105,8 +105,8 @@ export function brokerOrderToQSOrder(order: BrokerOrder): QSOrder {
     stopPrice: order.stopPrice ?? null,
     timeInForce: order.timeInForce,
     deploymentId: (order.metadata?.deploymentId as string) ?? null,
-    strategyId: (order.metadata?.strategyId as string) ?? null,
-    runId: (order.metadata?.runId as string) ?? null,
+    strategyId: (order.metadata?.deploymentId as string) ?? null,  // strategyId = deploymentId (ownership key)
+    runId: null,  // no longer stored in metadata
     comment: order.comment ?? null,
     tags: (order.metadata?.tags as Record<string, string> | string[]) ?? {},
     createdAt: order.createdAt,
@@ -143,7 +143,7 @@ export function brokerTradeToQSFill(trade: BrokerTrade): QSFill {
     liquidityRole: 'unknown',
     timestamp: trade.timestamp,
     deploymentId: (trade.metadata?.deploymentId as string) ?? null,
-    strategyId: (trade.metadata?.strategyId as string) ?? null,
+    strategyId: (trade.metadata?.deploymentId as string) ?? null,  // strategyId = deploymentId (ownership key)
     comment: trade.comment ?? null,
     entryType: trade.entryType ?? null,
     pnl: trade.pnl,
@@ -172,8 +172,8 @@ export function brokerPositionToQSPosition(pos: BrokerPosition): QSPosition {
     liquidationPrice: null,
     stopLoss: pos.stopLoss && pos.stopLoss > 0 ? pos.stopLoss : null,
     takeProfit: pos.takeProfit && pos.takeProfit > 0 ? pos.takeProfit : null,
-    deploymentId: null,
-    strategyId: (pos.metadata?.strategyId as string) ?? null,
+    deploymentId: (pos.metadata?.deploymentId as string) ?? null,
+    strategyId: (pos.metadata?.deploymentId as string) ?? null,  // strategyId = deploymentId (ownership key)
     comment: pos.comment ?? null,
     openedAt: pos.openedAt,
     updatedAt: pos.openedAt, // BrokerPosition doesn't have updatedAt; use openedAt
@@ -353,11 +353,15 @@ export function qsSymbolInfoViewToBrokerInstrument(view: QSSymbolInfoView): Brok
  * metadata is reconstructed from the canonical ownership fields.
  */
 export function qsPositionToBrokerPosition(pos: QSPosition): BrokerPosition {
+  // Extract scriptId from raw broker payload metadata (if available)
+  const rawMetadata = pos.rawBrokerPayload?.metadata;
+  const scriptIdFromRaw = typeof rawMetadata?.scriptId === 'string' ? rawMetadata.scriptId : undefined;
   const metadata: Record<string, unknown> | undefined =
-    pos.deploymentId || pos.strategyId
+    pos.deploymentId || pos.strategyId || scriptIdFromRaw
       ? {
           ...(pos.deploymentId ? { deploymentId: pos.deploymentId } : {}),
           ...(pos.strategyId ? { strategyId: pos.strategyId } : {}),
+          ...(scriptIdFromRaw ? { scriptId: scriptIdFromRaw } : {}),
         }
       : undefined;
   return {
@@ -394,14 +398,13 @@ function mapQSStatusToBroker(status: string): BrokerOrderStatus {
  * Translate a canonical QSOrder back to BrokerOrder.
  * metadata is reconstructed from the canonical ownership fields; tags are
  * preserved under metadata.tags when present.
+ * Note: strategyId and runId are not written to broker metadata (redundant/ephemeral).
  */
 export function qsOrderToBrokerOrder(order: QSOrder): BrokerOrder {
   const metadata: Record<string, unknown> | undefined =
-    order.deploymentId || order.strategyId || order.runId || (order.tags && (Array.isArray(order.tags) ? order.tags.length > 0 : Object.keys(order.tags).length > 0))
+    order.deploymentId || (order.tags && (Array.isArray(order.tags) ? order.tags.length > 0 : Object.keys(order.tags).length > 0))
       ? {
           ...(order.deploymentId ? { deploymentId: order.deploymentId } : {}),
-          ...(order.strategyId ? { strategyId: order.strategyId } : {}),
-          ...(order.runId ? { runId: order.runId } : {}),
           ...(order.tags ? { tags: order.tags } : {}),
         }
       : undefined;

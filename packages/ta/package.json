@@ -1,6 +1,6 @@
 {
   "name": "@quantscript/ta",
-  "version": "0.1.1",
+  "version": "0.1.0",
   "description": "QuantScript Technical Analysis library — standalone indicator functions for JavaScript/TypeScript",
   "type": "module",
   "main": "./dist/index.js",
@@ -24,7 +24,7 @@
   "devDependencies": {
     "@types/node": "^25.9.3",
     "tsx": "^4.19.4",
-    "typescript": "^5.7.3",
+    "typescript": "^7.0.2",
     "vitest": "^3.2.1"
   },
   "license": "MIT"

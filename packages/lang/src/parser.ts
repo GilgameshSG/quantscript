@@ -14,6 +14,9 @@ class QuantScriptParser extends EmbeddedActionsParser {
   /** Semantic errors for named args in expression calls (reset per parse). */
   public argErrors: string[] = [];
 
+  /** Deprecation warnings for legacy named-arg declaration syntax (reset per parse). */
+  public deprecationWarnings: string[] = [];
+
   constructor() {
     super(T.allTokens, { recoveryEnabled: true, nodeLocationTracking: 'full' });
     QuantScriptParser.keywordTokens = T.allTokens.filter(t =>
@@ -43,6 +46,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.CandlesKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
+        this.checkNamedArgDeprecation(args, 'candles');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         candlesDecls.push({ type: 'CandlesDeclaration', args });
@@ -50,6 +54,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.TicksKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
+        this.checkNamedArgDeprecation(args, 'ticks');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         ticksDecls.push({ type: 'TicksDeclaration', args });
@@ -57,6 +62,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.BrokerKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
+        this.checkNamedArgDeprecation(args, 'broker');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         brokerDecls.push({ type: 'BrokerDeclaration', args });
@@ -64,6 +70,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.RiskKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
+        this.checkNamedArgDeprecation(args, 'risk');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         riskDecls.push({ type: 'RiskDeclaration', args });
@@ -71,6 +78,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.ModeKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
+        this.checkNamedArgDeprecation(args, 'mode');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         modeDecl = { type: 'ModeDeclaration', args };
@@ -890,6 +898,15 @@ class QuantScriptParser extends EmbeddedActionsParser {
     return { type: 'PositionalArg', value };
   }
 
+  /** Check if any args use the legacy named-arg syntax and emit a deprecation warning. */
+  private checkNamedArgDeprecation(args: AST.CallArg[], declName: string): void {
+    if (args.some(a => a.type === 'NamedArg')) {
+      this.deprecationWarnings.push(
+        `[DEPRECATION] Named arguments in ${declName}() are deprecated. Use object syntax: ${declName}({ ... })`
+      );
+    }
+  }
+
   // Expression-call arguments: positional only. A named-arg pattern is still
   // consumed for recovery, but recorded as a parse error so every offending
   // site is reported in a single pass.
@@ -1021,6 +1038,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
             symbol = value.value;
           }
           break;
+        case 'resolution':
         case 'resolution_type':
           if (value.type === 'Literal' && typeof value.value === 'string') {
             timeframe ??= value.value;
@@ -1105,22 +1123,25 @@ class QuantScriptParser extends EmbeddedActionsParser {
 
 const parserInstance = new QuantScriptParser();
 
-export function parse(source: string): { ast: AST.ScriptRoot | null; errors: string[] } {
+export function parse(source: string): { ast: AST.ScriptRoot | null; errors: string[]; warnings: string[] } {
   const { tokens, errors: lexErrors } = tokenize(source);
 
   if (lexErrors.length > 0) {
     return {
       ast: null,
       errors: lexErrors.map(e => `Lexer error at line ${e.line}: ${e.message}`),
+      warnings: [],
     };
   }
 
   parserInstance.input = tokens;
   parserInstance.argErrors = [];
+  parserInstance.deprecationWarnings = [];
   const ast = parserInstance.script();
 
   const parseErrors = parserInstance.errors;
   const argErrors = parserInstance.argErrors;
+  const warnings = parserInstance.deprecationWarnings;
   if (parseErrors.length > 0 || argErrors.length > 0) {
     return {
       ast,
@@ -1131,8 +1152,9 @@ export function parse(source: string): { ast: AST.ScriptRoot | null; errors: str
         }),
         ...argErrors,
       ],
+      warnings,
     };
   }
 
-  return { ast, errors: [] };
+  return { ast, errors: [], warnings };
 }

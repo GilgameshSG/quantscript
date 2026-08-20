@@ -25,7 +25,6 @@ import { DEFAULT_STRATEGY_CONFIG } from './trading/types.ts';
 import { sanitizeStrategyId } from './trading/strategy-identity.ts';
 import { confirmedCandleCount, parseTimeframeToSeconds, alignIntrabar } from '@quantscript/data';
 import { extractScriptName, extractRiskConfig, extractModeConfig, extractSimEngineConfigFromBrokerDecl, extractBrokerConfigFromDecl } from './strategy-config.ts';
-import type { BrokerAPI } from './broker/broker-api.ts';
 import type { LiveWire } from './broker/live-wire.ts';
 import type { RiskGuardConfig } from './live/types.ts';
 import type {
@@ -245,11 +244,6 @@ export class QuantScriptInterpreter {
     return this.engineLifecycle.tradingEngine;
   }
 
-  /** Get the broker API adapter (app-level only, not exposed to scripts). */
-  getBrokerAPI(): BrokerAPI | undefined {
-    return this.engineLifecycle.brokerAPI;
-  }
-
   /**
    * Register a user-defined builtin function accessible from QuantScript code.
    * Delegates to BuiltinRegistry.registerCustom(). The function becomes available
@@ -295,18 +289,9 @@ export class QuantScriptInterpreter {
   }
 
   /**
-   * Set the broker adapter for live trading.
-   * Must be called before setExecutionMode('live').
-   * The interpreter takes ownership of the broker reference.
-   */
-  setLiveBroker(broker: BrokerAPI): void {
-    this.requireLiveRuntime().setLiveBroker(broker);
-  }
-
-  /**
-   * Set the live transport directly (canonical gateway path). The wire speaks
-   * canonical QS types end-to-end; no BrokerAPI is involved. Harnesses that
-   * need broker-native shapes use getLiveBrokerBridge().
+   * Set the live transport (canonical gateway path). The wire speaks
+   * canonical QS types end-to-end. Harnesses that need broker-native
+   * shapes use getLiveBrokerBridge().
    */
   setLiveWire(wire: LiveWire): void {
     this.requireLiveRuntime().setLiveWire(wire);
@@ -321,15 +306,7 @@ export class QuantScriptInterpreter {
   }
 
   /**
-   * Get the live broker instance (if connected).
-   */
-  getLiveBroker(): BrokerAPI | undefined {
-    return this.liveRuntime?.getLiveBroker();
-  }
-
-  /**
-   * Get the live transport (if connected) — present on both the BrokerAPI
-   * path (wrapped in BrokerAPIWire) and the canonical gateway path.
+   * Get the live transport (if connected).
    */
   getLiveWire(): LiveWire | undefined {
     return this.liveRuntime?.getLiveWire();
@@ -494,7 +471,6 @@ export class QuantScriptInterpreter {
         candle.incomplete = false;
         this.frameModel.appendCandles([candle]);
       },
-      brokerAPI: this.engineLifecycle.brokerAPI,
       tickSymbols: this.tickSymbols,
       primaryCandleSymbol: this.frameModel.input.series?.instrument?.symbol ?? '',
     };
@@ -671,7 +647,7 @@ export class QuantScriptInterpreter {
         'Live mode requires a connected broker and the live-brokers runtime. ' +
         'Attach the runtime via interpreter.attachLiveRuntime(), ensure the broker() ' +
         'declaration is present with valid credentials, and the host has connected ' +
-        'via setLiveBroker()/setLiveWire() before execution.',
+        'via setLiveWire() before execution.',
       );
     }
 
@@ -686,7 +662,6 @@ export class QuantScriptInterpreter {
         // onto the lifecycle so builtin registration sees them.
         const result = this.requireLiveRuntime().ensureLiveEngine(initialConfig);
         this.engineLifecycle.tradingEngine = result.tradingEngine;
-        this.engineLifecycle.brokerAPI = result.brokerAPI;
         this.engineLifecycle.canonicalBroker = result.canonicalBroker;
         this._liveRiskGuard = result.riskGuard;
       } else {
@@ -816,21 +791,20 @@ export class QuantScriptInterpreter {
 
   /**
    * Derive a default TradeContext when the host didn't provide one (playground/
-   * CLI live mode). Identity comes from the script itself: the canonical
-   * ownership key is the sanitized script name from the mode() declaration
-   * (fallback: content hash), so orders placed from any harness carry the
-   * same strategyId AND scriptId metadata — scriptId is the
-   * broker-indexed ownership key (same value as strategyId), while the
-   * `local:` deploymentId is provenance only.
+   * CLI live mode). Generates a random 4-hex ownership key per session so
+   * even direct interpreter runs get unique deployment IDs. The scriptId
+   * remains the sanitized script name for display/provenance.
    */
   private deriveDefaultTradeContext(ast: AST.ScriptRoot): import('./builtins/trade.ts').TradeContext {
     const rawName = (ast.modeDecl ? extractScriptName(ast.modeDecl) : undefined) || this.scriptName;
     const sanitized = rawName ? sanitizeStrategyId(rawName) : '';
     const scriptId = sanitized || `qs-${this.cachedCode ? computeHash(this.cachedCode) : 'unnamed'}`;
+    // Random 4-char hex ownership key (per-session unique for local testing)
+    const ownershipKey = Math.floor(Math.random() * 0x10000).toString(16).toUpperCase().padStart(4, '0');
     return {
-      deploymentId: `local:${scriptId}`,
+      deploymentId: ownershipKey,
       scriptId,
-      strategyId: scriptId,
+      strategyId: ownershipKey,
       runId: `local-${Date.now().toString(36)}`,
       symbol: this.frameModel.input.series?.instrument.symbol ?? '',
       mode: this.mode.toUpperCase(),
@@ -887,7 +861,7 @@ export class QuantScriptInterpreter {
 
   /**
    * Synchronously update selection state from SimBroker for backtest/forwardtest.
-   * Bypasses the async BrokerAPI and reads canonical snapshots directly.
+   * Reads canonical snapshots directly from the in-memory SimBroker.
    */
   private syncBacktestSelectionState(): void {
     const sim = this.engineLifecycle.simBroker;
@@ -1339,7 +1313,7 @@ export class QuantScriptInterpreter {
         this.engineLifecycle.tradingEngine.importState(migrated.trading);
       } else if (this.mode === 'live') {
         // Live engine creation is owned by the live runtime (ensureLiveEngine) and
-        // must run after the host connects the transport (setLiveWire/setLiveBroker).
+        // must run after the host connects the transport (setLiveWire).
         // Creating a sim engine here via createEngineForMode() would bypass the
         // LiveBrokerAdapter and leave orders local. Defer the restore until
         // ensureTradingEngine() creates the live engine.
@@ -1683,9 +1657,9 @@ export class QuantScriptInterpreter {
 
       // ── Sync broker account info to selection state for live mode ──
       // ensureTradingEngine() above set up the event infrastructure (eventDrivenMode,
-      // eventDispatcher, selectionState), but pollAndDispatch() in
-      // executeWithDataFrameAsync() was skipped during the first execution because
-      // eventDrivenMode was false at that point (ensureTradingEngine hadn't run yet).
+      // eventDispatcher, selectionState), but the initial broker sync was skipped
+      // during the first execution because eventDrivenMode was false at that point
+      // (ensureTradingEngine hadn't run yet).
       // Propagate the broker state sync's cached account info so that
       // trade.account().equity returns the correct value in onCandle().
       // brokerStateSync is guaranteed to exist when mode is 'live'.
@@ -2089,7 +2063,7 @@ export class QuantScriptInterpreter {
       return groups;
     }
 
-    // Path 2: full series alignment (API/legacy path)
+    // Path 2: full series alignment (fill-series fallback)
     const fillCandles = this._fillSeries?.candles;
     if (!fillCandles?.length) return null;
 
@@ -2676,7 +2650,10 @@ export class QuantScriptInterpreter {
     // from the previous script must not leak into the next execution.
     this._securityResults.clear();
 
-    const { ast, errors } = parse(code);
+    const { ast, errors, warnings } = parse(code);
+    for (const warn of warnings) {
+      this.logFn(warn, LogLevel.WARN);
+    }
     if (errors.length > 0 || !ast) {
       this.cachedAst = null;
       for (const err of errors) {
@@ -2770,16 +2747,10 @@ export class QuantScriptInterpreter {
           await sync.syncBeforeBar(lastBarIndex, lastBar);
         }
 
-        // In event-driven mode: poll broker for order changes and instrument info.
-        // Live mode uses a lightweight poll — positions/fills are tracked from order
-        // responses, and account info is synced by syncBeforeBar().
-        if (this.eventMgr.eventDrivenMode && this.eventMgr.eventDispatcher && this.engineLifecycle.brokerAPI) {
-          if (standingDemand) {
-            await this.eventMgr.eventDispatcher.pollOrdersAndInstrumentInfo(this.engineLifecycle.brokerAPI, symbol ?? undefined);
-          }
-
-          // Ensure latestQuotes are populated from the most recent bar close + instrument info.
-          // Skip if a forming bar is set — it provides a fresher quote.
+        // Quote population for event-driven live mode.
+        // Ensure latestQuotes are populated from the most recent bar close + instrument info.
+        // Skip if a forming bar is set — it provides a fresher quote.
+        if (this.eventMgr.eventDrivenMode && this.eventMgr.eventDispatcher) {
           if (symbol && this.eventMgr.selectionState && lastBar && !this.eventMgr.selectionState.formingBars.has(symbol)) {
             const realQuote = this._realQuotes.get(symbol);
             const info = this.eventMgr.selectionState.instrumentCache.get(symbol);
@@ -2806,8 +2777,6 @@ export class QuantScriptInterpreter {
               });
             }
           }
-          // onNewCandle is now reactive — driven by FrameModel 'candles' events,
-          // not by incomplete-to-complete detection here.
         }
       }
     }

@@ -48,19 +48,20 @@ function qsValueToPlain(v: QSValue): unknown {
 
 export interface TradeContext {
   /**
-   * Cloudflare deployment instance ID (e.g., "dep_740477db32604d4e").
-   * Unique per deployment. Used for MT5 magic number derivation.
+   * Canonical ownership key (4-char hex, e.g. "A3F7"). Unique per deployment.
+   * Stamped into metadata.deploymentId — the field all brokers filter on.
+   * CF-DO: persisted in Deployment.ownership_key, stable across code updates.
+   * Playground/CLI: random per session.
    */
   deploymentId: string;
   /**
-   * Canonical ownership key: the sanitized strategy name (e.g.
-   * "griddyboy-a2-mt5"), identical across playground/CLI/CF-DO. Stamped into
-   * metadata.scriptId — the one field the Bruno broker indexes for
-   * server-side ?scriptId= filtering. Durable across redeployments.
+   * Broker's internal script DB identifier (provenance only). Not used for
+   * ownership filtering.
    */
   scriptId: string;
-  strategyId: string;   // same canonical key (sanitized script_name) — alias for scriptId
-  /** Provenance-only: raw deployment instance ref (e.g. "dep_..." or "local:<key>"). Never used for ownership. */
+  /** Alias for deploymentId (backward compat). */
+  strategyId: string;
+  /** Provenance-only: raw deployment instance ref (e.g. "dep_..."). Never used for ownership. */
   deployRef?: string;
   runId: string;        // run job id
   symbol: string;       // deployment symbol

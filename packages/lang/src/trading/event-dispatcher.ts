@@ -8,12 +8,9 @@ import type { Environment } from '../environment.ts';
 import { qsNumber, qsNull, qsString, toNumber } from '../environment.ts';
 import { ExitSignal, QuantScriptFailClosedError } from '../errors.ts';
 import type { LogLevel, LogTag } from '../logger.ts';
-import type { BrokerAPI } from '../broker/broker-api.ts';
-import type { BrokerOrder, BrokerTrade, BrokerPosition, BrokerAccountInfo, BrokerInstrumentInfo } from '../broker/types.ts';
+import type { QSOrder, QSFill, QSPosition } from '../trading/canonical-types.ts';
 import type { MqlCandle } from '../trading/event-types.ts';
 import { candleToMql } from '../trading/event-types.ts';
-import type { QSOrder, QSFill, QSPosition } from '../trading/canonical-types.ts';
-import { brokerOrderToQSOrder, brokerTradeToQSFill, brokerPositionToQSPosition } from '../trading/canonical-mappers.ts';
 import type { Candle } from '../types.ts';
 import type { SelectionState } from '../builtins/trade.ts';
 import { type BuiltinDef } from '../builtins/types.ts';
@@ -126,136 +123,6 @@ export class EventDispatcher {
     return entityEvents.some(name => this.handlers.has(name));
   }
 
-  async pollAndDispatch(broker: BrokerAPI, symbol?: string): Promise<void> {
-    const fetches: Promise<any>[] = [
-      broker.getOrders(),
-      broker.getTrades(),
-      broker.getPositions(),
-      broker.getAccountInfo(),
-    ];
-    if (symbol) {
-      fetches.push(broker.getInstrumentInfo(symbol));
-    }
-    const results = await Promise.all(fetches);
-    const [brokerOrders, brokerTrades, brokerPositions, accountInfo] = results;
-    const instrumentInfo = symbol ? results[4] : null;
-    this.applyPollResults(brokerOrders, brokerTrades, brokerPositions, accountInfo, symbol, instrumentInfo);
-  }
-
-  /**
-   * Lightweight poll for live mode — fetches orders and instrument info.
-   * Positions and account info are synced by BrokerStateSync.syncBeforeBar().
-   *
-   * Fill reconciliation: when a pending order disappears between polls,
-   * we fetch its deals via getOrderStatus() and merge them into selection.fills.
-   * This captures fill metadata (deal ID, price, fee) for orders that filled
-   * outside the initial pollUntilResolved() window (e.g., limit/stop orders).
-   */
-  async pollOrdersAndInstrumentInfo(broker: BrokerAPI, symbol?: string): Promise<void> {
-    const fetches: Promise<any>[] = [broker.getOrders()];
-    if (symbol) {
-      fetches.push(broker.getInstrumentInfo(symbol));
-    }
-    const results = await Promise.all(fetches);
-    const brokerOrders = results[0];
-    const instrumentInfo = symbol ? results[1] : null;
-
-    // Only update orders — positions/accountInfo are already up-to-date
-    // from order responses and syncBeforeBar.
-    const currentOrders = brokerOrders.map(brokerOrderToQSOrder);
-    this.selection.orders = currentOrders;
-
-    // Detect disappeared orders BEFORE updating knownOrders
-    const currentOrderIds = new Set(currentOrders.map((o: QSOrder) => o.id));
-    const disappearedOrders: QSOrder[] = [];
-    for (const [id, order] of this.knownOrders) {
-      if (!currentOrderIds.has(id)) {
-        disappearedOrders.push(order);
-      }
-    }
-
-    // Diff orders — custom logic: detect rejects from status changes
-    this.diffOrders(this.knownOrders, currentOrders);
-    this.knownOrders = new Map(currentOrders.map((o: QSOrder) => [o.id, o] as [string, QSOrder]));
-
-    // Reconcile fills for disappeared orders — fetch deals to determine
-    // whether the order was filled, cancelled, or partially filled.
-    if (disappearedOrders.length > 0) {
-      await this.reconcileDisappearedOrders(broker, disappearedOrders);
-    }
-
-    // Update instrument info
-    if (symbol && instrumentInfo) {
-      this.selection.instrumentCache.set(symbol, instrumentInfo);
-    }
-  }
-
-  /**
-   * For each disappeared order, determine if it was filled or cancelled.
-   * If the last-known status was already "filled", skip (onFill fires from deal diff).
-   * Otherwise, fetch final status from broker:
-   *   - Deals found → emit onFill for each new deal
-   *   - No deals → emit onCancel
-   */
-  private async reconcileDisappearedOrders(broker: BrokerAPI, orders: QSOrder[]): Promise<void> {
-    for (const order of orders) {
-      // If we already knew it was filled, the deal diff handles onFill — skip
-      if (order.status === 'filled') continue;
-
-      // Try to fetch final status from broker
-      if (broker.getOrderStatus) {
-        try {
-          const statusResult = await broker.getOrderStatus(order.id);
-          if (statusResult?.deals && statusResult.deals.length > 0) {
-            // Order was filled — merge deals and emit onFill
-            let newFills = 0;
-            for (const deal of statusResult.deals) {
-              const qsFill = brokerTradeToQSFill(deal);
-              const existing = this.selection.fills.findIndex(f => f.brokerFillId === deal.id);
-              if (existing >= 0) {
-                this.selection.fills[existing] = qsFill;
-              } else {
-                this.selection.fills.push(qsFill);
-                newFills++;
-              }
-            }
-            if (newFills > 0) {
-              for (const deal of statusResult.deals) {
-                const qsFill = brokerTradeToQSFill(deal);
-                if (!this.knownFills.has(qsFill.id)) {
-                  this.eventQueue.push({ event: EVENT_NAMES.ON_FILL, entity: this.fillToQS(qsFill) });
-                  this.knownFills.set(qsFill.id, qsFill);
-                }
-              }
-            }
-            continue;
-          }
-        } catch {
-          // getOrderStatus may fail for synthetic IDs or already-purged orders
-        }
-      }
-
-      // No deals found — order was cancelled/expired
-      this.eventQueue.push({ event: EVENT_NAMES.ON_CANCEL, entity: this.orderToQS(order) });
-    }
-  }
-
-  async pollAndDispatchSync(broker: BrokerAPI, symbol?: string): Promise<void> {
-    const fetches: Promise<any>[] = [
-      broker.getOrders(),
-      broker.getTrades(),
-      broker.getPositions(),
-      broker.getAccountInfo(),
-    ];
-    if (symbol) {
-      fetches.push(broker.getInstrumentInfo(symbol));
-    }
-    const results = await Promise.all(fetches);
-    const [brokerOrders, brokerTrades, brokerPositions, accountInfo] = results;
-    const instrumentInfo = symbol ? results[4] : undefined;
-    this.applyPollResults(brokerOrders, brokerTrades, brokerPositions, accountInfo, symbol, instrumentInfo);
-  }
-
   /**
    * Update selection state from SimBroker canonical snapshots (backtest/forwardtest).
    * Entities arrive already in canonical QS shape — no broker mapping, only diffing.
@@ -296,47 +163,6 @@ export class EventDispatcher {
 
     this.knownOrders = new Map(orders.map(o => [o.id, o]));
     this.knownPositions = new Map(positions.map(p => [p.id, p]));
-  }
-
-  private applyPollResults(brokerOrders: BrokerOrder[], brokerTrades: BrokerTrade[], brokerPositions: BrokerPosition[], accountInfo?: BrokerAccountInfo, symbol?: string, instrumentInfo?: BrokerInstrumentInfo): void {
-    const currentOrders = brokerOrders.map(brokerOrderToQSOrder);
-    const currentFills = brokerTrades.map(brokerTradeToQSFill);
-    const currentPositions = brokerPositions.map(brokerPositionToQSPosition);
-
-    this.selection.orders = currentOrders;
-    this.selection.fills = currentFills;
-    this.selection.positions = currentPositions;
-
-    // Diff orders — custom logic (reject detection, no create/update noise)
-    this.diffOrders(this.knownOrders, currentOrders);
-
-    // Diff fills — only new fills matter (onFill)
-    for (const fill of currentFills) {
-      if (!this.knownFills.has(fill.id)) {
-        this.eventQueue.push({ event: EVENT_NAMES.ON_FILL, entity: this.fillToQS(fill) });
-      }
-    }
-
-    // Diff positions
-    this.diffEntities(
-      this.knownPositions, currentPositions,
-      (p) => p.id,
-      EVENT_NAMES.ON_POSITION_OPENED,
-      EVENT_NAMES.ON_POSITION_CHANGED,
-      EVENT_NAMES.ON_POSITION_CLOSED,
-      (p) => this.positionToQS(p),
-    );
-
-    this.knownOrders = new Map(currentOrders.map(o => [o.id, o]));
-    this.knownFills = new Map(currentFills.map(f => [f.id, f]));
-    this.knownPositions = new Map(currentPositions.map(p => [p.id, p]));
-
-    if (accountInfo) {
-      this.selection.accountInfo = accountInfo;
-    }
-    if (symbol && instrumentInfo) {
-      this.selection.instrumentCache.set(symbol, instrumentInfo);
-    }
   }
 
   async dispatchReactiveTick(

@@ -119,8 +119,22 @@ export function computeMetrics(
   const expectancy = avgTrade;
 
   // ── Risk ratios anchored on max drawdown ──────────────────────────────────────────
-  const calmarRatio = maxDrawdownOpen > 0 ? netProfit / maxDrawdownOpen : 0;
-  const recoveryFactor = calmarRatio;
+  // Calmar: annualized return / max DD % — consistent with daily/monthly Calmar.
+  const n = equityHistory.length;
+  const totalReturnPct = initialCapital > 0 ? (netProfit / initialCapital) * 100 : 0;
+  let annualizedReturnPct = 0;
+  if (n >= 2) {
+    const totalSeconds = equityHistory[n - 1].time - equityHistory[0].time;
+    const years = totalSeconds / (365.25 * 24 * 3600);
+    if (years > 0) {
+      annualizedReturnPct = totalReturnPct * (1 / years);
+    }
+  }
+  const calmarRatio = maxDrawdownOpenPercent > 0
+    ? (annualizedReturnPct / 100) / (maxDrawdownOpenPercent / 100)
+    : 0;
+  // Recovery factor: simple dollar-based ratio (net profit / max open DD $).
+  const recoveryFactor = maxDrawdownOpen > 0 ? netProfit / maxDrawdownOpen : 0;
 
   // ── Aggregated risk metrics (daily & monthly) ────────────────────────────────
   const daily = computeAggregatedRiskMetrics(equityHistory, 'daily');

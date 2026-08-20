@@ -237,9 +237,9 @@ export interface PerformanceMetrics {
   minimumBalance: number;
   /** Longest time (in bars) spent below an equity peak before recovering. */
   maxDrawdownDurationBars: number;
-  /** Calmar-style ratio: net profit / max drawdown (the doc's "MAR"). */
+  /** Calmar ratio: annualized return / max drawdown (%). Consistent across bar/daily/monthly. */
   calmarRatio: number;
-  /** Recovery factor: net profit / max drawdown (alias of calmarRatio). */
+  /** Recovery factor: net profit / max open drawdown ($) — simple dollar-based ratio. */
   recoveryFactor: number;
   /** Sortino ratio from per-trade returns (downside deviation only), √252-scaled like sharpeRatio. */
   sortinoRatio: number;
