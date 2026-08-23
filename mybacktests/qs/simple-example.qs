@@ -80,7 +80,7 @@ event.onCandle((candle) => {
   if (signal == "") { return; }
 
   // ── Reconcile: what do we currently hold? ────────────────────────────────
-  let positions = trade.positions({ tag: posTag });
+  let positions = strategy.positions({ tag: posTag });
   let currentSide = positions.length > 0 ? positions[0].side : "";
   let opposing = positions.filter((p) => p.side != signal).length;
 
