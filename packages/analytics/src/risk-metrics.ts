@@ -83,8 +83,10 @@ export function computeRiskMetrics(
     : null;
 
   // ── Calmar ratio ────────────────────────────────────────────────────────────
+  // annualizedReturn is a ratio (e.g. 0.50 = 50%), maxDDPct is a percentage
+  // (e.g. 5 = 5%). Convert both to the same basis so the result is dimensionless.
   const annualizedReturn = totalReturn * (barsPerYear / n);
-  const calmarRatio = maxDD > 0 ? annualizedReturn / maxDD : 0;
+  const calmarRatio = maxDDPct > 0 ? annualizedReturn / (maxDDPct / 100) : 0;
 
   return {
     maxDrawdown: maxDD,

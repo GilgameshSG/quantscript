@@ -513,7 +513,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
       }
     }
   } else {
-    // No data() declaration or incomplete parameters — start with empty data
+    // No candles() declaration or incomplete parameters — start with empty data
     series = {
       instrument: { symbol: '', displayName: '', assetClass: 'STOCKS' },
       timeframe: effectiveTimeframe ?? '',
@@ -523,9 +523,9 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
     };
     if (!useRenderer) {
       if (hasDataDecl) {
-        log(`data() declaration incomplete (need symbol, timeframe, bars, provider — or adapter: "csv"/"parquet" with file) — skipping data fetch`, LogLevel.WARN, 'status');
+        log(`candles() declaration incomplete (need symbol, resolution, bars, adapter — or adapter: "csv"/"parquet" with file) — skipping data fetch`, LogLevel.WARN, 'status');
       } else {
-        log(`No data() declaration — skipping data fetch`, LogLevel.INFO, 'status');
+        log(`No candles() declaration found — skipping data fetch`, LogLevel.INFO, 'status');
       }
     }
   }

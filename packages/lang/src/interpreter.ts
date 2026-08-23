@@ -55,6 +55,7 @@ import type { JournalOutput, AuditSinkFn, JournalConfig } from '@quantscript/jou
 import {
   type StateSnapshot, type TradingEngineSnapshot, CURRENT_SNAPSHOT_VERSION,
   computeHash, computeObjectHash, migrateStateSnapshot,
+  serializeQSValue, deserializeQSValue, isLosslesslySerializable,
 } from './state-snapshot.ts';
 import { StatementExprEvaluator } from './evaluator.ts';
 
@@ -117,6 +118,9 @@ export class QuantScriptInterpreter {
   private _exitRequested = false;
   private _exitReason: string | undefined;
 
+  // strategy.setStatus() support: status message set by the strategy, read by host after execution.
+  private _statusMessageRef = { current: '' };
+
   // Guard to emit data() declaration warning only once per execution cycle.
   private _dataWarnEmitted = false;
 
@@ -145,6 +149,10 @@ export class QuantScriptInterpreter {
   // owned by the live runtime and must happen after the host connects the transport, so
   // the restore is applied when ensureTradingEngine() creates the live engine.
   private _pendingTradingStateRestore?: TradingEngineSnapshot | null;
+  // Top-level `let` globals stashed by importState(). Applied after top-level code
+  // re-executes (setup phase) so plain script variables transparently survive
+  // worker cold starts — parity with long-running playground/CLI interpreters.
+  private _pendingGlobalsRestore: Map<string, QSValue> = new Map();
   private tradeContext?: import('./builtins/trade.ts').TradeContext;
   /** Live runtime injected by the host (strategy-do, CLI `run`) for live mode. */
   private liveRuntime?: LiveBrokerRuntime;
@@ -201,6 +209,7 @@ export class QuantScriptInterpreter {
       inputRegistry: this.inputRegistry,
       stdoutFn: this.stdoutFn,
       stderrFn: this.stderrFn,
+      statusMessageRef: this._statusMessageRef,
     });
 
     // Subscribe to FrameModel candle mutations for reactive onNewCandle dispatch.
@@ -505,15 +514,21 @@ export class QuantScriptInterpreter {
   /** Pending allocated capital for virtual account (set by host before execution). */
   private _pendingAllocatedCapital: number = 0;
 
+  /** Pending VA starting balance (persisted running total restored by the host). */
+  private _pendingInitialBalance: number | undefined;
+
   /**
    * Set the allocated capital for per-strategy virtual account isolation.
    * Must be called before execution. The virtual account is configured on the
    * BrokerStateSync when the trading engine is created (or on next ensureTradingEngine call).
+   * Optional initialBalance restores the persisted running total so the freshly
+   * created VA starts from it instead of allocatedCapital.
    */
-  setAllocatedCapital(amount: number): void {
+  setAllocatedCapital(amount: number, initialBalance?: number): void {
     this._pendingAllocatedCapital = amount;
+    if (initialBalance != null) this._pendingInitialBalance = initialBalance;
     // Delegate to the live runtime (no-op in backtest/forwardtest).
-    this.liveRuntime?.setAllocatedCapital(amount);
+    this.liveRuntime?.setAllocatedCapital(amount, initialBalance);
   }
 
   /** Get the risk guard (if in live mode). */
@@ -682,7 +697,7 @@ export class QuantScriptInterpreter {
 
       // Configure virtual account if allocated_capital was set
       if (this._pendingAllocatedCapital > 0) {
-        this.liveRuntime?.setAllocatedCapital(this._pendingAllocatedCapital);
+        this.liveRuntime?.setAllocatedCapital(this._pendingAllocatedCapital, this._pendingInitialBalance);
       }
 
       if (riskConfig) {
@@ -1147,6 +1162,33 @@ export class QuantScriptInterpreter {
     // Collect var persistence + user state from RuntimeContext
     const varExport = this.runtimeCtx.exportVars();
 
+    // Collect top-level `let` globals (transparent cross-worker persistence).
+    // Only names declared with `let` in the script's top-level body are captured —
+    // this excludes builtin namespaces, dotted state.* keys, and data bindings.
+    // Values that are not losslessly serializable (series, functions) are skipped
+    // outright rather than downgraded to null; series-backed scalars are captured
+    // as plain values.
+    const globals: Record<string, ReturnType<typeof serializeQSValue>> = {};
+    if (this.cachedAst) {
+      const letNames = new Set<string>();
+      for (const stmt of this.cachedAst.body) {
+        if (stmt.type === 'VariableDeclaration' && stmt.kind === 'let') {
+          letNames.add(stmt.name);
+        } else if (stmt.type === 'MultiDeclaration' && stmt.kind === 'let') {
+          for (const d of stmt.declarations) letNames.add(d.name);
+        } else if (stmt.type === 'DestructuringDeclaration' && stmt.kind === 'let') {
+          for (const n of stmt.names) letNames.add(n);
+        }
+      }
+      const envSnap = this.globalEnv.snapshot();
+      for (const name of letNames) {
+        const entry = envSnap.entries.get(name);
+        if (entry && entry.varKind === 'let' && isLosslesslySerializable(entry.value)) {
+          globals[name] = serializeQSValue(entry.value);
+        }
+      }
+    }
+
     // Determine last bar time from trading engine
     let lastBarTime: number | null = null;
     const engine = this.engineLifecycle.tradingEngine;
@@ -1176,6 +1218,7 @@ export class QuantScriptInterpreter {
         vars: varExport.vars,
         initializedVars: varExport.initializedVars,
         userState: varExport.userState,
+        globals,
         inputValues: resolvedInputs,
       },
       trading: engine?.exportState() ?? null,
@@ -1254,12 +1297,13 @@ export class QuantScriptInterpreter {
       this.mode = migrated.interpreter.mode;
       this.scriptName = migrated.interpreter.scriptName;
 
-      // Restore only persistent state (vars + userState)
+      // Restore only persistent state (vars + userState + globals)
       this.runtimeCtx.importVars({
         vars: migrated.runtime.vars,
         initializedVars: migrated.runtime.initializedVars,
         userState: migrated.runtime.userState,
       });
+      this.stashGlobalsForRestore(migrated.runtime.globals);
 
       // Do NOT restore trading engine — it belongs to the old script
       // Do NOT restore FrameModel state — it belongs to the old script
@@ -1267,7 +1311,8 @@ export class QuantScriptInterpreter {
       this.logFn(
         `[importState] partial restore (script mismatch): ` +
         `vars=${Object.keys(migrated.runtime.vars).length}, ` +
-        `userState=${Object.keys(migrated.runtime.userState).length}`,
+        `userState=${Object.keys(migrated.runtime.userState).length}, ` +
+        `globals=${this._pendingGlobalsRestore.size}`,
         LogLevel.INFO,
       );
       return;
@@ -1304,6 +1349,7 @@ export class QuantScriptInterpreter {
       initializedVars: migrated.runtime.initializedVars,
       userState: migrated.runtime.userState,
     });
+    this.stashGlobalsForRestore(migrated.runtime.globals);
 
     // 3. Restore trading engine state (if present in snapshot and not a config mismatch)
     const configMismatch = warnings.some(w => w.includes('Config hash mismatch'));
@@ -1366,6 +1412,7 @@ export class QuantScriptInterpreter {
       `[importState] restored: mode=${this.mode}, ` +
       `vars=${Object.keys(migrated.runtime.vars).length}, ` +
       `userState=${Object.keys(migrated.runtime.userState).length}, ` +
+      `globals=${this._pendingGlobalsRestore.size}, ` +
       `trading=${migrated.trading ? migrated.trading.type : 'none'}, ` +
       `frameVersion=${migrated.frameModel.scriptVersion}` +
       (warnings.length ? `, warnings=${warnings.length}` : ''),
@@ -1375,6 +1422,43 @@ export class QuantScriptInterpreter {
 
   getInputRegistry(): InputRegistry {
     return this.inputRegistry;
+  }
+
+  /**
+   * Stash serialized top-level `let` globals from a snapshot. Applied later by
+   * restorePendingGlobals() after top-level code re-executes (setup phase).
+   */
+  private stashGlobalsForRestore(serialized: Record<string, import('./state-snapshot.ts').SerializableQSValue> | undefined): void {
+    if (!serialized) return;
+    for (const [name, value] of Object.entries(serialized)) {
+      this._pendingGlobalsRestore.set(name, deserializeQSValue(value));
+    }
+  }
+
+  /**
+   * Apply globals stashed by importState() after top-level code re-executed.
+   * Only overwrites names still declared as `let` in the current script —
+   * renamed/removed variables are silently ignored.
+   */
+  private restorePendingGlobals(): void {
+    if (this._pendingGlobalsRestore.size === 0) return;
+    let restored = 0;
+    for (const [name, value] of this._pendingGlobalsRestore) {
+      const entry = this.globalEnv.getEntry(name);
+      if (entry && entry.varKind === 'let') {
+        this.globalEnv.set(name, value);
+        restored++;
+      }
+    }
+    this._pendingGlobalsRestore.clear();
+    if (restored > 0) {
+      this.logFn(`[importState] restored ${restored} top-level let global(s) from snapshot`, LogLevel.DEBUG);
+    }
+  }
+
+  /** Get the status message set by strategy.setStatus(). Empty string if not set. */
+  getStatusMessage(): string {
+    return this._statusMessageRef.current;
   }
 
   getEnvironment(): Environment {
@@ -1640,6 +1724,11 @@ export class QuantScriptInterpreter {
         // runs would resolve those identifiers to null → NaN indicator output.
         execResult = await this.execute(ast);
 
+        // Re-inject persisted top-level `let` globals (cold-start resume).
+        // Top-level just re-ran and re-initialized every declaration; overwrite
+        // with the snapshot values before callback loads and the bar loop.
+        this.restorePendingGlobals();
+
         // Process data.loadCandles() calls with callbacks: evaluate on secondary
         // bars and bind results (top-level variables are now defined).
         await this.processCallbackLoads(ast);
@@ -1648,6 +1737,8 @@ export class QuantScriptInterpreter {
         this.logFn(`[setup] Top-level code executed (${execResult.errors} errors)`, LogLevel.DEBUG);
       } else {
         this.logFn(`[warm] Skipping top-level code (setup already complete)`, LogLevel.DEBUG);
+        // A snapshot imported mid-lifecycle still applies its globals here.
+        this.restorePendingGlobals();
       }
 
       // Reset per-cycle exit flag — must happen every cycle regardless of setup.

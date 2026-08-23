@@ -89,8 +89,10 @@ export function createSelectionState(): SelectionState {
 }
 
 // ── Canonical → QSValue Converters ────────────────────────────────────────────────
+// Exported so strategy.* introspection builtins share the exact same
+// marshalling (single source of truth).
 
-function qsOrderToQSValue(order: QSOrder): QSValue {
+export function qsOrderToQSValue(order: QSOrder): QSValue {
   const fields = new Map<string, QSValue>();
   fields.set('id', qsString(order.id));
   fields.set('clientOrderId', qsString(order.clientOrderId));
@@ -114,7 +116,7 @@ function qsOrderToQSValue(order: QSOrder): QSValue {
   return { kind: 'object', fields };
 }
 
-function qsFillToQSValue(fill: QSFill): QSValue {
+export function qsFillToQSValue(fill: QSFill): QSValue {
   const fields = new Map<string, QSValue>();
   fields.set('id', qsString(fill.id));
   fields.set('brokerFillId', fill.brokerFillId ? qsString(fill.brokerFillId) : qsNull());
@@ -134,7 +136,7 @@ function qsFillToQSValue(fill: QSFill): QSValue {
   return { kind: 'object', fields };
 }
 
-function qsPositionToQSValue(pos: QSPosition): QSValue {
+export function qsPositionToQSValue(pos: QSPosition): QSValue {
   const fields = new Map<string, QSValue>();
   fields.set('id', qsString(pos.id));
   fields.set('symbol', qsString(pos.symbol));
@@ -160,7 +162,7 @@ function qsPositionToQSValue(pos: QSPosition): QSValue {
 // SimBroker already returns the exact script-visible canonical shapes
 // (QSAccountView / QSSymbolInfoView) — these converters only marshal to QSValue.
 
-function qsAccountViewToQSValue(view: QSAccountView): QSValue {
+export function qsAccountViewToQSValue(view: QSAccountView): QSValue {
   const fields = new Map<string, QSValue>();
   fields.set('id', qsString(view.id));
   fields.set('name', qsString(view.name));
@@ -405,7 +407,7 @@ function resultErrorCode(v: QSValue): string {
 
 const TERMINAL_ORDER_STATUSES = new Set<string>(['filled', 'cancelled', 'canceled', 'rejected', 'expired']);
 
-interface EntityFilter {
+export interface EntityFilter {
   tag?: string;
   symbol?: string;
   side?: string;
@@ -414,13 +416,14 @@ interface EntityFilter {
 }
 
 /** Parse the optional filter object; null/undefined means "no filter". Throws
- * on a non-object filter (fail-loud). */
-function parseEntityFilter(v: QSValue | undefined, op: string): EntityFilter | null {
+ * on a non-object filter (fail-loud). `ns` names the caller's namespace in
+ * error messages ('trade' for trade.*, 'strategy' for strategy.*). */
+export function parseEntityFilter(v: QSValue | undefined, op: string, ns = 'trade'): EntityFilter | null {
   if (v === undefined) return null;
   const resolved = resolveValue(v);
   if (resolved.kind === 'null') return null;
   if (resolved.kind !== 'object') {
-    throw new Error(`trade.${op}() filter must be an object, e.g. trade.${op}({ tag: "MyStrat|" })`);
+    throw new Error(`${ns}.${op}() filter must be an object, e.g. ${ns}.${op}({ tag: "MyStrat|" })`);
   }
   const f: EntityFilter = {};
   for (const [k, fv] of resolved.fields) {
@@ -436,14 +439,14 @@ function parseEntityFilter(v: QSValue | undefined, op: string): EntityFilter | n
   return f;
 }
 
-function filterPositions(positions: QSPosition[], f: EntityFilter): QSPosition[] {
+export function filterPositions(positions: QSPosition[], f: EntityFilter): QSPosition[] {
   return positions.filter(p =>
     (!f.tag || (p.comment ?? '').startsWith(f.tag))
     && (!f.symbol || p.symbol === f.symbol)
     && (!f.side || p.side === f.side));
 }
 
-function filterOrders(orders: QSOrder[], f: EntityFilter): QSOrder[] {
+export function filterOrders(orders: QSOrder[], f: EntityFilter): QSOrder[] {
   return orders.filter(o =>
     (!f.tag || (o.comment ?? '').startsWith(f.tag))
     && (!f.symbol || o.symbol === f.symbol)
@@ -1321,12 +1324,18 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
   // BrokerIntrospection cache (one broker fetch per execution cycle,
   // invalidated by mutations) and broker fetch failures throw — never a silent
   // []. In backtest/forwardtest SimBroker reads the SimEngine directly.
+  //
+  // Namespace note: account/positions/orders/fills are strategy-scoped
+  // introspection and are deprecated here in favor of the strategy.*
+  // equivalents (see builtins/strategy.ts). They remain fully functional
+  // aliases during the deprecation cycle.
 
   // trade.positions(filter?) → Position[]
   // Optional filter: { tag?, symbol?, side? } — all fields ANDed; `tag` is a
   // comment-prefix match. Zero args returns all owned positions (unchanged).
   builtins.push({
     name: 'positions', namespace: 'trade',
+    deprecated: 'Use strategy.positions() for strategy-scoped introspection.',
     params: ['filter'],
     handler: async (args) => {
       const filter = parseEntityFilter(args[0], 'positions');
@@ -1343,6 +1352,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
   // order-management logic. Zero args returns everything (unchanged).
   builtins.push({
     name: 'orders', namespace: 'trade',
+    deprecated: 'Use strategy.orders() for strategy-scoped introspection.',
     params: ['filter'],
     handler: async (args) => {
       const filter = parseEntityFilter(args[0], 'orders');
@@ -1355,6 +1365,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
   // trade.fills() → Fill[]
   builtins.push({
     name: 'fills', namespace: 'trade',
+    deprecated: 'Use strategy.fills() for strategy-scoped introspection.',
     params: [],
     handler: async () => {
       return { kind: 'array', values: (await broker.fills()).map(qsFillToQSValue) };
@@ -1426,6 +1437,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
   // trade.account() → AccountInfo object
   builtins.push({
     name: 'account', namespace: 'trade',
+    deprecated: 'Use strategy.account() for the strategy-scoped (virtual account) view.',
     params: [],
     handler: async () => {
       const view = await broker.account();

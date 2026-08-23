@@ -51,6 +51,10 @@ export interface VirtualAccountLike {
   syncPositions(positions: Array<{ unrealizedPnl: number; margin?: number }>): void;
   /** Incrementally apply a new fill to the balance. */
   recordFill(pnl: number, fee: number): void;
+  /** Apply one newly observed owned deal (pnl − fee − swap) to the running balance. */
+  applyDelta(pnl: number, fee: number, swap?: number): void;
+  /** Restore the balance directly from a persisted running total (no replay). */
+  setBalance(balance: number): void;
 }
 
 /** BrokerStateSync surface consumed by the interpreter and harness code. */
@@ -59,7 +63,7 @@ export interface LiveBrokerStateSyncLike {
   getCachedAccountInfo(): BrokerAccountInfo | null;
   updateConfig(config: Partial<LiveConfig>): void;
   setSelectionState(selectionState: unknown): void;
-  configureVirtualAccount(allocatedCapital: number): void;
+  configureVirtualAccount(allocatedCapital: number, initialBalance?: number): void;
   /** Mark the start of a new live execution cycle (invalidates the introspection cache). */
   beginCycle(): void;
   /** Standing-demand broker → engine sync before processing a bar. */
@@ -83,7 +87,7 @@ export interface LiveBrokerBridgeLike {
   readonly getDeploymentPositions?: (deploymentId: string) => Promise<BrokerPosition[]>;
   readonly getDeploymentPendingOrders?: (deploymentId: string) => Promise<BrokerOrder[]>;
   readonly getOrderStatus?: (orderId: string) => Promise<BrokerOrderStatusResult | null>;
-  readonly getAccountDeals?: (from?: number) => Promise<BrokerTrade[]>;
+  readonly getAccountDeals?: (from?: number, deploymentId?: string) => Promise<BrokerTrade[]>;
   getAccountId(): string;
   getAccountInfo(): Promise<BrokerAccountInfo>;
   getPositions(): Promise<BrokerPosition[]>;
@@ -133,7 +137,7 @@ export interface LiveBrokerRuntime {
   // ── Engine orchestration ──────────────────────────────────────────────────
   /** Create the LiveEngine + BrokerStateSync + LiveBrokerAdapter for live mode. */
   ensureLiveEngine(initialConfig: Record<string, unknown>): LiveEngineResult;
-  setAllocatedCapital(amount: number): void;
+  setAllocatedCapital(amount: number, initialBalance?: number): void;
   applyScriptRiskConfig(riskConfig: Record<string, unknown> | undefined): void;
   /** Wire strategy identity into introspection + broker-side deployment scope. */
   setStrategyIdentity(identity: { strategyId?: string; scriptId?: string; deploymentId?: string }): void;

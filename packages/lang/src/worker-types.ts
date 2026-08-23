@@ -157,6 +157,7 @@ export interface WorkerDBInterface {
   insertEquitySnapshot(snap: {
     deploymentId: string; runId: string | null; barTime: number;
     cash: number; equity: number; openPnl: number; realizedPnl: number; drawdown: number;
+    marginUsed: number;
   }): Promise<string>;
 
 }

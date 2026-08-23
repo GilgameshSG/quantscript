@@ -125,6 +125,15 @@ export interface RuntimeSnapshot {
    */
   userState: Record<string, SerializableQSValue>;
 
+  /**
+   * Top-level `let` globals captured from the script's global scope.
+   * Restored after top-level code re-executes on a cold start, so plain
+   * script variables transparently survive worker restarts (parity with
+   * long-running playground/CLI interpreters). Only losslessly serializable
+   * values are captured (series/functions are skipped).
+   */
+  globals?: Record<string, SerializableQSValue>;
+
   /** Resolved input values at export time (informational, not auto-applied on import). */
   inputValues: Record<string, unknown>;
 }
@@ -216,6 +225,40 @@ export function deserializeQSValue(v: SerializableQSValue): QSValue {
       }
       return { kind: 'object', fields };
     }
+  }
+}
+
+/**
+ * Check whether a QSValue can be serialized without information loss.
+ * Series and function kinds are not serializable; dataframe/feed-accessor
+ * objects and anything nesting series/functions are rejected too — callers
+ * skip such values outright instead of downgrading them to null (which would
+ * corrupt rebuilt runtime constructs). Scalar number/boolean values ARE
+ * captured even when they carry a .series backref (column-derived values
+ * like candle.time) — the backref is stripped by serializeQSValue() and
+ * rebuilt bindings (processCallbackLoads, per-frame advancement) re-run
+ * after the restore, so a plain scalar is always safe.
+ */
+export function isLosslesslySerializable(v: QSValue): boolean {
+  switch (v.kind) {
+    case 'number':
+    case 'boolean':
+      return true;
+    case 'string':
+    case 'null':
+      return true;
+    case 'array':
+      return v.values.every(isLosslesslySerializable);
+    case 'object': {
+      if (v._dataframe || v._feedAccessor) return false;
+      for (const val of v.fields.values()) {
+        if (!isLosslesslySerializable(val)) return false;
+      }
+      return true;
+    }
+    case 'series':
+    case 'function':
+      return false;
   }
 }
 
@@ -432,6 +475,7 @@ export function migrateStateSnapshot(snap: unknown): StateSnapshot {
       vars: (runtime.vars as Record<string, SerializableQSValue>) ?? {},
       initializedVars: (runtime.initializedVars as string[]) ?? [],
       userState: (runtime.userState as Record<string, SerializableQSValue>) ?? {},
+      globals: (runtime.globals as Record<string, SerializableQSValue>) ?? {},
       inputValues: (runtime.inputValues as Record<string, unknown>) ?? {},
     },
     interpreter: raw.interpreter as InterpreterSnapshot,

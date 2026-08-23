@@ -67,8 +67,10 @@ export interface LiveWire {
   /** Fetch the account snapshot. Null when unavailable. */
   fetchAccount(): Promise<QSAccountView | null>;
   /** Fetch account-level deals (fills) after `from` (Unix seconds) — used by
-   *  deal reconciliation to catch broker-initiated closures. */
-  fetchDeals(from?: number): Promise<QSFill[]>;
+   *  deal reconciliation to catch broker-initiated closures. `deploymentId`
+   *  optionally scopes to one deployment server-side (ownership key); wires
+   *  without metadata support ignore it. */
+  fetchDeals(from?: number, deploymentId?: string): Promise<QSFill[]>;
   /** Fetch trading rules/metadata for one symbol. Null when unknown. */
   fetchSymbolInfo(symbol: string): Promise<QSSymbolInfoView | null>;
 

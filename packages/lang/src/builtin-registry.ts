@@ -36,6 +36,8 @@ import type { ChartData, SelectionState, TradeContext } from './builtins/index.t
 import {
   getStrategyConstants,
   getIndicatorModeConstants,
+  getStrategyIntrospectionBuiltins,
+  getStrategyIntrospectionStubs,
   getTradeBuiltins, getTradeIndicatorStubs,
   getRiskBuiltins, getRiskIndicatorStubs,
   createSelectionState,
@@ -44,7 +46,7 @@ import { EventDispatcher, getEventBuiltins } from './trading/event-dispatcher.ts
 import type { HistoricalBarRef } from './builtins/trade.ts';
 import type { InputRegistry } from './builtins/input.ts';
 import { registerBuiltins } from './builtins/index.ts';
-import { withArgGuard } from './builtins/types.ts';
+import { withArgGuard, withDeprecationWarning } from './builtins/types.ts';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -57,6 +59,8 @@ export interface BuiltinRegistryDeps {
   inputRegistry: InputRegistry;
   stdoutFn?: (message: string) => void;
   stderrFn?: (message: string) => void;
+  /** Shared ref for strategy.setStatus() — interpreter reads this after execution. */
+  statusMessageRef?: { current: string };
 }
 
 export interface EventDrivenRegistration {
@@ -75,6 +79,9 @@ export class BuiltinRegistry {
   private inputRegistry: InputRegistry;
   private stdoutFn?: (message: string) => void;
   private stderrFn?: (message: string) => void;
+
+  /** Shared ref for strategy.setStatus() — interpreter reads this after execution. */
+  private statusMessageRef: { current: string };
 
   /**
    * Lazy reference to the current RunLogger.
@@ -113,6 +120,13 @@ export class BuiltinRegistry {
    */
   readonly isHistoricalBarRef: HistoricalBarRef = { current: false, suppressedCount: 0 };
 
+  /**
+   * Deprecated builtins already warned about this execution (keyed by
+   * "namespace.name"). Shared across registration paths so each deprecated
+   * builtin warns at most once per run regardless of where it was registered.
+   */
+  private readonly deprecatedWarned = new Set<string>();
+
   constructor(deps: BuiltinRegistryDeps) {
     this.env = deps.env;
     this.logFn = deps.logFn;
@@ -120,6 +134,7 @@ export class BuiltinRegistry {
     this.inputRegistry = deps.inputRegistry;
     this.stdoutFn = deps.stdoutFn;
     this.stderrFn = deps.stderrFn;
+    this.statusMessageRef = deps.statusMessageRef ?? { current: '' };
   }
 
   /** Update the RunLogger reference for the current execution. Called by the interpreter each run. */
@@ -271,6 +286,14 @@ export class BuiltinRegistry {
     for (const { name, value } of constants) {
       this.env.define(name, value, 'const');
     }
+
+    // strategy.setStatus(message) — set a status message visible via /status endpoint
+    const setStatusFn: QSCallable = (args) => {
+      const message = args[0] && !isNull(args[0]) ? qsToString(args[0]) : '';
+      this.statusMessageRef.current = message;
+      return qsNull();
+    };
+    this.env.define('strategy.setStatus', { kind: 'function', fn: setStatusFn }, 'const');
   }
 
   /**
@@ -307,14 +330,24 @@ export class BuiltinRegistry {
 
     // Register trade.* builtins (trade execution + introspection) — with the
     // mode's CanonicalBroker (SimBroker in backtest/forwardtest,
-    // LiveBrokerAdapter in live).
+    // LiveBrokerAdapter in live). Deprecated builtins (e.g. trade.positions —
+    // superseded by strategy.positions) warn once per run via the wrapper.
     let tradeCount = 0;
     if (broker) {
       const tradeBuiltins = getTradeBuiltins(broker, this.runLoggerRef, this.barHadTradeRef, this.logFn, this.currentBarRef, this.auditSinkRef, tradeContext, this.isHistoricalBarRef);
       for (const builtin of tradeBuiltins) {
-        this.env.define(`${builtin.namespace}.${builtin.name}`, { kind: 'function', fn: withArgGuard(builtin) }, 'const');
+        this.env.define(`${builtin.namespace}.${builtin.name}`, { kind: 'function', fn: withDeprecationWarning(builtin, this.deprecatedWarned) }, 'const');
       }
       tradeCount = tradeBuiltins.length;
+
+      // strategy.* introspection builtins — the strategy-scoped view of its
+      // own entities and (virtual) account. Same CanonicalBroker; scoping is
+      // applied upstream (BrokerIntrospection ownership in live, single-
+      // strategy SimBroker in backtest).
+      const strategyIntrospectionBuiltins = getStrategyIntrospectionBuiltins(broker);
+      for (const builtin of strategyIntrospectionBuiltins) {
+        this.env.define(`${builtin.namespace}.${builtin.name}`, { kind: 'function', fn: withArgGuard(builtin) }, 'const');
+      }
     }
 
     this.logFn(`[Engine] Event-driven mode enabled with ${eventBuiltins.length} event handlers and ${tradeCount} trade functions`, LogLevel.INFO, 'trade');
@@ -339,6 +372,11 @@ export class BuiltinRegistry {
     // trade.* stubs
     const tradeStubs = getTradeIndicatorStubs(warnFn);
     for (const builtin of tradeStubs) {
+      this.env.define(`${builtin.namespace}.${builtin.name}`, { kind: 'function', fn: withArgGuard(builtin) }, 'const');
+    }
+    // strategy.* introspection stubs (per-bar property defaults above stay)
+    const strategyIntrospectionStubs = getStrategyIntrospectionStubs(warnFn);
+    for (const builtin of strategyIntrospectionStubs) {
       this.env.define(`${builtin.namespace}.${builtin.name}`, { kind: 'function', fn: withArgGuard(builtin) }, 'const');
     }
     // risk.* stubs

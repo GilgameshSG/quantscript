@@ -1,7 +1,6 @@
 // ── QuantScript — Builtins Barrel ─────────────────────────────────────────────
 
 import type { Environment } from '../environment.ts';
-import type { QSCallable } from '../environment.ts';
 import type { IStateQuery, IRiskManagement } from '../trading/trade-engine.ts';
 import { getTaBuiltins } from './ta.ts';
 import { getMathBuiltins } from './math.ts';
@@ -11,7 +10,7 @@ import { getChartBuiltins, createChartData, type ChartData, getChartLabelBuiltin
 import { getStrategyConstants, syncStrategyProperties, getIndicatorModeConstants } from './strategy.ts';
 import { InputRegistry, createInputBuiltins } from './input.ts';
 import { getTradeBuiltins, createSelectionState } from './trade.ts';
-import { withArgGuard } from './types.ts';
+import { withArgGuard, withDeprecationWarning } from './types.ts';
 import { EventDispatcher, getEventBuiltins } from '../trading/event-dispatcher.ts';
 import type { BrokerAPI } from '../broker/broker-api.ts';
 
@@ -19,7 +18,7 @@ import type { BrokerAPI } from '../broker/broker-api.ts';
 
 export { withLazySeries } from './ta.ts';
 export { createChartData, classifyPlotPanes, type ChartData, type PlotData, type HLineData, type ShapeData, type BgColorData, type FillData, type LabelData, getChartLabelBuiltins, getChartLabelConstants } from './chart.ts';
-export { syncStrategyProperties, getStrategyConstants, getIndicatorModeConstants } from './strategy.ts';
+export { syncStrategyProperties, getStrategyConstants, getIndicatorModeConstants, getStrategyIntrospectionBuiltins, getStrategyIntrospectionStubs } from './strategy.ts';
 export { InputRegistry, createInputBuiltins } from './input.ts';
 export type { InputDefinition } from './input.ts';
 export { getTradeBuiltins, createSelectionState, getTradeIndicatorStubs, getRiskBuiltins, getRiskIndicatorStubs } from './trade.ts';
@@ -55,20 +54,7 @@ export function registerBuiltins(env: Environment, chartData: ChartData, engine?
 
   for (const builtin of allBuiltins) {
     const fullName = `${builtin.namespace}.${builtin.name}`;
-    const guardedHandler = withArgGuard(builtin);
-    if (builtin.deprecated) {
-      const hint = builtin.deprecated;
-      const wrappedFn: QSCallable = (args, ctx) => {
-        if (!deprecatedWarned.has(fullName)) {
-          deprecatedWarned.add(fullName);
-          ctx.log(`[DEPRECATION] ${fullName}() is deprecated. ${hint}`, 3 /* WARN */);
-        }
-        return guardedHandler(args, ctx);
-      };
-      env.define(fullName, { kind: 'function', fn: wrappedFn }, 'const');
-    } else {
-      env.define(fullName, { kind: 'function', fn: guardedHandler }, 'const');
-    }
+    env.define(fullName, { kind: 'function', fn: withDeprecationWarning(builtin, deprecatedWarned) }, 'const');
   }
 
   // Chart builtins are registered under the chart.* namespace only

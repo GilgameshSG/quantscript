@@ -7,9 +7,10 @@ import { LogLevel, type LogTag } from '../src/logger.ts';
 import {
   jsonSafeSerialize, computeHash, computeObjectHash,
   migrateStateSnapshot, CURRENT_SNAPSHOT_VERSION,
-  serializeQSValue, deserializeQSValue,
+  serializeQSValue, deserializeQSValue, isLosslesslySerializable,
   type StateSnapshot, type SerializableQSValue,
 } from '../src/state-snapshot.ts';
+import type { QSValue } from '../src/environment.ts';
 
 // ── Test Helpers ──────────────────────────────────────────────────────────────
 
@@ -350,6 +351,184 @@ describe('importState — var persistence', () => {
     // The imported var should be in runtimeCtx
     const exported2 = w2.exportState();
     expect(exported2.runtime.vars['counter']).toEqual(snap.runtime.vars['counter']);
+  });
+});
+
+describe('globals — top-level let persistence', () => {
+  // Mirrors the DO host flow: updateCode (sets cachedAst) → candles → execute.
+  async function runWithCode(source: string, barCount = 10) {
+    const { interpreter } = createInterpreter();
+    interpreter.updateCode(source);
+    const bars = generateBars(barCount);
+    const df = new DataFrame(bars);
+    const series: CandleSeries = {
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      timeframe: '1h', source: 'test', candles: bars, fetchTime: Math.floor(Date.now() / 1000),
+    };
+    interpreter.getFrameModel().setCandles(series);
+    const { ast } = parse(source);
+    expect(ast).not.toBeNull();
+    await interpreter.executeWithDataFrame(ast!, df, bars);
+    return { interpreter, bars, df };
+  }
+
+  it('captures top-level let globals modified inside onCandle', async () => {
+    const source = `
+      mode(mode_type: "indicator", script_name: "LetPersist");
+      let basketSeedTime = 0;
+      let cooldown = 0;
+      event.onCandle((frame) => {
+        basketSeedTime = frame.time;
+        cooldown = cooldown + 1;
+      });
+    `;
+    const { interpreter: w1 } = await runWithCode(source);
+    const snap = w1.exportState();
+
+    expect(snap.runtime.globals).toBeDefined();
+    expect(snap.runtime.globals!['cooldown']).toEqual({ kind: 'number', value: 10 });
+    expect(snap.runtime.globals!['basketSeedTime']).toBeDefined();
+  });
+
+  it('restores let globals after top-level re-execution on a fresh interpreter', async () => {
+    const source = `
+      mode(mode_type: "indicator", script_name: "LetPersist");
+      let basketSeedTime = 0;
+      let cooldown = 0;
+      event.onCandle((frame) => {
+        if (basketSeedTime == 0) { basketSeedTime = frame.time; }
+        cooldown = cooldown + 1;
+      });
+    `;
+    const { interpreter: w1, bars } = await runWithCode(source);
+    const snap = w1.exportState();
+
+    // Worker 2: fresh interpreter, import snapshot, execute the same script.
+    // Top-level re-runs (cooldown resets to 0) then the restore overwrites it.
+    // The handler then increments once per bar: restored 10 + 10 = 20.
+    const { interpreter: w2 } = createInterpreter();
+    w2.updateCode(source);
+    w2.importState(snap);
+    const df2 = new DataFrame(bars);
+    const { ast } = parse(source);
+    await w2.executeWithDataFrame(ast!, df2, bars);
+
+    const exported2 = w2.exportState();
+    expect(exported2.runtime.globals!['cooldown']).toEqual({ kind: 'number', value: 20 });
+    // basketSeedTime keeps the restored (first worker's) value — it was non-zero
+    expect(exported2.runtime.globals!['basketSeedTime'])
+      .toEqual(snap.runtime.globals!['basketSeedTime']);
+  });
+
+  it('skips non-losslessly-serializable values (filter unit check)', async () => {
+    // Direct filter checks — integration-level series lets are rare (top-level
+    // ta.* calls evaluate to null in event-driven scripts, which IS captured).
+    const seriesVal = { kind: 'series', ref: (() => ({ kind: 'null' })) } as unknown as QSValue;
+    const fnVal = { kind: 'function', fn: () => ({ kind: 'null' }) } as unknown as QSValue;
+    const seriesBacked = { kind: 'number', value: 1, series: {} } as unknown as QSValue;
+    const objWithFn = { kind: 'object', fields: new Map([['f', fnVal]]) } as unknown as QSValue;
+
+    expect(isLosslesslySerializable(seriesVal)).toBe(false);
+    expect(isLosslesslySerializable(fnVal)).toBe(false);
+    expect(isLosslesslySerializable(seriesBacked)).toBe(true); // backref stripped on serialize
+    expect(isLosslesslySerializable(objWithFn)).toBe(false);
+    expect(isLosslesslySerializable({ kind: 'number', value: 5 })).toBe(true);
+    expect(isLosslesslySerializable({ kind: 'null' })).toBe(true);
+    expect(isLosslesslySerializable({ kind: 'array', values: [{ kind: 'number', value: 1 }] })).toBe(true);
+
+    // Integration: plain scalar lets are captured alongside a top-level ta.* let
+    const source = `
+      mode(mode_type: "indicator", script_name: "LetSeries");
+      let s = ta.sma(close, 3);
+      let n = 7;
+      event.onCandle((frame) => {});
+    `;
+    const { interpreter: w1 } = await runWithCode(source);
+    const snap = w1.exportState();
+
+    expect(snap.runtime.globals!['n']).toEqual({ kind: 'number', value: 7 });
+  });
+
+  it('ignores globals removed or renamed in the new script', async () => {
+    const sourceA = `
+      mode(mode_type: "indicator", script_name: "LetRemoved");
+      let oldState = 5;
+      event.onCandle((frame) => { oldState = oldState + 1; });
+    `;
+    const { interpreter: w1 } = await runWithCode(sourceA);
+    const snap = w1.exportState();
+    expect(snap.runtime.globals!['oldState']).toBeDefined();
+
+    // New script no longer declares oldState — import + execute must not throw.
+    // (Different body = different script hash, so partial import applies — the
+    // same path the DO uses when a deployment's script is edited.)
+    const sourceB = `
+      mode(mode_type: "indicator", script_name: "LetRemoved");
+      let freshState = 0;
+      event.onCandle((frame) => { freshState = freshState + 1; });
+    `;
+    const { interpreter: w2 } = createInterpreter();
+    w2.updateCode(sourceB);
+    w2.importState(snap, { allowScriptMismatch: true });
+    const bars = generateBars(5);
+    const df = new DataFrame(bars);
+    const { ast } = parse(sourceB);
+    await w2.executeWithDataFrame(ast!, df, bars);
+
+    const exported2 = w2.exportState();
+    expect(exported2.runtime.globals!['oldState']).toBeUndefined();
+    expect(exported2.runtime.globals!['freshState']).toEqual({ kind: 'number', value: 5 });
+  });
+
+  it('restores globals on partial import (allowScriptMismatch: true)', async () => {
+    const sourceA = `
+      mode(mode_type: "indicator", script_name: "ScriptA");
+      let kept = 3;
+      event.onCandle((frame) => { kept = kept + 1; });
+    `;
+    const { interpreter: w1 } = await runWithCode(sourceA);
+    const snap = w1.exportState();
+
+    // Different script body (different hash) but same let name
+    const sourceB = `
+      mode(mode_type: "indicator", script_name: "ScriptA");
+      let kept = 0;
+      event.onCandle((frame) => {});
+    `;
+    const { interpreter: w2 } = createInterpreter();
+    w2.updateCode(sourceB);
+    w2.importState(snap, { allowScriptMismatch: true });
+    const bars = generateBars(4);
+    const df = new DataFrame(bars);
+    const { ast } = parse(sourceB);
+    await w2.executeWithDataFrame(ast!, df, bars);
+
+    const exported2 = w2.exportState();
+    // Restored 13 (3 + 10 bars), handler never modifies it
+    expect(exported2.runtime.globals!['kept']).toEqual({ kind: 'number', value: 13 });
+  });
+
+  it('survives a JSON stringify/parse roundtrip', async () => {
+    const source = `
+      mode(mode_type: "indicator", script_name: "LetJson");
+      let label = "seeded";
+      let flag = true;
+      event.onCandle((frame) => {});
+    `;
+    const { interpreter: w1 } = await runWithCode(source);
+    const parsed = JSON.parse(JSON.stringify(w1.exportState()));
+
+    const { interpreter: w2 } = createInterpreter();
+    w2.updateCode(source);
+    w2.importState(parsed);
+    const bars = generateBars(3);
+    const df = new DataFrame(bars);
+    const { ast } = parse(source);
+    await w2.executeWithDataFrame(ast!, df, bars);
+
+    const exported2 = w2.exportState();
+    expect(exported2.runtime.globals!['label']).toEqual({ kind: 'string', value: 'seeded' });
+    expect(exported2.runtime.globals!['flag']).toEqual({ kind: 'boolean', value: true });
   });
 });
 

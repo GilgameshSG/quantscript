@@ -64,6 +64,26 @@ export function withArgGuard(builtin: BuiltinDef): QSCallable {
   };
 }
 
+/**
+ * Wrap a builtin's handler with argument guarding plus a once-per-run
+ * deprecation warning (keyed by "namespace.name" in the shared `warned` set —
+ * pass one set per execution). Non-deprecated builtins are returned guarded
+ * but otherwise unwrapped.
+ */
+export function withDeprecationWarning(builtin: BuiltinDef, warned: Set<string>): QSCallable {
+  const guarded = withArgGuard(builtin);
+  if (!builtin.deprecated) return guarded;
+  const fullName = `${builtin.namespace}.${builtin.name}`;
+  const hint = builtin.deprecated;
+  return (args, ctx) => {
+    if (!warned.has(fullName)) {
+      warned.add(fullName);
+      ctx.log(`[DEPRECATION] ${fullName}() is deprecated. ${hint}`, 3 /* WARN */);
+    }
+    return guarded(args, ctx);
+  };
+}
+
 // ── Shared Value Helpers ─────────────────────────────────────────────────────
 
 /** Extract an object QSValue's fields into a plain record (empty for non-objects). */
