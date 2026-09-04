@@ -83,13 +83,13 @@ export function derivePrimaryTfSeconds(primaryTimes: number[]): number {
   return deltas[Math.floor(deltas.length / 2)];
 }
 
-/** Parse a feed timeframe to seconds; falls back to 3600 when unparseable. */
+/**
+ * Parse a feed timeframe to seconds. Throws on unparseable input — this
+ * duration drives cross-timeframe bar visibility, so a silent fallback
+ * would misalign feeds without any error.
+ */
 export function feedTimeframeSeconds(tf: string): number {
-  try {
-    return parseTimeframeToSeconds(tf);
-  } catch {
-    return 3600;
-  }
+  return parseTimeframeToSeconds(tf);
 }
 
 /**

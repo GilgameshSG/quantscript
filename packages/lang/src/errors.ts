@@ -38,6 +38,27 @@ export class QuantScriptFailClosedError extends QuantScriptRuntimeError {
   }
 }
 
+/**
+ * A recoverable infrastructure failure — the broker/gateway/data source could
+ * not be reached this cycle (e.g. a gateway process restart, a transient HTTP
+ * 5xx, or a dropped connection). Unlike a plain runtime error it is NOT a
+ * strategy-logic bug, and unlike a fail-closed error it must NOT halt the
+ * deployment.
+ *
+ * It is deliberately excluded from the builtin-call null-masking in the
+ * evaluator and from event-handler isolation, so it propagates all the way to
+ * the host, which retries the cycle on backoff rather than treating it as a
+ * fatal error. The key safety property: a failed introspection read surfaces
+ * as a retryable error instead of being laundered into `null`, which would
+ * otherwise trigger a misleading "method on null" fail-closed halt downstream.
+ */
+export class QuantScriptTransientError extends QuantScriptRuntimeError {
+  constructor(message: string, frameIndex?: number) {
+    super(message, frameIndex);
+    this.name = 'QuantScriptTransientError';
+  }
+}
+
 export class QuantScriptAbortError extends Error {
   constructor(message: string) {
     super(message);

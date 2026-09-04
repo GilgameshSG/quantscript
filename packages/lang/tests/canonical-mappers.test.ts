@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { qsOrderRequestToBrokerRequest, brokerTradeToQSFill } from '../src/trading/canonical-mappers.ts';
+import { qsOrderRequestToBrokerRequest, brokerTradeToQSFill, mapBrokerStatusToQS } from '../src/trading/canonical-mappers.ts';
 import type { QSOrderRequest } from '../src/trading/canonical-types.ts';
 import type { BrokerTrade } from '../src/broker/types.ts';
 
@@ -162,5 +162,23 @@ describe('brokerTradeToQSFill — deal reconciliation fields', () => {
     expect(fill.entryType).toBeNull();
     expect(fill.pnl).toBeUndefined();
     expect(fill.metadata).toBeUndefined();
+  });
+});
+
+describe('mapBrokerStatusToQS — idempotent across the canonical boundary', () => {
+  // A canonical gateway emits QSOrderStatus values, and the live adapter
+  // re-normalizes whatever its wire returns. Collapsing a canonical status into
+  // the unknown default erased Bruno's 'rejected_by_broker' before the
+  // rejection could reach the audit log.
+  it('passes canonical statuses through unchanged', () => {
+    for (const status of ['rejected_by_broker', 'rejected_by_risk', 'acknowledged', 'submitted', 'filled', 'desynced']) {
+      expect(mapBrokerStatusToQS(status)).toBe(status);
+    }
+  });
+
+  it('still maps broker-native statuses and defaults unknowns', () => {
+    expect(mapBrokerStatusToQS('working')).toBe('acknowledged');
+    expect(mapBrokerStatusToQS('rejected')).toBe('rejected_by_broker');
+    expect(mapBrokerStatusToQS('nonsense')).toBe('failed_unknown');
   });
 });

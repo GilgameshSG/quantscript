@@ -1142,6 +1142,33 @@ export function parse(source: string): { ast: AST.ScriptRoot | null; errors: str
   const parseErrors = parserInstance.errors;
   const argErrors = parserInstance.argErrors;
   const warnings = parserInstance.deprecationWarnings;
+
+  // mode() does not accept positional arguments — reject with a clear error.
+  // A single object-literal positional (mode({ type: "..." })) is allowed;
+  // only bare positional values like mode("backtest") are rejected.
+  if (ast?.modeDecl) {
+    for (const arg of ast.modeDecl.args) {
+      if (arg.type === 'PositionalArg' && arg.value.type !== 'ObjectLiteral') {
+        argErrors.push(
+          `Parse error: mode() does not accept positional arguments. Use object syntax: mode({ type: "backtest" })`
+        );
+        break;
+      }
+    }
+  }
+
+  // candles() does not accept named-arg syntax — require object syntax
+  if (ast?.candlesDecls) {
+    for (const decl of ast.candlesDecls) {
+      if (decl.args.some(a => a.type === 'NamedArg')) {
+        argErrors.push(
+          `Parse error: candles() does not accept named-arg syntax. Use object syntax: candles({ symbol: "BTCUSD", resolution: "1h" })`
+        );
+        break;
+      }
+    }
+  }
+
   if (parseErrors.length > 0 || argErrors.length > 0) {
     return {
       ast,

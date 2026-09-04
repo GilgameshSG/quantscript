@@ -84,6 +84,5 @@ scripts/
 # Bruno API regression test artifacts (raw broker responses)
 tests/bruno-api/artifacts/
 
-# QuantScript backtest workspace - run artifacts
-#mybacktests/ohlc/
-mybacktests/qs/runs/
+# Backtest run artifacts (any runs/ folder)
+**/runs/

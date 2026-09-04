@@ -48,7 +48,7 @@ describe('parser: data.loadCandles csv extraction', () => {
   });
 
   it('csv call keeps declared symbol/timeframe as overrides', () => {
-    const source = `let btc = data.loadCandles({ adapter: "csv", file: "./x.csv", symbol: "BTCUSD", resolution_type: "1h" });`;
+    const source = `let btc = data.loadCandles({ adapter: "csv", file: "./x.csv", symbol: "BTCUSD", resolution: "1h" });`;
     const { ast } = parse(source);
     const dlc = ast!.dataLoadCalls[0];
     expect(dlc.provider).toBe('csv');
@@ -71,7 +71,7 @@ describe('parser: data.loadCandles csv extraction', () => {
   });
 
   it('non-csv call with symbol and timeframe still extracts', () => {
-    const source = `let btc = data.loadCandles({ adapter: "twelvedata", symbol: "BTC/USD", resolution_type: "1h" });`;
+    const source = `let btc = data.loadCandles({ adapter: "twelvedata", symbol: "BTC/USD", resolution: "1h" });`;
     const { ast } = parse(source);
     expect(ast!.dataLoadCalls).toHaveLength(1);
     expect(ast!.dataLoadCalls[0].symbol).toBe('BTC/USD');
@@ -94,12 +94,12 @@ time,open,high,low,close,volume
 `;
 
 // Windowed script: from/to keeps the last 5 bars, bars: 3 trims to the last 3
-const WINDOWED_SCRIPT = `candles(adapter: "csv", file: "./BTCUSD_1h.csv", from_timestamp: 1700003600, to_timestamp: 1700018000, bars: 3);
+const WINDOWED_SCRIPT = `candles({ adapter: "csv", file: "./BTCUSD_1h.csv", from_timestamp: 1700003600, to_timestamp: 1700018000, bars: 3 });
 let btc = data.loadCandles({ adapter: "csv", file: "./BTCUSD_1h.csv" });
 plot(close);
 `;
 
-const MISSING_FILE_SCRIPT = `candles(adapter: "csv", file: "./does-not-exist.csv");
+const MISSING_FILE_SCRIPT = `candles({ adapter: "csv", file: "./does-not-exist.csv" });
 plot(close);
 `;
 

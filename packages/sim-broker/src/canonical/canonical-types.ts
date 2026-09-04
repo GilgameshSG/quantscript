@@ -251,6 +251,8 @@ export interface QSAccountView {
   positions: number;
   /** equity / marginUsed ratio (matches .qs trade.account().marginLevel); 0 when no margin used. */
   marginLevel: number;
+  /** Broker credit (bonus/promotional funds). Zero when not applicable. */
+  credits?: number;
 }
 
 // ── Symbol Info ──────────────────────────────────────────────────────────────────

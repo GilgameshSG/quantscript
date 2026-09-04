@@ -5,7 +5,7 @@
 
 candles("BTCUSD", timeframe: "1m", bars: 120, provider: "demotrader.net");
 
-mode("forwardtest", "Every Third Bar Test");
+mode({ type: "forwardtest", script_name: "Every Third Bar Test" });
 
 state.count = state.count ?? 0;
 

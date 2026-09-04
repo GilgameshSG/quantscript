@@ -60,6 +60,8 @@ export interface BrokerAccountInfo {
   unrealizedPnl: number;
   /** Realized PnL for the current trading session. */
   realizedPnl: number;
+  /** MT5-style credit (bonus/promotional funds). Zero when not applicable. */
+  credits?: number;
   /** MT5-style margin level (%): equity / usedMargin * 100. Infinity when no margin used. */
   marginLevel?: number;
   /** MT5-style stop-out level (%). Engine stops opening new positions below this. */
@@ -306,9 +308,10 @@ export interface BrokerTrade {
   price: number;
   /** Executed quantity. */
   qty: number;
-  /** Commission charged for this fill. */
+  /** Commission charged for this fill, as a POSITIVE cost magnitude (deduct it). */
   commission: number;
-  /** Swap charged for this fill (when the broker reports it). */
+  /** Swap for this fill, SIGNED: negative = the broker charged it, positive = the
+   *  broker credited the account (add it). Reported this way by both gateways. */
   swap?: number;
   /** Execution timestamp (Unix seconds). */
   timestamp: number;

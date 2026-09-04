@@ -42,6 +42,9 @@ export function computeTradeMetrics(fills: BrokerTrade[]): TradeMetrics {
   // Total commission drag
   const totalCommission = fills.reduce((sum, f) => sum + (f.commission ?? 0), 0);
 
+  // Gross notional turnover (sum of price * qty across all fills)
+  const totalNotional = fills.reduce((sum, f) => sum + f.price * f.qty, 0);
+
   // Largest win/loss
   const largestWin = winners.length > 0
     ? Math.max(...winners.map(f => f.pnl ?? 0))
@@ -68,6 +71,7 @@ export function computeTradeMetrics(fills: BrokerTrade[]): TradeMetrics {
     maxConsecutiveWins: maxWins,
     maxConsecutiveLosses: maxLosses,
     totalCommission,
+    totalNotional,
     netProfit,
     averageTradeDurationBars: avgDuration,
     largestWin,

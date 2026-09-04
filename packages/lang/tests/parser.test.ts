@@ -167,16 +167,20 @@ describe('QuantScript Parser', () => {
   });
 
   it('parses mode declaration', () => {
-    const source = `mode("live");`;
+    const source = `mode({ type: "live" });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     expect(ast!.modeDecl).not.toBeNull();
     expect(ast!.modeDecl!.type).toBe('ModeDeclaration');
-    // First positional arg should be 'live'
+    // Object arg should contain type field
     const firstArg = ast!.modeDecl!.args[0];
     expect(firstArg.type).toBe('PositionalArg');
-    if (firstArg.type === 'PositionalArg' && firstArg.value.type === 'Literal') {
-      expect(firstArg.value.value).toBe('live');
+    if (firstArg.type === 'PositionalArg' && firstArg.value.type === 'ObjectLiteral') {
+      const typeProp = firstArg.value.properties.find(p => p.key === 'type');
+      expect(typeProp).toBeDefined();
+      if (typeProp && typeProp.value.type === 'Literal') {
+        expect(typeProp.value.value).toBe('live');
+      }
     }
   });
 
@@ -244,21 +248,18 @@ describe('QuantScript Parser', () => {
   // ── candles() declaration tests ──────────────────────────────────────────
 
   it('parses candles() with all args', () => {
-    const source = `candles("BTCUSD", timeframe: "5m", bars: 120, provider: "demotrader.net");`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "5m", bars: 120, adapter: "demotrader.net" });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     expect(ast!.candlesDecls).toHaveLength(1);
     const d = ast!.candlesDecls[0];
     expect(d.type).toBe('CandlesDeclaration');
-    // positional symbol
-    const posArgs = d.args.filter(a => a.type === 'PositionalArg');
-    expect(posArgs).toHaveLength(1);
-    expect(posArgs[0].value.type).toBe('Literal');
-    if (posArgs[0].value.type === 'Literal') expect(posArgs[0].value.value).toBe('BTCUSD');
-    // named args
-    const namedArgs = d.args.filter(a => a.type === 'NamedArg');
-    expect(namedArgs.length).toBe(3);
-    expect(namedArgs.map(a => a.name)).toEqual(['timeframe', 'bars', 'provider']);
+    // single object-literal positional arg
+    expect(d.args).toHaveLength(1);
+    expect(d.args[0].type).toBe('PositionalArg');
+    if (d.args[0].type === 'PositionalArg') {
+      expect(d.args[0].value.type).toBe('ObjectLiteral');
+    }
   });
 
   it('parses candles() with symbol only', () => {
@@ -271,16 +272,16 @@ describe('QuantScript Parser', () => {
   });
 
   it('parses multiple candles() declarations', () => {
-    const source = `candles("BTCUSD", timeframe: "1m");
-      candles("ETHUSD", timeframe: "5m");`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "1m" });
+      candles({ symbol: "ETHUSD", resolution: "5m" });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     expect(ast!.candlesDecls).toHaveLength(2);
   });
 
   it('parses candles() after mode declaration', () => {
-    const source = `mode("indicator");
-      candles("BTCUSD", timeframe: "1h");`;
+    const source = `mode({ type: "indicator" });
+      candles({ symbol: "BTCUSD", resolution: "1h" });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     expect(ast!.candlesDecls).toHaveLength(1);
@@ -293,15 +294,12 @@ describe('QuantScript Parser', () => {
   });
 
   it('parses candles() with from/to', () => {
-    const source = `candles("BTCUSD", from: 1700000000, to: 1700100000);`;
+    const source = `candles({ symbol: "BTCUSD", from: 1700000000, to: 1700100000 });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
-    const namedArgs = ast!.candlesDecls[0].args.filter(a => a.type === 'NamedArg');
-    expect(namedArgs.map(a => a.name)).toEqual(['from', 'to']);
-    for (const a of namedArgs) {
-      expect(a.value.type).toBe('Literal');
-      if (a.value.type === 'Literal') expect(typeof a.value.value).toBe('number');
-    }
+    const obj = (ast!.candlesDecls[0].args[0] as any).value;
+    const keys = obj.properties.map((p: any) => p.key);
+    expect(keys).toEqual(['symbol', 'from', 'to']);
   });
 
   // ── ticks() declaration tests ────────────────────────────────────────────
@@ -335,8 +333,8 @@ describe('QuantScript Parser', () => {
 
   it('parses ticks() alongside candles()', () => {
     const source = `
-      candles("BTCUSD", timeframe: "5m", bars: 200, provider: "demotrader.net");
-      ticks(["BTCUSD", "ETHUSD"], provider: "demotrader.net");
+      candles({ symbol: "BTCUSD", resolution: "5m", bars: 200, adapter: "demotrader.net" });
+      ticks({ symbols: ["BTCUSD", "ETHUSD"], adapter: "demotrader.net" });
     `;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
@@ -346,7 +344,7 @@ describe('QuantScript Parser', () => {
 
   it('parses ticks() after mode declaration', () => {
     const source = `
-      mode("forwardtest");
+      mode({ type: "forwardtest" });
       ticks("BTCUSD", provider: "demotrader.net");
     `;
     const { ast, errors } = parse(source);
@@ -355,7 +353,7 @@ describe('QuantScript Parser', () => {
   });
 
   it('returns empty ticksDecls when no ticks() is present', () => {
-    const { ast, errors } = parse('candles("BTCUSD", timeframe: "1m");');
+    const { ast, errors } = parse('candles({ symbol: "BTCUSD", resolution: "1m" });');
     expect(errors).toHaveLength(0);
     expect(ast!.ticksDecls).toHaveLength(0);
   });
@@ -392,10 +390,10 @@ describe('named arguments in function calls', () => {
     expect(errors.some(e => e.includes("(got 'title:')"))).toBe(true);
   });
 
-  it('still accepts named args in top-level declarations alongside clean calls', () => {
+  it('still accepts named args in broker/risk declarations alongside object-syntax candles', () => {
     const source = `
-      mode("backtest");
-      candles("BTCUSD", timeframe: "1h", bars: 500);
+      mode({ type: "backtest" });
+      candles({ symbol: "BTCUSD", resolution: "1h", bars: 500 });
       broker(name: "demotrader.net", account: "123", password: "pw", server: "demo");
       risk(maxDrawdown: 10);
       const fast = ta.sma(close, 10);
@@ -403,7 +401,6 @@ describe('named arguments in function calls', () => {
     `;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
-    expect(ast!.candlesDecls[0].args.some(a => a.type === 'NamedArg')).toBe(true);
     expect(ast!.brokerDecls[0].args.every(a => a.type === 'NamedArg')).toBe(true);
   });
 

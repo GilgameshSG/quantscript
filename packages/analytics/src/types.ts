@@ -77,6 +77,8 @@ export interface TradeMetrics {
   maxConsecutiveLosses: number;
   /** Total commission/fees paid across all fills. */
   totalCommission: number;
+  /** Gross notional turnover: sum of (fill.price * fill.qty) across all fills. */
+  totalNotional: number;
   /** Gross profit minus gross loss. */
   netProfit: number;
   /** Average duration of completed round-trip trades (in bars). */
@@ -135,6 +137,20 @@ export interface BenchmarkMetrics {
   informationRatio: number;
 }
 
+// ── Daily Deal Activity ────────────────────────────────────────────────────────
+
+/**
+ * Opening and closing deal counts for one UTC day.
+ */
+export interface DailyDealCounts {
+  /** Unix seconds of the UTC midnight starting the day. */
+  time: number;
+  /** Count of opening ('IN') deals executed this day. */
+  in: number;
+  /** Count of closing ('OUT') deals executed this day. */
+  out: number;
+}
+
 // ── Full Report ────────────────────────────────────────────────────────────────
 
 /**
@@ -149,6 +165,11 @@ export interface PerformanceReport {
   risk: RiskMetrics | null;
   /** Benchmark-relative metrics (null if candles unavailable). */
   benchmark: BenchmarkMetrics | null;
+  /**
+   * Deals per UTC day, dense across the report period. Optional because reports
+   * cached before this field existed carry no such key and are served as-is.
+   */
+  dailyDeals?: DailyDealCounts[];
   /** Input metadata. */
   metadata: {
     symbol: string;

@@ -257,6 +257,8 @@ export type AuditEvent =
       errorCode?: number;
       /** Broker-specific rejection reason code (from GET /orders/:id/status). */
       brokerReason?: number;
+      /** Broker-specific rejection text (from GET /orders/:id/status). */
+      errorDescription?: string;
     };
 
 /**

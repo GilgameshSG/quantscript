@@ -341,7 +341,7 @@ export class QuantScriptInterpreter {
   /**
    * Clear all live broker state — removes the broker reference, state sync,
    * risk guard, and trading engine. Called when disconnecting from live trading.
-   * After this call, scripts with mode("live") but no broker() declaration will
+   * After this call, scripts with mode({ type: "live" }) but no broker() declaration will
    * fail fast with a clear "broker required" validation error.
    */
   clearLiveBroker(): void {
@@ -571,7 +571,7 @@ export class QuantScriptInterpreter {
       if (this.mode !== 'forwardtest' && this.mode !== 'live' && this.mode !== 'backtest') {
         this.logFn(
           '[WARN] No mode() declaration found. Defaulting to indicator mode. ' +
-          'Example: mode("backtest") or mode("live")',
+          'Example: mode({ type: "backtest" }) or mode({ type: "live" })',
           LogLevel.WARN,
         );
         this.mode = 'indicator';
@@ -605,7 +605,7 @@ export class QuantScriptInterpreter {
     if (this.mode === 'backtest' && !ast.candlesDecls?.length) {
       const msg = 'Backtest mode requires a candles() declaration to supply price bars. ' +
         'Without it the simulation engine has 0 bars to execute against. ' +
-        'Example: candles(symbol: "BTCUSD", resolution_type: "1m", bars: 120, adapter: "demotrader.net")';
+        'Example: candles({ symbol: "BTCUSD", resolution: "1m", bars: 120, adapter: "demotrader.net" })';
       this.logFn(`[ERROR] ${msg}`, LogLevel.ERROR);
       this.runtimeCtx.errorCount++;
       throw new Error(msg);
@@ -618,7 +618,7 @@ export class QuantScriptInterpreter {
       this._dataWarnEmitted = true;
       this.logFn(
         '[WARN] No candles() declaration found. The host environment must supply data externally. ' +
-        'Example: candles(symbol: "BTCUSD", resolution_type: "1m", bars: 120, adapter: "demotrader.net")',
+        'Example: candles({ symbol: "BTCUSD", resolution: "1m", bars: 120, adapter: "demotrader.net" })',
         LogLevel.WARN,
       );
     }
@@ -744,14 +744,12 @@ export class QuantScriptInterpreter {
           this.logFn(`[LIVE] Derived trade context: strategyId=${this.tradeContext.strategyId}`, LogLevel.DEBUG, 'trade');
         }
 
-        // Wire strategy identity into the live runtime — it handles introspection
-        // ownership filtering (Comment/magic) and broker-side deployment scope.
+        // Wire the ownership key into the live runtime, which uses it for
+        // introspection ownership filtering by metadata.deploymentId. strategyId
+        // and scriptId are deliberately not passed: both derive from the script
+        // name, so sibling deployments would match each other's entities.
         if (this.tradeContext) {
-          this.liveRuntime?.setStrategyIdentity({
-            strategyId: this.tradeContext.strategyId,
-            scriptId: this.tradeContext.scriptId,  // sanitized script name (canonical ownership key)
-            deploymentId: this.tradeContext.deploymentId,  // cfDeploymentId (unique per deployment)
-          });
+          this.liveRuntime?.setOwnershipKey(this.tradeContext.deploymentId);
         }
 
         // Capture previous selectionState — forming bars set by the host before
@@ -1071,7 +1069,10 @@ export class QuantScriptInterpreter {
     // would otherwise keep re-defining dead variable names into the next
     // script's globalEnv, clobbering any same-named variables it declares.
     this._securityResults.clear();
-    this.engineLifecycle.tradingEngine?.clearAllPending();
+    // Destroy the trading engine so ensureTradingEngine() recreates it
+    // fresh on next execution — prevents accumulated trades/equity from
+    // leaking into subsequent runs.
+    this.engineLifecycle.clearForIndicator();
     // Clear live broker state to prevent leftover live mode state from affecting
     // subsequent runs (e.g., switching from a live script to a backtest script).
     this.liveRuntime?.clearLiveBroker();
@@ -1100,7 +1101,11 @@ export class QuantScriptInterpreter {
     // Callback results are rebuilt by processCallbackLoads() on the next setup
     // cycle (input overrides may have changed the values they close over).
     this._securityResults.clear();
-    this.engineLifecycle.tradingEngine?.clearAllPending();
+    // Destroy the trading engine entirely so ensureTradingEngine() recreates
+    // it fresh on next execution. This guarantees clean trading state (no
+    // accumulated trades/equity from previous runs) and re-registers all
+    // strategy.*/risk.* builtins against the new engine instance.
+    this.engineLifecycle.clearForIndicator();
     // Close current run journal for a fresh one on next execution
     if (this.runLogger) {
       this.runLogger.close();

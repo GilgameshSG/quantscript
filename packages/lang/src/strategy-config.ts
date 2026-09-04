@@ -7,13 +7,12 @@ import type { BuiltinStrategyName, SwapMode } from '@quantscript/sim-broker';
 
 /**
  * Extract script name from mode() declaration.
- * mode({ type: "backtest", name: "My Strategy Name" });  — new object syntax
- * mode("backtest", "My Strategy Name");                  — positional
- * mode(script_name: "My Strategy Name");                 — named-arg (legacy)
+ * mode({ type: "backtest", script_name: "My Strategy Name" });  — object syntax
+ * mode({ name: "My Strategy Name" });                           — alias
  * Returns undefined if no name is provided.
  */
 export function extractScriptName(decl: ModeDeclaration): string | undefined {
-  const fields = normalizeDeclArgs(decl.args, { 0: 'mode', 1: 'script_name' });
+  const fields = normalizeDeclArgs(decl.args);
   const name = fields.script_name;
   return typeof name === 'string' ? name : undefined;
 }
@@ -49,17 +48,24 @@ export interface ScriptDataConfig {
  * Extract data configuration from candles() declaration.
  * 
  * Syntax:
- *   candles({ symbol: "BTCUSD", resolution_type: "1m", bars: 120, adapter: "demotrader.net" });
- *   candles(symbol: "BTCUSD", resolution_type: "1m", bars: 120, adapter: "demotrader.net");  — legacy
+ *   candles({ symbol: "BTCUSD", resolution: "1m", bars: 120, adapter: "demotrader.net" });
  * 
  * Uses the first candles() declaration if multiple exist.
  */
 export function extractDataConfig(candlesDecls: CandlesDeclaration[]): ScriptDataConfig {
   if (candlesDecls.length === 0) return {};
+  return dataConfigFromFields(normalizeDeclArgs(candlesDecls[0].args));
+}
 
-  const decl = candlesDecls[0];
+/**
+ * Map a normalized candles() field record to a ScriptDataConfig.
+ *
+ * Split out of extractDataConfig so a host that already holds a plain object —
+ * a .mjs port running the strategy's own candles() declaration — applies the
+ * same field rules rather than re-deriving them.
+ */
+export function dataConfigFromFields(fields: Record<string, unknown>): ScriptDataConfig {
   const config: ScriptDataConfig = {};
-  const fields = normalizeDeclArgs(decl.args);
 
   for (const [key, val] of Object.entries(fields)) {
     switch (key) {
@@ -179,11 +185,11 @@ function evalLiteralExpr(expr: Expr): unknown {
 
 /** Field aliases: legacy names → canonical names. */
 const DECL_FIELD_ALIASES: Record<string, string> = {
-  // mode() — canonical: mode
-  type: 'mode',
-  mode_type: 'mode',
-  // candles() — canonical: resolution
-  resolution_type: 'resolution',
+  // mode() — canonical: type
+  mode: 'type',
+  mode_type: 'type',
+  // candles() — canonical: resolution (resolution_type removed)
+  timeframe: 'resolution',
   // broker() — canonical: position_mode
   position_type: 'position_mode',
   // risk() — canonical: required_position_mode
@@ -193,14 +199,55 @@ const DECL_FIELD_ALIASES: Record<string, string> = {
 };
 
 /**
+ * Apply the declaration field aliases to a plain key-value object.
+ *
+ * A host that parses the declaration itself gets this through normalizeDeclArgs;
+ * a host handed a plain JavaScript object — a .mjs port running the strategy's
+ * own mode()/broker()/candles() statement — needs the same mapping, and this is
+ * the only way to read the table without copying it.
+ */
+export function applyDeclAliases(decl: Record<string, unknown>): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(decl)) {
+    fields[DECL_FIELD_ALIASES[key] ?? key] = value;
+  }
+  return fields;
+}
+
+/** Candles() top-level keys read by dataConfigFromFields, after aliasing. */
+export const CANDLES_DECL_KEYS = [
+  'symbol', 'resolution', 'bars', 'from', 'to', 'from_timestamp', 'to_timestamp',
+  'adapter', 'file', 'fill_file', 'stream', 'poll',
+] as const;
+
+/** Broker() top-level keys read by brokerConfigFromFields, after aliasing. */
+export const BROKER_DECL_KEYS = [
+  'saved', 'adapter', 'email', 'password', 'token', 'login', 'position_mode', 'config',
+] as const;
+
+/**
+ * Keys broker() accepts inside its `config: { ... }` object. This is the
+ * validation vocabulary: `allocated_capital` belongs here because the live broker
+ * path reads it, even though simEngineConfigFromObject has no use for it.
+ */
+export const BROKER_CONFIG_KEYS = [
+  'initial_capital', 'slippage', 'spread', 'leverage', 'currency', 'candle_price',
+  'execution_strategy', 'fill_model', 'fill_timeframe', 'fee_model', 'per_lot_fee',
+  'fee_percent', 'maker_fee', 'taker_fee', 'margin_model', 'stop_out_level',
+  'allocated_capital', 'swap_long', 'swap_short', 'swap_3day', 'swap_mode',
+  'swap_year_days', 'swap_rates',
+] as const;
+
+/**
  * Normalize declaration arguments into a flat key-value map.
  *
  * Handles three syntax forms:
  *   1. Object literal:  candles({ symbol: "BTCUSD", ... })
  *   2. Named args:      candles(symbol: "BTCUSD", ...)
- *   3. Positional args: mode("backtest", "MyStrategy") — mapped via positionalMap
+ *   3. Positional args: candles("BTCUSD", "1m", 300) — mapped via positionalMap
+ *      (mode() does NOT accept positional args — use object syntax)
  *
- * Field aliases (e.g. `type` → `mode_type`) are applied so downstream code
+ * Field aliases (e.g. `mode_type` → `type`) are applied so downstream code
  * can use the same canonical keys regardless of syntax.
  */
 function normalizeDeclArgs(
@@ -240,12 +287,21 @@ function normalizeDeclArgs(
  * broker(saved: "MyBrokerAccount1");  — legacy named-arg syntax
  */
 export function extractBrokerConfigFromDecl(decl: BrokerDeclaration): BrokerConfigExtract {
+  return brokerConfigFromFields(normalizeDeclArgs(decl.args));
+}
+
+/**
+ * Map a normalized broker() field record to a BrokerConfigExtract.
+ *
+ * Split out of extractBrokerConfigFromDecl so a host that already holds a plain
+ * object — a .mjs port running the strategy's own broker() declaration — reads
+ * the same fields the interpreter reads.
+ */
+export function brokerConfigFromFields(fields: Record<string, unknown>): BrokerConfigExtract {
   const result: BrokerConfigExtract = {
     positionType: 'any',
     hasCredentials: false,
   };
-
-  const fields = normalizeDeclArgs(decl.args);
 
   // Handle config: { ... } object (allocated_capital etc.)
   const configObj = fields.config;
@@ -367,17 +423,19 @@ export function extractRiskConfig(decls: RiskDeclaration[]): Record<string, unkn
 /**
  * Extract mode configuration from a mode() declaration.
  * mode({ type: "backtest" });
- * mode("backtest", "My Script");  — positional
- * mode(mode_type: "backtest");    — legacy named-arg
+ * mode({ mode: "backtest" });    — alias
+ * mode({ mode_type: "backtest" }); — legacy alias
+ * 
+ * Positional arguments are not supported: mode("backtest") is a parse error.
  * 
  * mode() sets the execution mode and optional script name.
  * All simulation parameters are configured via broker({ adapter: "sim", ... }).
  */
 export function extractModeConfig(decl: ModeDeclaration): ScriptDataConfig {
   const config: ScriptDataConfig = {};
-  const fields = normalizeDeclArgs(decl.args, { 0: 'mode' });
+  const fields = normalizeDeclArgs(decl.args);
 
-  const modeVal = fields.mode;
+  const modeVal = fields.type;
   if (typeof modeVal === 'string') {
     config.mode = modeVal;
   }
@@ -415,10 +473,29 @@ export function extractModeConfig(decl: ModeDeclaration): ScriptDataConfig {
  * Returns Partial<StrategyConfig> for SimEngine instantiation.
  */
 export function extractSimEngineConfigFromBrokerDecl(decl: BrokerDeclaration): Partial<StrategyConfig> {
-  const config: Partial<StrategyConfig> = {};
-  const fields = normalizeDeclArgs(decl.args);
+  return simEngineConfigFromFields(normalizeDeclArgs(decl.args));
+}
 
-  const configObj = fields.config;
+/**
+ * Map a normalized broker() field record to the SimEngine config it implies.
+ *
+ * Split out of extractSimEngineConfigFromBrokerDecl so a host that already holds
+ * a plain object — a .mjs port running the strategy's own broker() declaration —
+ * resolves exactly the keys the interpreter resolves, and no fewer.
+ */
+export function simEngineConfigFromFields(fields: Record<string, unknown>): Partial<StrategyConfig> {
+  return simEngineConfigFromObject(fields.config);
+}
+
+/**
+ * Map a broker() `config: { ... }` object to the SimEngine axes it sets.
+ * Unknown keys are ignored here (declaration-level strictness is the caller's
+ * job); the removed `commission` keys throw, because a silently absent fee is
+ * worse than no run at all.
+ */
+export function simEngineConfigFromObject(configObj: unknown): Partial<StrategyConfig> {
+  const config: Partial<StrategyConfig> = {};
+
   if (!configObj || typeof configObj !== 'object' || Array.isArray(configObj)) return config;
 
   for (const [propKey, val] of Object.entries(configObj as Record<string, unknown>)) {

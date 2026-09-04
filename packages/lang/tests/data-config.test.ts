@@ -9,14 +9,14 @@ describe('extractDataConfig', () => {
     expect(result).toEqual({});
   });
 
-  it('extracts symbol from named arg', () => {
-    const { ast } = parse('candles(symbol: "BTCUSD");');
+  it('extracts symbol from object syntax', () => {
+    const { ast } = parse('candles({ symbol: "BTCUSD" });');
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.symbol).toBe('BTCUSD');
   });
 
-  it('extracts all named args', () => {
-    const source = `candles(symbol: "ETHUSD", resolution_type: "5m", bars: 250, from: 1700000000, to: 1700100000, adapter: "csv");`;
+  it('extracts all fields from object syntax', () => {
+    const source = `candles({ symbol: "ETHUSD", resolution: "5m", bars: 250, from: 1700000000, to: 1700100000, adapter: "csv" });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.symbol).toBe('ETHUSD');
@@ -28,8 +28,8 @@ describe('extractDataConfig', () => {
   });
 
   it('uses first candles() when multiple exist', () => {
-    const source = `candles(symbol: "BTCUSD", resolution_type: "1m");
-      candles(symbol: "ETHUSD", resolution_type: "5m");`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "1m" });
+      candles({ symbol: "ETHUSD", resolution: "5m" });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.symbol).toBe('BTCUSD');
@@ -37,7 +37,7 @@ describe('extractDataConfig', () => {
   });
 
   it('handles minimal candles() with only symbol', () => {
-    const { ast } = parse('candles(symbol: "XAUUSD");');
+    const { ast } = parse('candles({ symbol: "XAUUSD" });');
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.symbol).toBe('XAUUSD');
     expect(config.timeframe).toBeUndefined();
@@ -45,7 +45,7 @@ describe('extractDataConfig', () => {
   });
 
   it('extracts stream parameter from candles()', () => {
-    const source = `candles(symbol: "BTCUSD", resolution_type: "1m", stream: "demotrader.net");`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "1m", stream: "demotrader.net" });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.symbol).toBe('BTCUSD');
@@ -54,7 +54,7 @@ describe('extractDataConfig', () => {
   });
 
   it('extracts stream parameter alongside adapter', () => {
-    const source = `candles(symbol: "ETHUSD", adapter: "demotrader.net", stream: "demotrader.net");`;
+    const source = `candles({ symbol: "ETHUSD", adapter: "demotrader.net", stream: "demotrader.net" });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.provider).toBe('demotrader.net');
@@ -62,7 +62,7 @@ describe('extractDataConfig', () => {
   });
 
   it('extracts poll parameter from candles()', () => {
-    const source = `candles(symbol: "BTCUSD", resolution_type: "5m", poll: 300);`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "5m", poll: 300 });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.timeframe).toBe('5m');
@@ -70,7 +70,7 @@ describe('extractDataConfig', () => {
   });
 
   it('extracts poll alongside stream and adapter', () => {
-    const source = `candles(symbol: "ETHUSD", adapter: "demotrader.net", stream: "demotrader.net", poll: 120);`;
+    const source = `candles({ symbol: "ETHUSD", adapter: "demotrader.net", stream: "demotrader.net", poll: 120 });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.provider).toBe('demotrader.net');
@@ -79,7 +79,7 @@ describe('extractDataConfig', () => {
   });
 
   it('extracts file parameter for csv adapter', () => {
-    const source = `candles(adapter: "csv", file: "./data/BTCUSD_1h.csv");`;
+    const source = `candles({ adapter: "csv", file: "./data/BTCUSD_1h.csv" });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.provider).toBe('csv');
@@ -89,7 +89,7 @@ describe('extractDataConfig', () => {
   });
 
   it('extracts fill_file parameter alongside file', () => {
-    const source = `candles(adapter: "csv", file: "./BTCUSD_1h.csv", fill_file: "./BTCUSD_1m.csv");`;
+    const source = `candles({ adapter: "csv", file: "./BTCUSD_1h.csv", fill_file: "./BTCUSD_1m.csv" });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.file).toBe('./BTCUSD_1h.csv');
@@ -97,7 +97,7 @@ describe('extractDataConfig', () => {
   });
 
   it('extracts file alongside symbol/timeframe overrides and windowing', () => {
-    const source = `candles(adapter: "csv", file: "./data.csv", symbol: "BTCUSD", resolution_type: "1h", bars: 100, from_timestamp: 1700000000, to_timestamp: 1700100000);`;
+    const source = `candles({ adapter: "csv", file: "./data.csv", symbol: "BTCUSD", resolution: "1h", bars: 100, from_timestamp: 1700000000, to_timestamp: 1700100000 });`;
     const { ast } = parse(source);
     const config = extractDataConfig(ast!.candlesDecls);
     expect(config.provider).toBe('csv');
@@ -107,6 +107,25 @@ describe('extractDataConfig', () => {
     expect(config.bars).toBe(100);
     expect(config.from).toBe(1700000000);
     expect(config.to).toBe(1700100000);
+  });
+
+  it('recognizes timeframe as alias for resolution in object syntax', () => {
+    const source = `candles({ adapter: "demotrader.net", symbol: "BTCUSD", timeframe: "5m", bars: 300 });`;
+    const { ast } = parse(source);
+    const config = extractDataConfig(ast!.candlesDecls);
+    expect(config.symbol).toBe('BTCUSD');
+    expect(config.timeframe).toBe('5m');
+    expect(config.bars).toBe(300);
+    expect(config.provider).toBe('demotrader.net');
+  });
+
+  it('recognizes timeframe as alias for resolution in object syntax', () => {
+    const source = `candles({ symbol: "ETHUSD", timeframe: "1h", bars: 100, adapter: "demotrader.net" });`;
+    const { ast } = parse(source);
+    const config = extractDataConfig(ast!.candlesDecls);
+    expect(config.symbol).toBe('ETHUSD');
+    expect(config.timeframe).toBe('1h');
+    expect(config.bars).toBe(100);
   });
 });
 
@@ -145,7 +164,7 @@ describe('mergeDataConfigs', () => {
 describe('end-to-end: parse → extract → merge', () => {
   it('full pipeline with candles()', () => {
     const source = `
-      candles(symbol: "BTCUSD", resolution_type: "5m", bars: 120);
+      candles({ symbol: "BTCUSD", resolution: "5m", bars: 120 });
       let x = 1;
     `;
     const { ast, errors } = parse(source);
@@ -163,7 +182,7 @@ describe('end-to-end: parse → extract → merge', () => {
   });
 
   it('CLI override beats candles() declaration', () => {
-    const source = `candles(symbol: "BTCUSD", resolution_type: "1m");`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "1m" });`;
     const { ast } = parse(source);
     const dataDeclConfig = extractDataConfig(ast!.candlesDecls);
 
@@ -230,7 +249,7 @@ describe('extractTicksConfig', () => {
 
   it('works alongside candles() declarations', () => {
     const source = `
-      candles(symbol: "BTCUSD", resolution_type: "5m", bars: 200, adapter: "demotrader.net");
+      candles({ symbol: "BTCUSD", resolution: "5m", bars: 200, adapter: "demotrader.net" });
       ticks(symbols: ["BTCUSD", "ETHUSD"], adapter: "demotrader.net");
     `;
     const { ast } = parse(source);

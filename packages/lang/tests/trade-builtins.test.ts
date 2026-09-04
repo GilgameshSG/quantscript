@@ -76,6 +76,7 @@ describe('Trade Builtins', () => {
     logFn?: (msg: string) => void;
     tradeContext?: any;
     isHistoricalBarRef?: any;
+    auditSinkRef?: any;
   } = {}) {
     return getTradeBuiltins(
       mockBroker,
@@ -83,7 +84,7 @@ describe('Trade Builtins', () => {
       undefined,                    // barHadTradeRef
       opts.logFn as any,            // logFn
       undefined,                    // currentBarRef
-      undefined,                    // auditSinkRef
+      opts.auditSinkRef,            // auditSinkRef
       opts.tradeContext,            // tradeContext
       opts.isHistoricalBarRef,      // isHistoricalBarRef
     );
@@ -673,6 +674,121 @@ describe('Trade Builtins', () => {
       const orderStatus = builtins().find(b => b.name === 'orderStatus')!;
       const result = await orderStatus.handler([str('ord-1')], {} as any);
       expect(errorCode(result)).toBe('NOT_SUPPORTED');
+    });
+  });
+
+  describe('broker rejection surfacing', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const num = (value: number): QSValue => ({ kind: 'number', value });
+
+    function resultError(result: QSValue): { code?: string; message?: string } {
+      if (result.kind !== 'object') return {};
+      const error = result.fields.get('error');
+      if (!error || error.kind !== 'object') return {};
+      const code = error.fields.get('code');
+      const message = error.fields.get('message');
+      return {
+        code: code && code.kind === 'string' ? code.value : undefined,
+        message: message && message.kind === 'string' ? message.value : undefined,
+      };
+    }
+
+    // Copied from broker order 2705163: a Bruno boost that ACKed then settled
+    // as REJECTED with errorCode -993 / ERROR_REQUEST_PRICE_NOT_AVAILABLE.
+    function rejectedOrder(overrides: Record<string, any> = {}) {
+      return {
+        id: '2705163', clientOrderId: '', brokerOrderId: '2705163',
+        symbol: 'XAUUSD', side: 'sell', type: 'market',
+        status: 'rejected_by_broker',
+        qty: 1, filledQty: 0, remainingQty: 1,
+        avgFillPrice: null, price: null, stopPrice: null, timeInForce: 'GTC',
+        deploymentId: 'D7A7', strategyId: 'D7A7', runId: null,
+        comment: 'AUGR6', tags: {},
+        createdAt: 1788209949, updatedAt: 1788209949, expiresAt: null,
+        rawBrokerPayload: {
+          orderId: '2705163', orderStatus: 'REJECTED',
+          errorCode: -993, errorDescription: 'ERROR_REQUEST_PRICE_NOT_AVAILABLE',
+        },
+        brokerErrors: [{
+          code: 'REJECTED_BY_BROKER',
+          message: '-993 ERROR_REQUEST_PRICE_NOT_AVAILABLE',
+          brokerCode: '-993',
+          brokerMessage: 'ERROR_REQUEST_PRICE_NOT_AVAILABLE',
+          orderId: '2705163', recoverable: false, timestamp: 1788209949,
+        }],
+        ...overrides,
+      };
+    }
+
+    async function placeSell() {
+      const events: any[] = [];
+      const sell = builtins({ auditSinkRef: { current: (e: any) => events.push(e) } })
+        .find(b => b.name === 'sell')!;
+      const result = await sell.handler([obj([
+        ['symbol', str('XAUUSD')],
+        ['qty', num(1)],
+      ])], {} as any);
+      return { events, result };
+    }
+
+    beforeEach(() => {
+      // The gateway ACKs, then its own status poll sees the dealer rejection and
+      // reports it on the placement result.
+      mockBroker.createOrder = async (req: any) => ({
+        success: true, orderId: '2705163', symbol: req.symbol, side: req.side,
+        type: req.type, qty: req.qty, filledQty: 0, status: 'rejected_by_broker',
+      });
+    });
+
+    it('emits trade.rejected with the broker error detail and fails the order', async () => {
+      mockBroker.getOrderStatus = async () => ({ order: rejectedOrder() });
+
+      const { events, result } = await placeSell();
+
+      const rejected = events.find(e => e.kind === 'trade.rejected');
+      expect(rejected).toBeDefined();
+      expect(rejected.orderId).toBe('2705163');
+      expect(rejected.errorCode).toBe(-993);
+      expect(rejected.errorDescription).toBe('ERROR_REQUEST_PRICE_NOT_AVAILABLE');
+      expect(rejected.reason).toBe('-993 ERROR_REQUEST_PRICE_NOT_AVAILABLE');
+      expect(resultError(result)).toEqual({
+        code: 'REJECTED', message: '-993 ERROR_REQUEST_PRICE_NOT_AVAILABLE',
+      });
+    });
+
+    it('still reports the rejection when the status read fails transiently', async () => {
+      // Bruno's first status read can 404/500 even for a settled order.
+      mockBroker.getOrderStatus = async () => { throw new Error('404 Not Found'); };
+
+      const { events, result } = await placeSell();
+
+      const rejected = events.find(e => e.kind === 'trade.rejected');
+      expect(rejected).toBeDefined();
+      expect(rejected.reason).toBe('Broker reported rejected_by_broker');
+      expect(resultError(result).code).toBe('REJECTED');
+    });
+
+    it('keeps a filled order on the success path', async () => {
+      mockBroker.createOrder = async (req: any) => ({
+        success: true, orderId: '2705200', symbol: req.symbol, side: req.side,
+        type: req.type, qty: req.qty, filledQty: req.qty, avgFillPrice: 4449.08,
+        status: 'filled', positionId: '2705201',
+      });
+      mockBroker.getOrderStatus = async () => ({
+        order: rejectedOrder({
+          id: '2705200', brokerOrderId: '2705200', status: 'filled',
+          filledQty: 1, avgFillPrice: 4449.08,
+          rawBrokerPayload: { orderId: '2705200', orderStatus: 'FILLED' },
+          brokerErrors: [],
+        }),
+      });
+
+      const { events, result } = await placeSell();
+
+      expect(events.some(e => e.kind === 'trade.rejected')).toBe(false);
+      expect(events.some(e => e.kind === 'trade.order_placed')).toBe(true);
+      expect(resultError(result)).toEqual({});
     });
   });
 

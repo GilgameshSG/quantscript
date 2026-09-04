@@ -51,8 +51,8 @@ async function runScript(source: string, barCount = 20) {
 describe('MQL Integration', async () => {
   it('should detect event-driven mode from AST', async () => {
     const code = `
-      mode("backtest", "Test EA");
-      candles("TEST", timeframe: "1h", bars: 20);
+      mode({ type: "backtest", script_name: "Test EA" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       
       event.onTick(() => {
         console.log("Tick received");
@@ -67,8 +67,8 @@ describe('MQL Integration', async () => {
 
   it('should not detect event-driven mode without event handlers', async () => {
     const code = `
-      mode("backtest", "Test Strategy");
-      candles("TEST", timeframe: "1h", bars: 20);
+      mode({ type: "backtest", script_name: "Test Strategy" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       
       const sma = ta.sma(close, 20);
       plot(sma, "SMA");
@@ -81,8 +81,8 @@ describe('MQL Integration', async () => {
 
   it('should register event-driven builtins when in event-driven mode', async () => {
     const code = `
-      mode("backtest", "Test EA");
-      candles("TEST", timeframe: "1h", bars: 20);
+      mode({ type: "backtest", script_name: "Test EA" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       
       event.onTick(() => {
         console.log("Tick");
@@ -97,8 +97,8 @@ describe('MQL Integration', async () => {
 
   it('should detect event-driven mode from event.onNewCandle()', async () => {
     const code = `
-      mode("backtest", "Test Candle EA");
-      candles("TEST", timeframe: "1h", bars: 20);
+      mode({ type: "backtest", script_name: "Test Candle EA" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       
       event.onNewCandle((candle) => {
         console.log("Candle: O=" + candle.open + " C=" + candle.close);

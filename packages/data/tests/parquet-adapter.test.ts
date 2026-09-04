@@ -187,6 +187,13 @@ describe('inferMetadataFromParquetFilename', () => {
     expect(inferMetadataFromParquetFilename('X_4h.parquet').timeframe).toBe('4h');
     expect(inferMetadataFromParquetFilename('X_1d.parquet').timeframe).toBe('1d');
   });
+
+  it('strips monthly chunk suffix (_YYYY-MM) before matching', () => {
+    const meta = inferMetadataFromParquetFilename('/ohlc/XAUUSD_1h_2025-04.parquet');
+    expect(meta.symbol).toBe('XAUUSD');
+    expect(meta.timeframe).toBe('1h');
+    expect(inferMetadataFromParquetFilename('BTCUSD_15m_2024-12.parquet').timeframe).toBe('15m');
+  });
 });
 
 describe('resolveParquetMetadata', () => {
@@ -202,10 +209,17 @@ describe('resolveParquetMetadata', () => {
     expect(result.assetClass).toBe('CRYPTO');
   });
 
-  it('falls through to defaults', () => {
-    const result = resolveParquetMetadata(undefined, {}, {});
+  it('throws when no timeframe can be resolved (no silent default)', () => {
+    expect(() => resolveParquetMetadata(undefined, {}, {}))
+      .toThrow(ParquetAdapterError);
+    expect(() => resolveParquetMetadata({ symbol: 'X' }, {}, { symbol: 'Y' }))
+      .toThrow(/Cannot determine timeframe/);
+  });
+
+  it('falls through to defaults for non-critical fields', () => {
+    const result = resolveParquetMetadata(undefined, {}, { timeframe: '5m' });
     expect(result.symbol).toBe('UNKNOWN');
-    expect(result.timeframe).toBe('1d');
+    expect(result.timeframe).toBe('5m');
     expect(result.source).toBe('parquet');
   });
 });
@@ -267,7 +281,7 @@ describe('fetchCandlesFromParquet (single file)', () => {
       arrayBuffer: buf,
       from: 1700003600,
       to: 1700003600,
-      metadata: { symbol: 'TEST' },
+      metadata: { symbol: 'TEST', timeframe: '1h' },
     });
     expect(series.candles).toHaveLength(1);
     expect(series.candles[0].time).toBe(1700003600);
@@ -284,7 +298,7 @@ describe('fetchCandlesFromParquet (single file)', () => {
 
     const series = await fetchCandlesFromParquet({
       arrayBuffer: buf,
-      metadata: { symbol: 'TEST' },
+      metadata: { symbol: 'TEST', timeframe: '1h' },
     });
     expect(series.candles[0].time).toBe(1700000000);
     expect(series.candles[1].time).toBe(1700003600);
@@ -313,7 +327,7 @@ describe('fetchCandlesFromParquet (single file)', () => {
         close: 'c',
         volume: 'v',
       },
-      metadata: { symbol: 'TEST' },
+      metadata: { symbol: 'TEST', timeframe: '1h' },
     });
     expect(series.candles).toHaveLength(3);
     expect(series.candles[0].open).toBe(100.0);
@@ -401,6 +415,34 @@ describe('fetchCandlesFromParquet (directory chunks)', () => {
       symbol: 'NONEXISTENT',
       timeframe: '1h',
     })).rejects.toThrow(ParquetAdapterError);
+  });
+
+  it('stamps requested symbol/timeframe onto metadata-less chunks', async () => {
+    // Regression: chunk files without footer metadata used to resolve the
+    // series timeframe via a silent '1d' default, which lagged cross-timeframe
+    // secondary feeds by ~24h and corrupted HTF indicators without any error.
+    const dir = path.join(os.tmpdir(), 'qs-parquet-dir-nometa');
+    await fs.mkdir(dir, { recursive: true });
+    try {
+      const jan = createTestParquet({
+        times: [1704067200, 1704070800],
+        opens: [100, 101],
+        highs: [102, 103],
+        lows: [99, 100],
+        closes: [101, 102],
+      });
+      await fs.writeFile(path.join(dir, 'NOMETA_1h_2024-01.parquet'), new Uint8Array(jan));
+      const series = await fetchCandlesFromParquet({
+        filePath: dir,
+        symbol: 'NOMETA',
+        timeframe: '1h',
+      });
+      expect(series.timeframe).toBe('1h');
+      expect(series.instrument.symbol).toBe('NOMETA');
+      expect(series.candles).toHaveLength(2);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

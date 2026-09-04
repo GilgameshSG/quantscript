@@ -127,10 +127,10 @@ export interface DispatchResult {
  */
 export interface LiveConfig {
   /**
-   * Canonical ownership key for this strategy instance (sanitized strategy
-   * name — same value all harnesses stamp into metadata.deploymentId on
-   * orders). Config plumbing/provenance only; ownership matching lives in
-   * BrokerIntrospection's OwnershipIdentity.
+   * Canonical ownership key for this strategy instance (random 4-hex, unique
+   * per deployment — same value all harnesses stamp into
+   * metadata.deploymentId on orders). Config plumbing/provenance only;
+   * ownership matching lives in BrokerIntrospection.
    */
   deploymentId: string | null;
 

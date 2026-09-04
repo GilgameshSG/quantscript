@@ -13,7 +13,7 @@ import {
 
 describe('broker() declaration', () => {
   it('parses broker() with adapter name', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "demotrader.net");`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
@@ -23,7 +23,7 @@ describe('broker() declaration', () => {
   });
 
   it('extracts adapter from named arg', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "demotrader.net");`;
     const { ast } = parse(source);
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
@@ -31,7 +31,7 @@ describe('broker() declaration', () => {
   });
 
   it('extracts all broker named args', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "demotrader.net", email: "user@example.com", password: "secret", token: "abc123", login: "500123", position_type: "hedging");`;
     const { ast } = parse(source);
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
@@ -44,7 +44,7 @@ describe('broker() declaration', () => {
   });
 
   it('handles broker() with only named args', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(email: "user@example.com", token: "abc123");`;
     const { ast } = parse(source);
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
@@ -54,7 +54,7 @@ describe('broker() declaration', () => {
   });
 
   it('validates position_mode values', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "test", position_type: "netting");`;
     const { ast } = parse(source);
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
@@ -62,7 +62,7 @@ describe('broker() declaration', () => {
   });
 
   it('ignores invalid position_mode values', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "test", position_type: "invalid");`;
     const { ast } = parse(source);
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
@@ -70,7 +70,7 @@ describe('broker() declaration', () => {
   });
 
   it('extracts allocated_capital from config object', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "demotrader.net", email: "user@example.com", password: "secret", config: { allocated_capital: 10000 });`;
     const { ast } = parse(source);
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
@@ -80,7 +80,7 @@ describe('broker() declaration', () => {
   });
 
   it('allocatedCapital is undefined when config object not provided', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "demotrader.net", email: "user@example.com");`;
     const { ast } = parse(source);
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
@@ -90,8 +90,8 @@ describe('broker() declaration', () => {
 
 describe('broker("sim") SimEngine config', () => {
   it('extracts initial_capital from object literal', () => {
-    const source = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: { initial_capital: 100000 });`;
     const { ast } = parse(source);
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
@@ -99,8 +99,8 @@ describe('broker("sim") SimEngine config', () => {
   });
 
   it('extracts all SimEngine config fields', () => {
-    const source = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: {
         initial_capital: 50000,
         fee_model: "percent",
@@ -121,16 +121,16 @@ describe('broker("sim") SimEngine config', () => {
   });
 
   it('throws on removed legacy commission keys', () => {
-    const source = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: { commission: 0.05, commission_type: "percent" });`;
     const { ast } = parse(source);
     expect(() => extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0])).toThrow(/was removed/);
   });
 
   it('extracts execution axis overrides', () => {
-    const source = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: {
         execution_strategy: "bar-match-hedging",
         fill_model: "bar-close",
@@ -150,8 +150,8 @@ describe('broker("sim") SimEngine config', () => {
   });
 
   it('rejects negative per_lot_fee', () => {
-    const source = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: { fee_model: "per-lot", per_lot_fee: -3 });`;
     const { ast } = parse(source);
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
@@ -159,8 +159,8 @@ describe('broker("sim") SimEngine config', () => {
   });
 
   it('extracts fill_timeframe for intrabar fill simulation', () => {
-    const source = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: { fill_timeframe: "1m" });`;
     const { ast } = parse(source);
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
@@ -168,8 +168,8 @@ describe('broker("sim") SimEngine config', () => {
   });
 
   it('fillTimeframe is undefined when not declared', () => {
-    const source = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: { initial_capital: 100000 });`;
     const { ast } = parse(source);
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
@@ -177,7 +177,7 @@ describe('broker("sim") SimEngine config', () => {
   });
 
   it('returns empty config for broker without object literal', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "demotrader.net");`;
     const { ast } = parse(source);
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
@@ -188,7 +188,7 @@ describe('broker("sim") SimEngine config', () => {
 
 describe('risk() declaration', () => {
   it('parses risk() declaration', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       risk(max_position_pct: 20, daily_loss_limit: 3);`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
@@ -198,7 +198,7 @@ describe('risk() declaration', () => {
   });
 
   it('extracts risk config', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       risk(max_position_pct: 20, daily_loss_limit: 3, max_trades_per_day: 10);`;
     const { ast } = parse(source);
     const config = extractRiskConfig(ast!.riskDecls);
@@ -208,7 +208,7 @@ describe('risk() declaration', () => {
   });
 
   it('extracts all risk fields', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       risk(
         max_order_qty: 100,
         max_daily_orders: 50,
@@ -250,14 +250,14 @@ describe('risk() declaration', () => {
   });
 
   it('returns undefined for empty risk declarations', () => {
-    const source = `candles(symbol: "BTCUSD");`;
+    const source = `candles({ symbol: "BTCUSD" });`;
     const { ast } = parse(source);
     const config = extractRiskConfig(ast!.riskDecls);
     expect(config).toBeUndefined();
   });
 
   it('returns undefined when risk() has no valid args', () => {
-    const source = `candles(symbol: "BTCUSD"); risk();`;
+    const source = `candles({ symbol: "BTCUSD" }); risk();`;
     const { ast } = parse(source);
     const config = extractRiskConfig(ast!.riskDecls);
     expect(config).toBeUndefined();
@@ -266,7 +266,7 @@ describe('risk() declaration', () => {
 
 describe('mode() declaration', () => {
   it('parses mode() declaration', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       mode(mode_type: "live");`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
@@ -276,7 +276,7 @@ describe('mode() declaration', () => {
   });
 
   it('extracts mode from named arg', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       mode(mode_type: "backtest");`;
     const { ast } = parse(source);
     const config = extractModeConfig(ast!.modeDecl!);
@@ -284,7 +284,7 @@ describe('mode() declaration', () => {
   });
 
   it('extracts mode with script name', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       mode(mode_type: "backtest", script_name: "My Strategy");`;
     const { ast } = parse(source);
     const config = extractModeConfig(ast!.modeDecl!);
@@ -292,7 +292,7 @@ describe('mode() declaration', () => {
   });
 
   it('handles mode() with only mode name', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       mode(mode_type: "paper");`;
     const { ast } = parse(source);
     const config = extractModeConfig(ast!.modeDecl!);
@@ -302,7 +302,7 @@ describe('mode() declaration', () => {
 
 describe('merge precedence', () => {
   it('declarations provide broker and mode config', () => {
-    const source = `candles(symbol: "BTCUSD", resolution_type: "1m");
+    const source = `candles({ symbol: "BTCUSD", resolution: "1m" });
       broker(adapter: "demotrader.net", email: "decl@example.com");
       mode(mode_type: "live");`;
     const { ast } = parse(source);
@@ -325,7 +325,7 @@ describe('merge precedence', () => {
   });
 
   it('candles() overrides new declarations', () => {
-    const source = `candles(symbol: "ETHUSD", resolution_type: "5m");
+    const source = `candles({ symbol: "ETHUSD", resolution: "5m" });
       mode(mode_type: "live");`;
     const { ast } = parse(source);
 
@@ -342,8 +342,8 @@ describe('merge precedence', () => {
   });
 
   it('external (CLI) overrides all', () => {
-    const source = `candles(symbol: "BTCUSD", resolution_type: "1m");
-      mode("live");`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "1m" });
+      mode({ type: "live" });`;
     const { ast } = parse(source);
 
     const dataDeclConfig = extractDataConfig(ast!.candlesDecls);
@@ -361,7 +361,7 @@ describe('merge precedence', () => {
   });
 
   it('works without declarations — only candles() data', () => {
-    const source = `candles(symbol: "BTCUSD");`;
+    const source = `candles({ symbol: "BTCUSD" });`;
     const { ast } = parse(source);
 
     const dataDeclConfig = extractDataConfig(ast!.candlesDecls);
@@ -378,7 +378,7 @@ describe('merge precedence', () => {
 
 describe('object-parameter syntax', () => {
   it('candles() accepts object syntax', () => {
-    const source = `candles({ symbol: "BTCUSD", resolution_type: "5m", bars: 300, adapter: "demotrader.net" });`;
+    const source = `candles({ symbol: "BTCUSD", resolution: "5m", bars: 300, adapter: "demotrader.net" });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     const config = extractDataConfig(ast!.candlesDecls);
@@ -388,12 +388,11 @@ describe('object-parameter syntax', () => {
     expect(config.provider).toBe('demotrader.net');
   });
 
-  it('candles() object syntax produces same result as named-arg syntax', () => {
-    const namedArg = `candles(symbol: "BTCUSD", resolution_type: "5m", bars: 300, adapter: "demotrader.net");`;
-    const objectSyntax = `candles({ symbol: "BTCUSD", resolution_type: "5m", bars: 300, adapter: "demotrader.net" });`;
-    const namedConfig = extractDataConfig(parse(namedArg).ast!.candlesDecls);
-    const objectConfig = extractDataConfig(parse(objectSyntax).ast!.candlesDecls);
-    expect(objectConfig).toEqual(namedConfig);
+  it('named-arg candles() produces a parse error', () => {
+    const source = `candles(symbol: "BTCUSD", resolution: "5m");`;
+    const { errors } = parse(source);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]).toMatch(/named-arg syntax/);
   });
 
   it('broker() accepts object syntax', () => {
@@ -432,7 +431,7 @@ describe('object-parameter syntax', () => {
   });
 
   it('broker() object syntax produces same result as named-arg syntax', () => {
-    const namedArg = `candles(symbol: "BTCUSD");
+    const namedArg = `candles({ symbol: "BTCUSD" });
       broker(adapter: "demotrader.net", email: "user@example.com", config: { allocated_capital: 10000 });`;
     const objectSyntax = `candles({ symbol: "BTCUSD" });
       broker({ adapter: "demotrader.net", email: "user@example.com", config: { allocated_capital: 10000 } });`;
@@ -454,7 +453,7 @@ describe('object-parameter syntax', () => {
   });
 
   it('risk() object syntax produces same result as named-arg syntax', () => {
-    const namedArg = `candles(symbol: "BTCUSD");
+    const namedArg = `candles({ symbol: "BTCUSD" });
       risk(max_order_qty: 100, daily_loss_limit: 5, kill_switch: true);`;
     const objectSyntax = `candles({ symbol: "BTCUSD" });
       risk({ max_order_qty: 100, daily_loss_limit: 5, kill_switch: true });`;
@@ -505,8 +504,8 @@ describe('object-parameter syntax', () => {
   });
 
   it('SimEngine config from object-syntax broker matches named-arg', () => {
-    const namedArg = `candles(symbol: "BTCUSD");
-      mode("backtest");
+    const namedArg = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
       broker(adapter: "sim", config: {
         initial_capital: 50000,
         fee_model: "percent",
@@ -540,7 +539,7 @@ describe('object-parameter syntax', () => {
     expect(() => extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0])).toThrow(/was removed/);
   });
 
-  it('mode() accepts "mode" as alias for mode_type', () => {
+  it('mode() accepts "mode" as alias for type', () => {
     const source = `mode({ mode: "backtest", script_name: "the script name" });
       candles({ symbol: "BTCUSD" });`;
     const { ast, errors } = parse(source);
@@ -551,7 +550,7 @@ describe('object-parameter syntax', () => {
     expect(name).toBe('the script name');
   });
 
-  it('candles() accepts "resolution" as alias for resolution_type', () => {
+  it('candles() uses "resolution" as canonical field name', () => {
     const source = `candles({ symbol: "BTCUSD", resolution: "5m", bars: 300 });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
@@ -561,12 +560,12 @@ describe('object-parameter syntax', () => {
     expect(config.bars).toBe(300);
   });
 
-  it('"resolution" alias produces same result as resolution_type', () => {
-    const withAlias = `candles({ symbol: "BTCUSD", resolution: "5m", bars: 300 });`;
-    const canonical = `candles({ symbol: "BTCUSD", resolution_type: "5m", bars: 300 });`;
-    const aliasConfig = extractDataConfig(parse(withAlias).ast!.candlesDecls);
-    const canonConfig = extractDataConfig(parse(canonical).ast!.candlesDecls);
-    expect(aliasConfig).toEqual(canonConfig);
+  it('"resolution_type" is no longer accepted in candles()', () => {
+    const source = `candles({ symbol: "BTCUSD", resolution_type: "5m", bars: 300 });`;
+    const { ast } = parse(source);
+    const config = extractDataConfig(ast!.candlesDecls);
+    // resolution_type is not aliased — it passes through as an unknown field
+    expect(config.timeframe).toBeUndefined();
   });
 
   it('broker() accepts "position_mode" as canonical name for hedging/netting', () => {
@@ -590,7 +589,7 @@ describe('object-parameter syntax', () => {
   it('"position_mode" and "position_type" produce identical results', () => {
     const canonical = `candles({ symbol: "BTCUSD" });
       broker({ adapter: "test", position_mode: "hedging" });`;
-    const legacy = `candles(symbol: "BTCUSD");
+    const legacy = `candles({ symbol: "BTCUSD" });
       broker(adapter: "test", position_type: "hedging");`;
     const canonConfig = extractBrokerConfigFromDecl(parse(canonical).ast!.brokerDecls[0]);
     const legacyConfig = extractBrokerConfigFromDecl(parse(legacy).ast!.brokerDecls[0]);
@@ -607,8 +606,8 @@ describe('object-parameter syntax', () => {
     expect(config!.requiredPositionType).toBe('hedging');
   });
 
-  it('mode() canonical field is "mode" (not "mode_type")', () => {
-    const source = `mode({ mode: "live" });
+  it('mode() canonical field is "type"', () => {
+    const source = `mode({ type: "live" });
       candles({ symbol: "BTCUSD" });`;
     const { ast } = parse(source);
     const config = extractModeConfig(ast!.modeDecl!);
@@ -623,8 +622,8 @@ describe('object-parameter syntax', () => {
     expect(config.mode).toBe('backtest');
   });
 
-  it('mode() legacy "type" still works via alias', () => {
-    const source = `mode({ type: "indicator" });
+  it('mode() legacy "mode" still works via alias', () => {
+    const source = `mode({ mode: "indicator" });
       candles({ symbol: "BTCUSD" });`;
     const { ast } = parse(source);
     const config = extractModeConfig(ast!.modeDecl!);
@@ -635,18 +634,17 @@ describe('object-parameter syntax', () => {
 // ── Deprecation Warnings ────────────────────────────────────────────────────────
 
 describe('deprecation warnings for named-arg syntax', () => {
-  it('named-arg candles() emits deprecation warning', () => {
+  it('named-arg candles() produces a parse error', () => {
     const source = `candles(symbol: "BTCUSD");`;
-    const { warnings } = parse(source);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('[DEPRECATION]');
-    expect(warnings[0]).toContain('candles()');
+    const { errors } = parse(source);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]).toMatch(/named-arg syntax/);
   });
 
-  it('object-syntax candles() does NOT emit deprecation warning', () => {
+  it('object-syntax candles() does NOT produce errors', () => {
     const source = `candles({ symbol: "BTCUSD" });`;
-    const { warnings } = parse(source);
-    expect(warnings).toHaveLength(0);
+    const { errors } = parse(source);
+    expect(errors).toHaveLength(0);
   });
 
   it('named-arg broker() emits deprecation warning', () => {
@@ -677,19 +675,20 @@ describe('deprecation warnings for named-arg syntax', () => {
     expect(warnings.some(w => w.includes('mode()'))).toBe(true);
   });
 
-  it('positional mode() does NOT emit deprecation warning', () => {
+  it('positional mode() produces a parse error', () => {
     const source = `mode("backtest");
       candles({ symbol: "BTCUSD" });`;
-    const { warnings } = parse(source);
-    expect(warnings).toHaveLength(0);
+    const { errors } = parse(source);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]).toMatch(/positional arguments/);
   });
 
   it('multiple named-arg declarations emit multiple warnings', () => {
-    const source = `candles(symbol: "BTCUSD");
+    const source = `candles({ symbol: "BTCUSD" });
       broker(adapter: "sim");
       risk(max_order_qty: 100);`;
     const { warnings } = parse(source);
-    expect(warnings).toHaveLength(3);
+    expect(warnings).toHaveLength(2); // broker() and risk() — candles() uses object syntax
   });
 
   it('parse() return includes warnings field', () => {

@@ -20,7 +20,7 @@ export interface DeploymentRow {
   symbol: string;
   timeframe: string;
   mode: 'PAPER' | 'LIVE' | 'DEMO' | 'BACKTEST';
-  status: 'active' | 'paused' | 'stopped' | 'error';
+  status: 'active' | 'retry' | 'paused' | 'stopped' | 'error';
   config_json: string | null;
   risk_config_json: string | null;
   initial_capital: number;

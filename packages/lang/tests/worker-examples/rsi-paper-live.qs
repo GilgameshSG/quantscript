@@ -5,7 +5,7 @@
 
 candles("BTCUSD", timeframe: "1m", bars: 120, provider: "demotrader.net");
 
-mode("forwardtest", "RSI Forwardtest Live Test");
+mode({ type: "forwardtest", script_name: "RSI Forwardtest Live Test" });
 
 const rsiLength = input.int(14, "RSI Length");
 

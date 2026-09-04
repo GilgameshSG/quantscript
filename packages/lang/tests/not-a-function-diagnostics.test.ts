@@ -61,7 +61,7 @@ async function run(source: string) {
 
 const LIVE_PREAMBLE = `
   mode(mode_type: 'forwardtest', script_name: 'test');
-  candles(symbol: "TEST", resolution_type: "1h", bars: 10);
+  candles({ symbol: "TEST", resolution: "1h", bars: 10 });
   broker(adapter: "sim");
 `;
 

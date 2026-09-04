@@ -73,7 +73,7 @@ function round4(v: unknown): unknown {
 
 const BUY_ONCE_SCRIPT = `
   mode(mode_type: 'backtest', script_name: 'journal-test');
-  candles(symbol: "TEST", resolution_type: "1h", bars: 20);
+  candles({ symbol: "TEST", resolution: "1h", bars: 20 });
   event.onCandle((frame) => {
     if (candleIndex == 5) {
       trade.buy({ symbol: "TEST", qty: 1 });

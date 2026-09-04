@@ -66,10 +66,23 @@ export function qsOrderRequestToBrokerRequest(req: QSOrderRequest): BrokerOrderR
 
 // ── Order Status: Broker → QS ───────────────────────────────────────────────────
 
+/** Statuses already in canonical QS vocabulary — re-mapping them must be a no-op. */
+const CANONICAL_QS_STATUSES: readonly QSOrderStatus[] = [
+  'created', 'validated', 'rejected_by_risk', 'submitted', 'acknowledged',
+  'partially_filled', 'filled', 'cancel_requested', 'cancelled', 'expired',
+  'rejected_by_broker', 'failed_unknown', 'desynced',
+];
+
 /**
  * Map a BrokerOrderStatus to the canonical QSOrderStatus.
+ *
+ * Idempotent by necessity: a canonical gateway emits QSOrderStatus values
+ * directly, and the live adapter re-normalizes whatever its wire returns. Without
+ * the pass-through a re-mapped 'rejected_by_broker' falls into the default branch
+ * and becomes 'failed_unknown' — the rejection detail disappears at the boundary.
  */
 export function mapBrokerStatusToQS(status: string): QSOrderStatus {
+  if ((CANONICAL_QS_STATUSES as readonly string[]).includes(status)) return status as QSOrderStatus;
   switch (status) {
     case 'pending':         return 'acknowledged';
     case 'working':         return 'acknowledged';
@@ -286,6 +299,7 @@ export function brokerAccountToQSAccountView(info: BrokerAccountInfo, positions 
     leverage: info.leverage,
     positions,
     marginLevel: info.usedMargin > 0 ? info.equity / info.usedMargin : 0,
+    credits: info.credits ?? 0,
   };
 }
 
@@ -445,6 +459,7 @@ export function qsAccountViewToBrokerAccountInfo(view: QSAccountView): BrokerAcc
     currency: view.currency,
     unrealizedPnl: view.openPnl,
     realizedPnl: view.closedPnl,
+    credits: view.credits ?? 0,
     marginLevel: view.marginLevel > 0 ? view.marginLevel : undefined,
   };
 }

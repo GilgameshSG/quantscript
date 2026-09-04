@@ -345,7 +345,7 @@ describe('importState — var persistence', () => {
 
     // Worker 2: import state and verify var is restored
     const { interpreter: w2 } = createInterpreter();
-    w2.updateCode('mode("indicator", "VarPersist"); var counter = 0; event.onCandle((frame) => { counter = counter + 1; });');
+    w2.updateCode('mode({ type: "indicator", script_name: "VarPersist" }); var counter = 0; event.onCandle((frame) => { counter = counter + 1; });');
     w2.importState(snap);
 
     // The imported var should be in runtimeCtx
@@ -547,7 +547,7 @@ describe('importState — state.* user state', () => {
 
     // Import into new interpreter
     const { interpreter: w2 } = createInterpreter();
-    w2.updateCode('mode("indicator", "StateTest"); event.onCandle((frame) => { state.entriesToday = 0; });');
+    w2.updateCode('mode({ type: "indicator", script_name: "StateTest" }); event.onCandle((frame) => { state.entriesToday = 0; });');
     w2.importState(snap);
 
     const exported2 = w2.exportState();
@@ -560,7 +560,7 @@ describe('importState — trading engine', () => {
   it('restores trading engine open position', async () => {
     const source = `
       mode(mode_type: "backtest", script_name: "TradeTest");
-      candles(symbol: "TEST", resolution_type: "1h", bars: 20);
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       event.onCandle((frame) => {
         if (candleIndex == 5) {
           trade.orderSend({ side: "buy", qty: 1 });
@@ -672,7 +672,7 @@ describe('importState — duplicate roundtrip stability', () => {
 
     // Import into w2
     const { interpreter: w2 } = createInterpreter();
-    w2.updateCode('mode("indicator", "StabilityTest"); var counter = 0; event.onCandle((frame) => { counter = counter + 1; state.bars = counter; });');
+    w2.updateCode('mode({ type: "indicator", script_name: "StabilityTest" }); var counter = 0; event.onCandle((frame) => { counter = counter + 1; state.bars = counter; });');
     w2.importState(snap1);
 
     // Export from w2
@@ -690,7 +690,7 @@ describe('importState — duplicate roundtrip stability', () => {
 describe('importState — candle data not replaced', () => {
   it('importing state does not replace loaded candles', async () => {
     const { interpreter: w1, bars: bars1 } = await runScript(`
-      mode("indicator", "CandleTest");
+      mode({ type: "indicator", script_name: "CandleTest" });
       event.onCandle((frame) => {});
     `, 10);
 
@@ -707,7 +707,7 @@ describe('importState — candle data not replaced', () => {
       fetchTime: Math.floor(Date.now() / 1000),
     };
     w2.getFrameModel().setCandles(series2);
-    w2.updateCode('mode("indicator", "CandleTest"); event.onCandle((frame) => {});');
+    w2.updateCode('mode({ type: "indicator", script_name: "CandleTest" }); event.onCandle((frame) => {});');
 
     w2.importState(snap);
 
@@ -723,7 +723,7 @@ describe('importState — candle data not replaced', () => {
 describe('Serverless simulation (worker handoff)', () => {
   it('Worker 1 exports → JSON → Worker 2 imports and continues execution', async () => {
     const source = `
-      mode("indicator", "ServerlessTest");
+      mode({ type: "indicator", script_name: "ServerlessTest" });
       event.onCandle((frame) => {
         let prev = state.barCount;
         if (prev == null) {

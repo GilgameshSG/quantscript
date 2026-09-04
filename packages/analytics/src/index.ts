@@ -6,6 +6,7 @@ import { reconstructEquityCurve, computeIntraBarMaxDrawdown } from './equity-cur
 import { computeTradeMetrics } from './trade-metrics.ts';
 import { computeRiskMetrics } from './risk-metrics.ts';
 import { computeBenchmarkMetrics } from './benchmark-metrics.ts';
+import { computeDailyDealCounts } from './daily-deals.ts';
 
 export type {
   PerformanceInput,
@@ -14,6 +15,7 @@ export type {
   TradeMetrics,
   RiskMetrics,
   BenchmarkMetrics,
+  DailyDealCounts,
 } from './types.ts';
 
 export type { BrokerTrade, BrokerOrderSide } from './broker-trade.ts';
@@ -22,6 +24,7 @@ export { reconstructEquityCurve, computeIntraBarMaxDrawdown } from './equity-cur
 export { computeTradeMetrics } from './trade-metrics.ts';
 export { computeRiskMetrics, computeBarsPerYear } from './risk-metrics.ts';
 export { computeBenchmarkMetrics } from './benchmark-metrics.ts';
+export { computeDailyDealCounts } from './daily-deals.ts';
 
 /**
  * Compute a comprehensive trading performance report.
@@ -34,6 +37,7 @@ export { computeBenchmarkMetrics } from './benchmark-metrics.ts';
  * - Reconstructed bar-by-bar equity curve
  * - Risk-adjusted metrics (Sharpe, Sortino, max drawdown, etc.)
  * - Benchmark-relative metrics (alpha, beta, information ratio)
+ * - Opening/closing deal counts per UTC day
  *
  * The module is pure computation — no I/O. The caller is responsible for
  * fetching fills from the broker and candles from a data provider.
@@ -80,7 +84,14 @@ export function computePerformanceReport(input: PerformanceInput): PerformanceRe
     benchmark = computeBenchmarkMetrics(equityCurve, candles, initialCapital);
   }
 
-  // ── 5. Metadata ─────────────────────────────────────────────────────────────
+  // ── 5. Per-day deal activity, spanning the candle range when known ─────────
+  const dailyDeals = computeDailyDealCounts(
+    fills,
+    candles.length > 0 ? candles[0].time : undefined,
+    candles.length > 0 ? candles[candles.length - 1].time : undefined,
+  );
+
+  // ── 6. Metadata ─────────────────────────────────────────────────────────────
   const finalEquity = equityCurve.length > 0
     ? equityCurve[equityCurve.length - 1].equity
     : initialCapital;
@@ -90,6 +101,7 @@ export function computePerformanceReport(input: PerformanceInput): PerformanceRe
     equityCurve,
     risk,
     benchmark,
+    dailyDeals,
     metadata: {
       symbol,
       timeframe,

@@ -18,11 +18,11 @@ import type { RunEventType } from '@quantscript/journal';
 import { AdapterRegistry, streamCandlesFromCsv, streamCandlesFromParquet, alignIntrabarFromStream } from '@quantscript/data';
 import type { CandleAdapter, FileAdapter } from '@quantscript/data';
 import { CsvCandlesAdapter, ParquetCandlesAdapter } from '@quantscript/data';
-import { fetchCandlesChunked } from '@quantscript/data';
+import { fetchCandlesChunked, fetchCandlesBackfill } from '@quantscript/data';
 import { parseTimeframeToSeconds } from '@quantscript/data';
 import type { PerformanceMetrics } from '../trading/types.ts';
 import { buildReport } from '@quantscript/sim-broker';
-import { SecondaryFeedManager, TIMEFRAME_SECONDS } from '../secondary-feed-manager.ts';
+import { SecondaryFeedManager } from '../secondary-feed-manager.ts';
 
 // ── Logger (default console handler) ──────────────────────────────────────────
 
@@ -119,7 +119,7 @@ function resolveCandleAdapter(registry: AdapterRegistry, providerName: string | 
  * and registers it with the interpreter as a named feed.
  * CSV feeds (adapter: "csv", file: "...") load from disk; relative paths
  * resolve against the script directory. When the path is a directory of
- * monthly chunks, a declared symbol/resolution_type narrows discovery to the
+ * monthly chunks, a declared symbol/resolution narrows discovery to the
  * matching `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.csv` files and the primary window
  * limits which months are read.
  */
@@ -322,14 +322,14 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
   let fillBarMap: Map<number, Candle[]> | null = null;
   if (hasDataDecl && (effectiveProvider === 'csv' || effectiveProvider === 'parquet')) {
     // ── File data source (CSV or Parquet): load candles from a local file ────
-    // candles(adapter: "csv", file: "./data/BTCUSD_1h.csv")
-    // candles(adapter: "parquet", file: "./data/BTCUSD_1h.parquet")
+    // candles({ adapter: "csv", file: "./data/BTCUSD_1h.csv" })
+    // candles({ adapter: "parquet", file: "./data/BTCUSD_1h.parquet" })
     // Symbol/timeframe resolve from file metadata / filename; declared symbol /
-    // resolution_type act as overrides.
+    // resolution act as overrides.
     const isParquet = effectiveProvider === 'parquet';
     const formatLabel = isParquet ? 'Parquet' : 'CSV';
     if (!mergedDataConfig.file) {
-      console.error(`candles(adapter: "${effectiveProvider}") requires a file: parameter (e.g. candles(adapter: "${effectiveProvider}", file: "./data/BTCUSD_1h.${isParquet ? 'parquet' : 'csv'}"))`);
+      console.error(`candles({ adapter: "${effectiveProvider}", file: "./data/BTCUSD_1h.${isParquet ? 'parquet' : 'csv'}" }) requires a file: parameter`);
       process.exit(1);
     }
     const fileAdapter = resolveFileAdapter(candleRegistry, effectiveProvider);
@@ -353,7 +353,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
         to: mergedDataConfig.to,
         log: useRenderer ? undefined : log,
       });
-      // Declared symbol / resolution_type override the file's resolved metadata
+      // Declared symbol / resolution override the file's resolved metadata
       if (effectiveSymbol) {
         result.instrument = { ...result.instrument, symbol: effectiveSymbol, displayName: effectiveSymbol };
       }
@@ -435,35 +435,73 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
       console.error(`Failed to load ${formatLabel} data: ${err instanceof Error ? err.message : err}`);
       process.exit(1);
     }
-  } else if (hasDataDecl && effectiveSymbol && effectiveTimeframe && effectiveBars && effectiveProvider) {
+  } else if (hasDataDecl && effectiveSymbol && effectiveTimeframe && effectiveProvider && (effectiveBars || mergedDataConfig.from !== undefined || mergedDataConfig.to !== undefined)) {
     // Resolve the candle adapter by provider name
     const candleAdapter = resolveCandleAdapter(candleRegistry, effectiveProvider);
     
     if (candleAdapter) {
-      const count = effectiveBars;
-      // Compute from/to based on timeframe and desired bar count
+      // Compute from/to/limit based on which parameters are available.
+      // Supports four combinations:
+      //   1) bars only            → last N bars from now   (exact-count backfill)
+      //   2) from + to            → all bars in range (± bars cap)
+      //   3) from + bars (no to)  → N bars forward from start
+      //   4) to + bars (no from)  → last N bars ending at to (exact-count backfill)
       const timeframeSeconds: Record<string, number> = {
         '1m': 60, '5m': 300, '15m': 900, '30m': 1800,
         '1h': 3600, '4h': 14400, '1D': 86400,
       };
       const secs = timeframeSeconds[effectiveTimeframe] ?? 3600;
-      const to = mergedDataConfig.to ?? Math.floor(Date.now() / 1000);
-      const from = mergedDataConfig.from ?? (to - (count * secs));
+      let from = 0;
+      let to = Math.floor(Date.now() / 1000);
+      let limit: number | undefined;
 
+      // Bar count given WITHOUT a cut-off start date → the count is a hard
+      // contract: page the provider backward until it yields exactly N bars
+      // (capped at 10,000), instead of guessing a wall-clock window.
+      const backfill = mergedDataConfig.from === undefined && !!effectiveBars;
+
+      if (backfill) {
+        to = mergedDataConfig.to ?? Math.floor(Date.now() / 1000);
+        limit = effectiveBars;
+      } else if (mergedDataConfig.from !== undefined && mergedDataConfig.to !== undefined) {
+        from = mergedDataConfig.from;
+        to = mergedDataConfig.to;
+        limit = effectiveBars;
+      } else if (mergedDataConfig.from !== undefined && effectiveBars) {
+        from = mergedDataConfig.from;
+        to = mergedDataConfig.from + (effectiveBars * secs);
+        limit = effectiveBars;
+      } else {
+        // Only from/to without bars — use as-is
+        from = mergedDataConfig.from ?? Math.floor(Date.now() / 1000);
+        to = mergedDataConfig.to ?? Math.floor(Date.now() / 1000);
+      }
+
+      const rangeDesc = limit
+        ? `${limit} bars of ${effectiveSymbol} (${effectiveTimeframe})`
+        : `${effectiveSymbol} (${effectiveTimeframe}) [${new Date(from * 1000).toISOString()} → ${new Date(to * 1000).toISOString()}]`;
       if (!useRenderer) {
-        log(`Fetching ${count} bars of ${effectiveSymbol} (${effectiveTimeframe}) from ${candleAdapter.name}...`, LogLevel.INFO, 'status');
+        log(`Fetching ${rangeDesc} from ${candleAdapter.name}...`, LogLevel.INFO, 'status');
       }
       try {
-        const result = await candleAdapter.fetchCandles({
-          symbol: effectiveSymbol,
-          timeframe: effectiveTimeframe,
-          range: { from, to },
-          limit: count,
-          log: useRenderer ? undefined : log,
-        });
+        const result = backfill
+          ? await fetchCandlesBackfill(candleAdapter, {
+              symbol: effectiveSymbol,
+              timeframe: effectiveTimeframe,
+              bars: effectiveBars!,
+              to,
+              log: useRenderer ? undefined : log,
+            })
+          : await candleAdapter.fetchCandles({
+              symbol: effectiveSymbol,
+              timeframe: effectiveTimeframe,
+              range: { from, to },
+              limit,
+              log: useRenderer ? undefined : log,
+            });
         // Trim to requested bar count (API may return more)
-        if (result.candles.length > count) {
-          result.candles = result.candles.slice(result.candles.length - count);
+        if (!backfill && limit && result.candles.length > limit) {
+          result.candles = result.candles.slice(result.candles.length - limit);
         }
         series = result;
         if (!useRenderer) {
@@ -523,7 +561,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
     };
     if (!useRenderer) {
       if (hasDataDecl) {
-        log(`candles() declaration incomplete (need symbol, resolution, bars, adapter — or adapter: "csv"/"parquet" with file) — skipping data fetch`, LogLevel.WARN, 'status');
+        log(`candles() declaration incomplete (need symbol, resolution, adapter, and at least bars or from/to — or adapter: "csv"/"parquet" with file) — skipping data fetch`, LogLevel.WARN, 'status');
       } else {
         log(`No candles() declaration found — skipping data fetch`, LogLevel.INFO, 'status');
       }
@@ -535,9 +573,10 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
   const df = new DataFrame(bars);
 
   // Resolve JSONL tier → typeFilter
-  const JSONL_SUMMARY_TYPES: RunEventType[] = ['run.manifest', 'run.summary', 'account.snapshot', 'console.journal'];
+  const JSONL_SUMMARY_TYPES: RunEventType[] = ['run.manifest', 'run.summary', 'console.journal', 'account.snapshot'];
   const JSONL_TRADES_TYPES: RunEventType[] = [
     'run.started', 'run.manifest', 'run.summary', 'run.ended',
+    'account.snapshot',
     'trade.filled', 'trade.rejected',
     'order.rejected', 'order.cancelled',
     'position.closed',
@@ -578,7 +617,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
   // ── Detect live script → downgrade to forwardtest mode ────────────────────
   if (isLiveScript) {
     interpreter.setModeOverride('forwardtest');
-    log(`NOTICE: Script declares mode("live") — run1 mode downgraded to forwardtest (SimBroker). Use 'quantscript run' for real trading.`, LogLevel.INFO);
+    log(`NOTICE: Script declares mode({ type: "live" }) — run1 mode downgraded to forwardtest (SimBroker). Use 'quantscript run' for real trading.`, LogLevel.INFO);
   }
 
   // Load candle data into the interpreter's FrameModel
@@ -1157,7 +1196,7 @@ run1 options:
   --summary-json          Print machine-readable summary JSON after the report
 
 Notes:
-  run1: Executes once and exits. If mode("live"), auto-downgrades to forwardtest (SimBroker).
+  run1: Executes once and exits. If mode({ type: "live" }), auto-downgrades to forwardtest (SimBroker).
         Live execution (real broker connections, quote streams, polling loops) is
         provided by the separate @quantscript/live-brokers CLI (quantscript-live).
   Journal: each run1 writes a JSONL event file to .qs/runs/ (default: summary only; see --jsonl-* flags).

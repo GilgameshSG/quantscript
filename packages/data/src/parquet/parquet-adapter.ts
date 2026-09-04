@@ -293,7 +293,10 @@ export function inferMetadataFromParquetFilename(
 ): ParquetCandleMetadata {
   const result: ParquetCandleMetadata = {};
   const basename = filePath.replace(/^.*[\\/]/, '');
-  const match = basename.match(
+  // Monthly chunk files carry a _YYYY-MM suffix that is not part of the
+  // symbol/timeframe identification (XAUUSD_1h_2025-04.parquet).
+  const stripped = basename.replace(/_\d{4}-\d{2}(?=\.[Pp]arquet$)/, '');
+  const match = stripped.match(
     /^([A-Za-z0-9/]+?)(?:_([0-9]+[mhdwMDW]))?\.[Pp]arquet$/,
   );
   if (match) {
@@ -329,7 +332,15 @@ export function resolveParquetMetadata(
   const currency = explicit?.currency ?? footerMeta.currency ?? filename.currency ?? 'USD';
   const exchange = explicit?.exchange ?? footerMeta.exchange ?? filename.exchange;
   const timeframe =
-    explicit?.timeframe ?? footerMeta.timeframe ?? filename.timeframe ?? '1d';
+    explicit?.timeframe ?? footerMeta.timeframe ?? filename.timeframe;
+  if (!timeframe) {
+    throw new ParquetAdapterError(
+      'Cannot determine timeframe for Parquet candles: no explicit metadata, ' +
+      'no "timeframe" key in the file footer, and the filename does not match ' +
+      '{SYMBOL}_{TIMEFRAME}.parquet. Pass metadata: { timeframe: "..." } or ' +
+      'load from a directory with a timeframe filter.',
+    );
+  }
   const source = explicit?.source ?? footerMeta.source ?? filename.source ?? 'parquet';
 
   return { symbol, displayName, assetClass, currency, exchange, timeframe, source };
@@ -508,11 +519,19 @@ async function readParquetCandles(
 export async function fetchCandlesFromParquet(
   options: ParquetCandlesFetchOptions,
 ): Promise<CandleSeries> {
+  // The requested symbol/timeframe must win over footer/filename inference in
+  // every load path — a mislabeled timeframe silently corrupts cross-timeframe
+  // feed alignment downstream.
+  const metadata: ParquetCandleMetadata = { ...options.metadata };
+  if (options.symbol && !metadata.symbol) metadata.symbol = options.symbol;
+  if (options.timeframe && !metadata.timeframe) metadata.timeframe = options.timeframe;
+  const opts = { ...options, metadata };
+
   // arrayBuffer takes precedence
   if (options.arrayBuffer !== undefined) {
     return fetchFromParquetSource(
       { arrayBuffer: options.arrayBuffer },
-      options,
+      opts,
     );
   }
 
@@ -521,9 +540,9 @@ export async function fetchCandlesFromParquet(
       const fs = await import('node:fs/promises');
       const stat = await fs.stat(options.filePath);
       if (stat.isDirectory()) {
-        return fetchCandlesFromParquetDirectory(options.filePath, options, fs);
+        return fetchCandlesFromParquetDirectory(options.filePath, opts, fs);
       }
-      return fetchFromParquetSource({ filePath: options.filePath }, options);
+      return fetchFromParquetSource({ filePath: options.filePath }, opts);
     }
 
     throw new ParquetAdapterError(
@@ -689,7 +708,9 @@ async function fetchCandlesFromParquetDirectory(
 
   const selected = await discoverParquetChunkFiles(dir, options, fs);
 
-  // Load and merge
+  // Load and merge. options.metadata already carries the requested
+  // symbol/timeframe (merged in fetchCandlesFromParquet), so every chunk
+  // resolves to the declared values regardless of per-file metadata.
   const byTime = new Map<number, Candle>();
   let template: CandleSeries | null = null;
 

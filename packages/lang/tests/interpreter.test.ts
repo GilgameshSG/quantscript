@@ -537,8 +537,8 @@ describe('QuantScript Interpreter', async () => {
 
   it('mode declaration parses and executes', async () => {
     const { result } = await runScript(`
-      candles("TEST", timeframe: "1h", bars: 20);
-      mode("backtest");
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
+      mode({ type: "backtest" });
       let x = 1;
     `);
     expect(result.errors).toBe(0);
@@ -862,7 +862,7 @@ describe('QuantScript Interpreter', async () => {
   it('trade order functions reject named arguments at parse time', () => {
     const { errors } = parse(`
       mode(mode_type: "backtest", script_name: "test");
-      candles(symbol: "TEST", resolution_type: "1h", bars: 20);
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       event.onCandle((frame) => {
         trade.buy(symbol: "TEST", qty: 1);
       });
@@ -870,7 +870,7 @@ describe('QuantScript Interpreter', async () => {
     expect(errors.length).toBeGreaterThan(0);
     // Declarations keep named-arg syntax; only the trade.buy() call is rejected
     expect(errors.some(e => e.includes("Named arguments are not supported in function calls (got 'symbol:')"))).toBe(true);
-    expect(errors.some(e => e.includes("'mode_type:'") || e.includes("'resolution_type:'"))).toBe(false);
+    expect(errors.some(e => e.includes("'mode_type:'") || e.includes("'resolution:'"))).toBe(false);
   });
 
   it('chart.plot accepts object-literal options; named args are a parse error', async () => {
@@ -1475,8 +1475,8 @@ describe('candle.isConfirmed with incomplete candles', async () => {
 
   it('onNewCandle fires only for appended candles, not historical bars', async () => {
     const source = `
-      mode("backtest", "Test EA");
-      candles("TEST", timeframe: "1h", bars: 20);
+      mode({ type: "backtest", script_name: "Test EA" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       event.onNewCandle((candle) => {
         console.log("onNewCandle:" + candle.time + ":isCurrent=" + candle.isCurrent);
       });
@@ -1561,8 +1561,8 @@ describe('event.onCandle', async () => {
 
   it('fires for every row in the DataFrame', async () => {
     const { result, logs } = await runOnCandle(`
-      mode("backtest", "OnDataFrame Test");
-      candles("TEST", timeframe: "1h", bars: 10);
+      mode({ type: "backtest", script_name: "OnDataFrame Test" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 10 });
       event.onCandle((frame) => {
         console.log("row:" + candleIndex);
       });
@@ -1576,8 +1576,8 @@ describe('event.onCandle', async () => {
 
   it('receives correct column values via FrameProxy', async () => {
     const { result, logs } = await runOnCandle(`
-      mode("backtest", "OnDataFrame Columns Test");
-      candles("TEST", timeframe: "1h", bars: 5);
+      mode({ type: "backtest", script_name: "OnDataFrame Columns Test" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 5 });
       event.onCandle((frame) => {
         let close = frame.close;
         console.log("close:" + close);
@@ -1603,8 +1603,8 @@ describe('event.onCandle', async () => {
 
   it('coexists with event.onNewCandle in the same script', async () => {
     const source = `
-      mode("backtest", "Dual Events");
-      candles("TEST", timeframe: "1h", bars: 10);
+      mode({ type: "backtest", script_name: "Dual Events" });
+      candles({ symbol: "TEST", resolution: "1h", bars: 10 });
       event.onCandle((frame) => {
         console.log("dfRow:" + candleIndex);
       });
@@ -1667,7 +1667,7 @@ describe('event.onCandle', async () => {
 
   it('works in indicator mode (no trading engine required)', async () => {
     const { result, logs } = await runOnCandle(`
-      candles("TEST", timeframe: "1h", bars: 10);
+      candles({ symbol: "TEST", resolution: "1h", bars: 10 });
       event.onCandle((df) => {
         console.log("indicator-row:" + candleIndex);
       });
@@ -1909,7 +1909,7 @@ describe('event.onCandle', async () => {
     // ta.sma(close, null) → NaN for every secondary bar → "n/a" on the chart.
     const source = `
       const len = input.int(3, "SMA Length");
-      var secSma = data.loadCandles({ adapter: "testfeed", symbol: "TEST", resolution_type: "5m", callback: (c) => ta.sma(c.close, len) });
+      var secSma = data.loadCandles({ adapter: "testfeed", symbol: "TEST", resolution: "5m", callback: (c) => ta.sma(c.close, len) });
       event.onCandle((candle) => {
         chart.plot(secSma, "Sec SMA");
       });
@@ -2041,8 +2041,8 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h" });
-      var cbClose = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h", callback: (c) => c.close });
+      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h" });
+      var cbClose = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h", callback: (c) => c.close });
       event.onCandle((candle) => {
         chart.plot(feed.close, "RawClose");
         chart.plot(cbClose, "CbClose");
@@ -2078,7 +2078,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 3600, 20, i => 100 + i);
     const secSeries = makeFeedSeries('OTHER', '1h', makeIntervalBars(ALIGN_BASE, 3600, 20, i => 500 + i));
     const source = `
-      var other = data.loadCandles({ adapter: "testfeed", symbol: "OTHER", resolution_type: "1h", callback: (c) => c.close });
+      var other = data.loadCandles({ adapter: "testfeed", symbol: "OTHER", resolution: "1h", callback: (c) => c.close });
       event.onCandle((candle) => {
         chart.plot(other, "Other");
       });
@@ -2098,7 +2098,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var la = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h", lookahead: true, callback: (c) => c.close });
+      var la = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h", lookahead: true, callback: (c) => c.close });
       event.onCandle((candle) => {
         chart.plot(la, "LA");
       });
@@ -2121,7 +2121,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var nofill = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h", fill: "none", callback: (c) => c.close });
+      var nofill = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h", fill: "none", callback: (c) => c.close });
       event.onCandle((candle) => {
         chart.plot(nofill, "NoFill");
       });
@@ -2147,7 +2147,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var capped = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h", fill_limit: 3, callback: (c) => c.close });
+      var capped = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h", fill_limit: 3, callback: (c) => c.close });
       event.onCandle((candle) => {
         chart.plot(capped, "Capped");
       });
@@ -2179,7 +2179,7 @@ describe('event.onCandle', async () => {
       k => 1000 + k * 10 + (k % 2 === 0 ? 5 : -5),
     );
     const source = `
-      var h1 = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h", callback: (c) => ({ dbl: c.close * 2, up: c.close > c.open }) });
+      var h1 = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h", callback: (c) => ({ dbl: c.close * 2, up: c.close > c.open }) });
       let n = 0;
       event.onCandle((candle) => {
         n = n + 1;
@@ -2222,7 +2222,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h" });
+      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h" });
       event.onCandle((candle) => {
         chart.plot(feed.age, "Age");
       });
@@ -2251,7 +2251,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h" });
+      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h" });
       var nofill = data.align(feed, { fill: "none" });
       event.onCandle((candle) => {
         chart.plot(nofill.close, "AlignNone");
@@ -2282,7 +2282,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h" });
+      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h" });
       var capped = data.align(feed, { fill_limit: 2 });
       event.onCandle((candle) => {
         chart.plot(capped.close, "CappedAlign");
@@ -2316,7 +2316,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h" });
+      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h" });
       var la = data.align(feed, { lookahead: true });
       event.onCandle((candle) => {
         chart.plot(la.close, "AlignLA");
@@ -2345,7 +2345,7 @@ describe('event.onCandle', async () => {
     const primaryBars = makeIntervalBars(ALIGN_BASE, 300, 48, i => 100 + i * 0.01);
     const secSeries = makeFeedSeries('SEC', '1h', makeIntervalBars(ALIGN_BASE, 3600, 5, k => 1000 + k * 10));
     const source = `
-      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution_type: "1h" });
+      var feed = data.loadCandles({ adapter: "testfeed", symbol: "SEC", resolution: "1h" });
       let n = 0;
       event.onCandle((candle) => {
         n = n + 1;

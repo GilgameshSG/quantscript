@@ -16,7 +16,6 @@ import type {
   BrokerOrder,
   BrokerOrderStatusResult,
   BrokerPosition,
-  BrokerTrade,
 } from './broker/types.ts';
 import type { RiskGuardConfig, LiveConfig } from './live/types.ts';
 import type { LogLevel, LogTag } from './logger.ts';
@@ -45,14 +44,8 @@ export interface VirtualAccountLike {
   readonly freeMargin: number;
   readonly marginLevel: number;
   readonly realizedPnl: number;
-  /** Rebuild balance from fills history (cold-start recovery of realized P&L). */
-  rebuildFromFills(fills: Array<{ pnl: number; fee: number }>): void;
   /** Overlay unrealized P&L and margin from open positions (cold-start recovery). */
   syncPositions(positions: Array<{ unrealizedPnl: number; margin?: number }>): void;
-  /** Incrementally apply a new fill to the balance. */
-  recordFill(pnl: number, fee: number): void;
-  /** Apply one newly observed owned deal (pnl − fee − swap) to the running balance. */
-  applyDelta(pnl: number, fee: number, swap?: number): void;
   /** Restore the balance directly from a persisted running total (no replay). */
   setBalance(balance: number): void;
 }
@@ -84,10 +77,7 @@ export interface LiveBrokerStateSyncLike {
 
 /** Broker-native facade surface consumed by harness code (strategy-do). */
 export interface LiveBrokerBridgeLike {
-  readonly getDeploymentPositions?: (deploymentId: string) => Promise<BrokerPosition[]>;
-  readonly getDeploymentPendingOrders?: (deploymentId: string) => Promise<BrokerOrder[]>;
   readonly getOrderStatus?: (orderId: string) => Promise<BrokerOrderStatusResult | null>;
-  readonly getAccountDeals?: (from?: number, deploymentId?: string) => Promise<BrokerTrade[]>;
   getAccountId(): string;
   getAccountInfo(): Promise<BrokerAccountInfo>;
   getPositions(): Promise<BrokerPosition[]>;
@@ -139,8 +129,8 @@ export interface LiveBrokerRuntime {
   ensureLiveEngine(initialConfig: Record<string, unknown>): LiveEngineResult;
   setAllocatedCapital(amount: number, initialBalance?: number): void;
   applyScriptRiskConfig(riskConfig: Record<string, unknown> | undefined): void;
-  /** Wire strategy identity into introspection + broker-side deployment scope. */
-  setStrategyIdentity(identity: { strategyId?: string; scriptId?: string; deploymentId?: string }): void;
+  /** Wire the deployment's ownership key into introspection ownership filtering. */
+  setOwnershipKey(ownershipKey: string): void;
   /** Rebind the freshly created selectionState/tradeContext after registration. */
   rebindSelectionState(selectionState: unknown, tradeContext?: unknown): void;
 

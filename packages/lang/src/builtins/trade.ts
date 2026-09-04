@@ -178,6 +178,7 @@ export function qsAccountViewToQSValue(view: QSAccountView): QSValue {
   fields.set('leverage', qsNumber(view.leverage));
   fields.set('positions', qsNumber(view.positions));
   fields.set('marginLevel', qsNumber(view.marginLevel));
+  fields.set('credits', qsNumber(view.credits ?? 0));
   return { kind: 'object', fields };
 }
 
@@ -768,26 +769,42 @@ async function probeOrderPlacement(
   await new Promise(r => setTimeout(r, 50));
   try {
     const statusResult = await broker.getOrderStatus(opts.orderId);
+    const qsOrder = statusResult?.order ?? null;
     // Recover the wire objects — QSOrder.rawBrokerPayload IS the original
     // BrokerOrder, so enrichment emits byte-identical wire payloads.
-    const wireOrder = (statusResult?.order?.rawBrokerPayload ?? null) as BrokerOrder | null;
-    if (wireOrder?.status === 'rejected') {
-      const errorCode = wireOrder.errorCode;
-      const rejectReason = wireOrder.rejectReason;
-      const reason = (errorCode ? String(errorCode) : null) || (rejectReason ? String(rejectReason) : null) || opts.defaultRejectReason;
+    const wireOrder = (qsOrder?.rawBrokerPayload ?? null) as BrokerOrder | null;
+    // Brokers that settle in their own vocabulary name the rejection on the wire
+    // ('rejected'); a canonical gateway has already normalized it to
+    // 'rejected_by_broker' and leaves the wire spelling absent. Matching only
+    // the wire spelling reported every gateway-rejected order as a success.
+    const rejected =
+      qsOrder?.status === 'rejected_by_broker' || qsOrder?.status === 'rejected_by_risk' ||
+      wireOrder?.status === 'rejected';
+    if (qsOrder && rejected) {
+      // Canonical first: the gateway maps the dealer error (code + text) onto
+      // brokerErrors; broker-native wires only carry their numeric fields.
+      const detail = qsOrder.brokerErrors?.[0];
+      const errorCode = detail?.brokerCode != null ? Number(detail.brokerCode) : wireOrder?.errorCode;
+      const rejectReason = wireOrder?.rejectReason;
+      const errorDescription = detail?.brokerMessage ?? undefined;
+      const reason = detail?.message
+        || [errorCode, errorDescription].filter(v => v != null && v !== '').join(' ')
+        || (rejectReason != null ? String(rejectReason) : null)
+        || opts.defaultRejectReason;
       logFn?.(`[trade] ${opts.rejectPrefix} ${opts.orderId} rejected post-placement: ${reason}`, LogLevel.WARN, 'trade');
       auditSinkRef?.current?.({
         kind: 'trade.rejected',
         orderId: opts.orderId,
         symbol: opts.rejectSymbol,
-        side: wireOrder.side,
+        side: wireOrder?.side ?? qsOrder.side,
         qty: opts.rejectQty,
         orderType: opts.rejectOrderType,
-        reason: String(reason),
+        reason,
         errorCode: errorCode != null ? Number(errorCode) : undefined,
         brokerReason: rejectReason != null ? Number(rejectReason) : undefined,
+        errorDescription,
       });
-      return String(reason);
+      return reason;
     }
     // Best-effort enrichment: the probe already paid the round-trip, so hand
     // the host whatever execution detail the broker has settled on. Brokers
@@ -936,6 +953,25 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
         failPrefix: 'post-placement',
       });
       if (rejection) return errorResult('REJECTED', rejection);
+      // The placement response reported the rejection but the probe could not
+      // confirm it (Bruno's first status read can transiently 404/500, or the
+      // status is still settling). Without this the order would be returned to
+      // the strategy as a success with no audit trace of the rejection.
+      const placementStatus = result.status;
+      if (placementStatus === 'rejected' || placementStatus === 'rejected_by_broker' || placementStatus === 'rejected_by_risk') {
+        const reason = `Broker reported ${placementStatus}`;
+        emitTradeRejected({
+          side: req.side,
+          qty: req.qty,
+          symbol: req.symbol,
+          orderType: req.type,
+          reason,
+          auditOrderId: result.orderId,
+          runLogger: runLoggerRef?.current,
+          auditSinkRef,
+        });
+        return errorResult('REJECTED', reason);
+      }
     }
 
     logFn?.(`[trade] order ${result.orderId} (${req.type}) placed`, LogLevel.DEBUG, 'trade');

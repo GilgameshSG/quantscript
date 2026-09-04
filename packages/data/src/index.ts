@@ -86,6 +86,11 @@ export {
   alignIntrabarFromStream,
 } from './utils/candle-utils.ts';
 export { fetchCandlesChunked, type ChunkedFetchOptions } from './utils/candle-fetch-chunked.ts';
+export {
+  fetchCandlesBackfill,
+  DEFAULT_BACKFILL_MAX_BARS,
+  type BackfillFetchOptions,
+} from './utils/candle-fetch-backfill.ts';
 
 // ── CSV Candles Adapter ─────────────────────────────────────────────────────────
 export {

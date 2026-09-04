@@ -11,6 +11,7 @@
 // - Register feeds into the interpreter with alignment options
 
 import type { CandleAdapter, FileAdapter } from '@quantscript/data';
+import { parseTimeframeToSeconds, fetchCandlesBackfill } from '@quantscript/data';
 import type { QuantScriptInterpreter } from './interpreter.ts';
 import type { Candle, CandleSeries } from './types.ts';
 import type { DataLoadCall } from './ast.ts';
@@ -170,19 +171,33 @@ export class SecondaryFeedManager {
       }
 
       const bars = req.bars ?? 200;
-      const secs = TIMEFRAME_SECONDS[req.timeframe] ?? 3600;
+      // Loud failure on unknown timeframe — a wrong bar duration would fetch
+      // a silently wrong date range (TIMEFRAME_SECONDS ?? 3600 used to mask this).
+      const secs = parseTimeframeToSeconds(req.timeframe);
       const to = req.to ?? Math.floor(Date.now() / 1000);
+      // Bar count given WITHOUT a cut-off start date → the count is a hard
+      // contract: page the provider backward until it yields exactly N bars
+      // (capped at 10,000), instead of guessing a wall-clock window.
+      const backfill = req.from === undefined;
       const from = req.from ?? (to - (bars * secs));
 
       try {
         log(`Fetching secondary feed '${req.varName}': ${req.symbol} (${req.timeframe}) from ${adapter.name}...`, LogLevel.INFO, 'status');
-        const series = await adapter.fetchCandles({
-          symbol: req.symbol,
-          timeframe: req.timeframe,
-          range: { from, to },
-          limit: bars,
-          log,
-        });
+        const series = backfill
+          ? await fetchCandlesBackfill(adapter, {
+              symbol: req.symbol,
+              timeframe: req.timeframe,
+              bars,
+              to,
+              log,
+            })
+          : await adapter.fetchCandles({
+              symbol: req.symbol,
+              timeframe: req.timeframe,
+              range: { from, to },
+              limit: bars,
+              log,
+            });
 
         // Capture forming bar for trade.formingCandle() introspection BEFORE stripping
         if (captureFormingBars) {
@@ -195,7 +210,7 @@ export class SecondaryFeedManager {
         // Strip forming bar — most runtimes operate exclusively on confirmed bars
         series.candles = series.candles.filter(c => c.incomplete !== true);
 
-        if (series.candles.length > bars) {
+        if (!backfill && series.candles.length > bars) {
           series.candles = series.candles.slice(series.candles.length - bars);
         }
         fetchedSeries.set(key, series);
@@ -245,7 +260,9 @@ export class SecondaryFeedManager {
       if (!feedSeries || feedSeries.candles.length === 0) continue;
 
       const lastCandleTime = feedSeries.candles[feedSeries.candles.length - 1].time;
-      const secs = TIMEFRAME_SECONDS[dlc.timeframe] ?? 3600;
+      // File feeds (CSV) may declare no timeframe — the loaded series carries
+      // the resolved one. Loud failure if neither is usable.
+      const secs = parseTimeframeToSeconds(dlc.timeframe || feedSeries.timeframe);
       const now = Math.floor(Date.now() / 1000);
 
       // Only refresh if enough time has passed for at least one new bar

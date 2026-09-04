@@ -169,7 +169,7 @@ export interface ReturnStatement {
   value?: Expr;
 }
 
-/** Mode declaration: mode("backtest", execution_strategy: "bar-match-hedging"); */
+/** Mode declaration: mode({ type: "backtest" }); */
 export interface ModeDeclaration {
   type: 'ModeDeclaration';
   args: CallArg[];

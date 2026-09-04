@@ -38,17 +38,13 @@ export interface JsonlSinkOptions {
 // ── Node fs Resolution ───────────────────────────────────────────────────────
 
 /**
- * Resolve the Node `fs` module in a way that works in both ESM and CJS.
- *
- * `process.getBuiltinModule('node:fs')` (Node >= 22.3) is the primary path —
- * it is synchronous, ESM-safe, and invisible to bundlers. Older CJS Node
- * falls back to indirect-eval require. Returns null outside Node (browser).
+ * Resolve the Node `fs` module using `process.getBuiltinModule` (Node ≥ 22.3).
+ * Returns null outside Node (browser/playground).
  */
 function resolveNodeFs(): typeof import('fs') | null {
   const isNode = typeof process !== 'undefined' && process.versions?.node != null;
   if (!isNode) return null;
 
-  // Primary: Node >= 22.3, works in ESM and CJS.
   try {
     const getBuiltin = (process as unknown as {
       getBuiltinModule?: (id: string) => unknown;
@@ -58,16 +54,10 @@ function resolveNodeFs(): typeof import('fs') | null {
       if (fs) return fs as typeof import('fs');
     }
   } catch {
-    // fall through to legacy path
+    // fall through
   }
 
-  // Legacy fallback: indirect-eval require (CJS contexts on older Node).
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return (0, eval)('require')('fs') as typeof import('fs');
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 // ── Filename Generation ──────────────────────────────────────────────────────

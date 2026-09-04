@@ -66,6 +66,7 @@ export {
   QuantScriptParseError,
   QuantScriptRuntimeError,
   QuantScriptFailClosedError,
+  QuantScriptTransientError,
   QuantScriptAbortError,
   BreakSignal,
   ContinueSignal,
@@ -126,14 +127,25 @@ export { DataFrame, FrameProxy, timeframeToSeconds } from './dataframe.ts';
 
 // ── Candle Utilities ──────────────────────────────────────────────────────────
 // Re-exported from @quantscript/data for backward compatibility.
-export { parseTimeframeToSeconds, markLatestCandleIncomplete } from '@quantscript/data';
+export {
+  parseTimeframeToSeconds,
+  markLatestCandleIncomplete,
+  fetchCandlesBackfill,
+  DEFAULT_BACKFILL_MAX_BARS,
+  type BackfillFetchOptions,
+} from '@quantscript/data';
 
 // ── Secondary Feeds (data.loadCandles) ───────────────────────────────────────
+// matchSecondaryIndices/buildFillMask are the pure closed-bar visibility rule,
+// exported so standalone hosts (e.g. generated .mjs backtests) align feeds with
+// exactly the rule the interpreter uses rather than reimplementing it.
 export {
   FeedAccessor,
   DEFAULT_FEED_ALIGN_OPTIONS,
   normalizeFeedOptions,
   derivePrimaryTfSeconds,
+  matchSecondaryIndices,
+  buildFillMask,
   type FeedAlignOptions,
 } from './feed-accessor.ts';
 export { SecondaryEvaluator, type AlignedSecurityResult } from './secondary-evaluator.ts';
@@ -323,6 +335,16 @@ export {
   extractRiskConfig,
   extractModeConfig,
   extractSimEngineConfigFromBrokerDecl,
+  // Plain-record variants: a host holding a JavaScript object — a .mjs port
+  // running the strategy's own declaration — reuses the interpreter's field rules.
+  applyDeclAliases,
+  dataConfigFromFields,
+  brokerConfigFromFields,
+  simEngineConfigFromFields,
+  simEngineConfigFromObject,
+  CANDLES_DECL_KEYS,
+  BROKER_DECL_KEYS,
+  BROKER_CONFIG_KEYS,
   mergeDataConfigs,
   extractDataLoadCalls,
   extractTicksConfig,
@@ -512,6 +534,7 @@ export {
   computeRiskMetrics,
   computeBarsPerYear,
   computeBenchmarkMetrics,
+  computeDailyDealCounts,
 } from '@quantscript/analytics';
 export type {
   PerformanceInput,
@@ -520,4 +543,5 @@ export type {
   TradeMetrics,
   RiskMetrics,
   BenchmarkMetrics,
+  DailyDealCounts,
 } from '@quantscript/analytics';
