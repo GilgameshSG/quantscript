@@ -22,6 +22,20 @@ const BOLD = '\x1b[1m';
 
 const PLOT_PALETTE = [YELLOW, MAGENTA, CYAN, GREEN, BLUE, BRIGHT_RED, '\x1b[96m', '\x1b[93m'];
 
+/**
+ * The terminal size source: `process.stdout` when there is one.
+ *
+ * The language barrel exports this renderer, so it is also in the playground's
+ * browser bundle, where no terminal stream exists. Turbopack reported the direct
+ * reads as "A Node.js API is used (process.stdout) which is not supported in the
+ * Edge Runtime". Reading `process` through globalThis once keeps the behaviour
+ * identical under Node and simply falls back to the default width/height
+ * everywhere else.
+ */
+function terminalStream(): { columns?: number; rows?: number } | undefined {
+  return (globalThis as { process?: { stdout?: { columns?: number; rows?: number } } }).process?.stdout;
+}
+
 const NAMED_COLORS: Record<string, string> = {
   red: RED, green: GREEN, yellow: YELLOW, blue: BLUE,
   magenta: MAGENTA, cyan: CYAN, white: '\x1b[37m', gray: GRAY, grey: GRAY,
@@ -539,10 +553,10 @@ export class AsciiRenderer implements Renderer {
   // ── Terminal Sizing ─────────────────────────────────────────────────────────
 
   private getTerminalWidth(): number {
-    return Math.max(40, (process.stdout as any).columns || 80);
+    return Math.max(40, terminalStream()?.columns || 80);
   }
 
   private getTerminalHeight(): number {
-    return Math.max(12, (process.stdout as any).rows || 24);
+    return Math.max(12, terminalStream()?.rows || 24);
   }
 }

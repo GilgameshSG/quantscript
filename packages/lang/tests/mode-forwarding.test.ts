@@ -49,9 +49,9 @@ async function getEngine(source: string) {
 describe('broker("sim") params forwarding to SimEngine', async () => {
   it('forwards execution_strategy: bar-match-netting', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "bar-match-netting" });
+      broker({ adapter: "sim", config: { execution_strategy: "bar-match-netting" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine).toBeDefined();
@@ -61,9 +61,9 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('forwards execution_strategy: bar-match-hedging', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "bar-match-hedging" });
+      broker({ adapter: "sim", config: { execution_strategy: "bar-match-hedging" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine.strategy.position.constructor.name).toBe('HedgingPosition');
@@ -71,9 +71,9 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('forwards execution_strategy: crypto-spot', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "crypto-spot" });
+      broker({ adapter: "sim", config: { execution_strategy: "crypto-spot" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine.strategy.position.constructor.name).toBe('NettingPosition');
@@ -84,9 +84,9 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('forwards execution_strategy: crypto-futures', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "crypto-futures" });
+      broker({ adapter: "sim", config: { execution_strategy: "crypto-futures" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine.strategy.position.constructor.name).toBe('IsolatedMarginPosition');
@@ -97,9 +97,9 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('forwards fill_model axis override', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "bar-match-hedging", fill_model: "bar-close" });
+      broker({ adapter: "sim", config: { execution_strategy: "bar-match-hedging", fill_model: "bar-close" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine.strategy.fill.constructor.name).toBe('BarCloseFill');
@@ -108,9 +108,9 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('forwards fee_model axis override', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "bar-match-hedging", fee_model: "per-lot" });
+      broker({ adapter: "sim", config: { execution_strategy: "bar-match-hedging", fee_model: "per-lot" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine.strategy.fee.constructor.name).toBe('PerLotFee');
@@ -118,9 +118,9 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('forwards margin_model axis override', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "bar-match-hedging", margin_model: "simple" });
+      broker({ adapter: "sim", config: { execution_strategy: "bar-match-hedging", margin_model: "simple" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine.strategy.margin.constructor.name).toBe('SimpleMargin');
@@ -128,9 +128,9 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('forwards multiple axis overrides simultaneously', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
-      broker(adapter: "sim", config: { execution_strategy: "bar-match-netting", fill_model: "bar-close", fee_model: "per-lot", margin_model: "simple" });
+      broker({ adapter: "sim", config: { execution_strategy: "bar-match-netting", fill_model: "bar-close", fee_model: "per-lot", margin_model: "simple" } });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
     expect(engine.strategy.position.constructor.name).toBe('NettingPosition');
@@ -141,7 +141,7 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
 
   it('defaults to bar-match-hedging when no execution_strategy', async () => {
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       trade.buy({ symbol: "TEST", qty: 1 });
     `);
@@ -153,7 +153,7 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
     // Note: risk.* member calls sit inside a handler because a top-level `risk`
     // token is claimed by the risk(...) declaration grammar.
     const engine = await getEngine(`
-      mode(mode_type: 'backtest', script_name: 'test');
+      mode({ mode_type: 'backtest', script_name: 'test' });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       event.onCandle((frame) => {
         risk.portfolio.maxDrawdown(10, "percent_of_equity");

@@ -13,9 +13,40 @@ import type {
   BrokerCapabilities,
   QSOrderRequest, QSOrder, QSFill, QSPosition, QSAccountView, QSSymbolInfoView,
   QSTradeResult, QSCancelOrderParams, QSModifyOrderParams, QSModifyPositionParams,
-  QSClosePositionParams, QSOrderStatusResult,
+  QSClosePositionParams, QSOrderStatusResult, QSStateSnapshot,
 } from '@quantscript/sim-broker';
 import type { BrokerCredentials, BrokerConnectionInfo } from './types.ts';
+
+/**
+ * Cost hint for an account read. `closedPnl` (lifetime realized P&L for the
+ * whole trading account) is not a field every broker returns natively: MT5
+ * carries it in its account info, while Bruno reconstructs it by summing the
+ * account's entire OUT-deal history.
+ *
+ * `includeClosedPnl: false` says the caller will not read that field — because
+ * a virtual-account overlay is going to replace it with the deployment's own
+ * figure — so a gateway that can serve the rest of the view more cheaply should.
+ * A gateway where the value arrives free may keep returning it; the flag permits
+ * a saving, it does not assert an absence.
+ */
+export interface LiveWireAccountReadOptions {
+  includeClosedPnl?: boolean;
+}
+
+/**
+ * Parameters for a combined state snapshot read (B1). Kept structurally
+ * identical to live-brokers' StateSnapshotParams — declared here because the
+ * LiveWire contract lives in lang and cannot import upward from live-brokers.
+ */
+export interface LiveWireStateSnapshotParams {
+  deploymentId?: string;
+  /** Deals window start, Unix seconds. */
+  from?: number;
+  /** Symbols to include live quotes for; omit to skip the quotes fetch. */
+  symbols?: string[];
+  /** See LiveWireAccountReadOptions — applies to the snapshot's account view. */
+  includeClosedPnl?: boolean;
+}
 
 /**
  * Outcome of an order dispatch through the wire: the canonical result plus
@@ -64,15 +95,32 @@ export interface LiveWire {
   fetchPositions(deploymentId?: string): Promise<QSPosition[]>;
   /** Fetch pending/working orders, optionally deployment-scoped server-side. */
   fetchOrders(deploymentId?: string): Promise<QSOrder[]>;
-  /** Fetch the account snapshot. Null when unavailable. */
-  fetchAccount(): Promise<QSAccountView | null>;
+  /** Fetch the account snapshot. Null when unavailable. Pass
+   *  `{ includeClosedPnl: false }` when the caller will not read the broker-wide
+   *  lifetime realized P&L — see LiveWireAccountReadOptions for why that saves a
+   *  full deal-history scan on Bruno. */
+  fetchAccount(opts?: LiveWireAccountReadOptions): Promise<QSAccountView | null>;
   /** Fetch account-level deals (fills) after `from` (Unix seconds) — used by
    *  deal reconciliation to catch broker-initiated closures. `deploymentId`
    *  optionally scopes to one deployment server-side (ownership key); wires
-   *  without metadata support ignore it. */
-  fetchDeals(from?: number, deploymentId?: string): Promise<QSFill[]>;
+   *  without metadata support ignore it. `afterDealId` is a lower bound on the
+   *  BROKER deal ticket (the id space QSFill.id carries), honoured only by wires
+   *  that scope deals in SQL — see VirtualAccountReader.getFills, which throws if
+   *  a client-scoped protocol is asked to use it. */
+  fetchDeals(from?: number, deploymentId?: string, afterDealId?: number): Promise<QSFill[]>;
   /** Fetch trading rules/metadata for one symbol. Null when unknown. */
   fetchSymbolInfo(symbol: string): Promise<QSSymbolInfoView | null>;
+
+  /**
+   * Combined state snapshot (B1) — account + positions + orders (+ deals and,
+   * when requested, quotes) in one round trip. Optional: only wires whose
+   * gateway advertises capabilities().combinedStateSnapshot implement it. Resolves
+   * null when unsupported so the caller falls back to the individual reads.
+   */
+  fetchState?(params: LiveWireStateSnapshotParams): Promise<QSStateSnapshot | null>;
+
+  /** True when this wire supports fetchState() (capability + transport present). */
+  readonly supportsStateSnapshot?: boolean;
 
   // ── Capabilities & lifecycle ───────────────────────────────────────────────
 

@@ -149,7 +149,28 @@ export {
   type FeedAlignOptions,
 } from './feed-accessor.ts';
 export { SecondaryEvaluator, type AlignedSecurityResult } from './secondary-evaluator.ts';
-export { SecondaryFeedManager, TIMEFRAME_SECONDS, type SecondaryFeedManagerDeps, type LoadSecondaryFeedsOptions, type RefreshSecondaryFeedsOptions } from './secondary-feed-manager.ts';
+export { SecondaryFeedManager, type SecondaryFeedManagerDeps, type LoadSecondaryFeedsOptions, type RefreshSecondaryFeedsOptions } from './secondary-feed-manager.ts';
+
+// ── data.request() — dataset reads & host transport ──────────────────────────
+export {
+  DATA_REQUEST_DATASETS,
+  DataRequestResponseError,
+  type DataRequestDataset,
+  type DataRequestSpec,
+  type DataRequestSample,
+  type DataRequestMeta,
+  type DataRequestTransport,
+} from './data-request.ts';
+export {
+  DataRequestManager,
+  MAX_DATA_REQUESTS_PER_CYCLE,
+  DATA_REQUEST_TIMEOUT_MS,
+  type DataRequestManagerDeps,
+} from './data-request-manager.ts';
+export {
+  createPlatformDataRequestTransport,
+  type PlatformDataRequestOptions,
+} from './data-request-platform.ts';
 
 // ── Interpreter ─────────────────────────────────────────────────────────────
 export {
@@ -273,6 +294,8 @@ export type {
   QSTradingHours,
   BrokerCapabilities,
   QSBrokerError,
+  QSQuoteEntry,
+  QSStateSnapshot,
 } from './trading/canonical-types.ts';
 export { validateQSOrderRequest } from './trading/canonical-types.ts';
 export type {
@@ -300,7 +323,7 @@ export {
 } from './trading/canonical-mappers.ts';
 
 // ── Live Wire Abstraction ───────────────────────────────────────────────────────
-export type { LiveWire, LiveWireDispatchResult } from './broker/live-wire.ts';
+export type { LiveWire, LiveWireDispatchResult, LiveWireAccountReadOptions, LiveWireStateSnapshotParams } from './broker/live-wire.ts';
 
 // ── Live Trading (types only — implementations live in @quantscript/live-brokers) ─
 export {
@@ -533,6 +556,7 @@ export {
   computeTradeMetrics,
   computeRiskMetrics,
   computeBarsPerYear,
+  measureBarsPerYear,
   computeBenchmarkMetrics,
   computeDailyDealCounts,
 } from '@quantscript/analytics';
@@ -544,4 +568,5 @@ export type {
   RiskMetrics,
   BenchmarkMetrics,
   DailyDealCounts,
+  EquityCurveBasis,
 } from '@quantscript/analytics';

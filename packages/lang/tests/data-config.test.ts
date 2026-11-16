@@ -205,7 +205,7 @@ describe('extractTicksConfig', () => {
   });
 
   it('extracts single symbol from string named arg', () => {
-    const source = `ticks(symbol: "BTCUSD", adapter: "demotrader.net");`;
+    const source = `ticks({ symbol: "BTCUSD", adapter: "demotrader.net" });`;
     const { ast } = parse(source);
     const config = extractTicksConfig(ast!.ticksDecls);
     expect(config).toBeDefined();
@@ -214,7 +214,7 @@ describe('extractTicksConfig', () => {
   });
 
   it('extracts multiple symbols from array named arg', () => {
-    const source = `ticks(symbols: ["BTCUSD", "ETHUSD", "XAUUSD"], adapter: "demotrader.net");`;
+    const source = `ticks({ symbols: ["BTCUSD", "ETHUSD", "XAUUSD"], adapter: "demotrader.net" });`;
     const { ast } = parse(source);
     const config = extractTicksConfig(ast!.ticksDecls);
     expect(config).toBeDefined();
@@ -223,14 +223,14 @@ describe('extractTicksConfig', () => {
   });
 
   it('returns undefined when adapter is missing', () => {
-    const source = `ticks(symbol: "BTCUSD");`;
+    const source = `ticks({ symbol: "BTCUSD" });`;
     const { ast } = parse(source);
     const config = extractTicksConfig(ast!.ticksDecls);
     expect(config).toBeUndefined();
   });
 
   it('returns undefined when symbols are missing', () => {
-    const source = `ticks(adapter: "demotrader.net");`;
+    const source = `ticks({ adapter: "demotrader.net" });`;
     const { ast } = parse(source);
     const config = extractTicksConfig(ast!.ticksDecls);
     expect(config).toBeUndefined();
@@ -238,8 +238,8 @@ describe('extractTicksConfig', () => {
 
   it('uses first ticks() when multiple exist', () => {
     const source = `
-      ticks(symbol: "BTCUSD", adapter: "demotrader.net");
-      ticks(symbol: "ETHUSD", adapter: "demotrader.net");
+      ticks({ symbol: "BTCUSD", adapter: "demotrader.net" });
+      ticks({ symbol: "ETHUSD", adapter: "demotrader.net" });
     `;
     const { ast } = parse(source);
     const config = extractTicksConfig(ast!.ticksDecls);
@@ -250,7 +250,7 @@ describe('extractTicksConfig', () => {
   it('works alongside candles() declarations', () => {
     const source = `
       candles({ symbol: "BTCUSD", resolution: "5m", bars: 200, adapter: "demotrader.net" });
-      ticks(symbols: ["BTCUSD", "ETHUSD"], adapter: "demotrader.net");
+      ticks({ symbols: ["BTCUSD", "ETHUSD"], adapter: "demotrader.net" });
     `;
     const { ast } = parse(source);
     const dataConfig = extractDataConfig(ast!.candlesDecls);

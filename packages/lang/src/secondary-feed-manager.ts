@@ -29,12 +29,6 @@ function resolveFilePath(base: string, file: string): string {
   return `${base}/${file}`;
 }
 
-/** Timeframe string to seconds mapping. */
-export const TIMEFRAME_SECONDS: Record<string, number> = {
-  '1m': 60, '5m': 300, '15m': 900, '30m': 1800,
-  '1h': 3600, '4h': 14400, '1D': 86400,
-};
-
 /** Dependencies for SecondaryFeedManager. */
 export interface SecondaryFeedManagerDeps {
   interpreter: QuantScriptInterpreter;

@@ -52,7 +52,7 @@ export {
 } from '../trading/canonical-mappers.ts';
 
 // Live wire abstraction (transport between LiveBrokerAdapter and the broker)
-export type { LiveWire, LiveWireDispatchResult } from './live-wire.ts';
+export type { LiveWire, LiveWireDispatchResult, LiveWireAccountReadOptions, LiveWireStateSnapshotParams } from './live-wire.ts';
 
 // Types
 export type { BrokerFactoryOptions } from './factory.ts';

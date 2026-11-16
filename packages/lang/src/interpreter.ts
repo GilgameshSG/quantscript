@@ -43,6 +43,8 @@ import {
   type FeedAlignOptions,
 } from './feed-accessor.ts';
 import { SecondaryEvaluator, type AlignedSecurityResult } from './secondary-evaluator.ts';
+import { DataRequestManager } from './data-request-manager.ts';
+import type { DataRequestTransport } from './data-request.ts';
 import { LANGUAGE_SPEC_VERSION, COMPILER_VERSION } from './version.ts';
 import type { ScriptMetadata, SerializableInputDefinition, SerializableLogEntry } from './renderers/types.ts';
 import { createFrameModel, type FrameModel } from './frame-model.ts';
@@ -138,6 +140,24 @@ export class QuantScriptInterpreter {
   // rebuildFeedAccessors() prunes derived accessors at the start of a setup cycle.
   private _alignedFeedCounter = 0;
 
+  // Host-injected network layer for data.request(). Undefined means this runtime
+  // cannot serve it (the playground, for instance, must never hold the credential).
+  private dataRequestTransport?: DataRequestTransport;
+
+  // data.request() results resolved for the current cycle, keyed by variable name.
+  // Filled by ensureDataRequests() at each execution, or earlier by a host that
+  // prefetches through requestDataRequests(); bound into the global environment
+  // outside the bar loop, which is what keeps it one fetch per cycle rather than
+  // one per replayed bar.
+  private _dataRequestResults: Map<string, QSValue> = new Map();
+
+  // A host prefetched results and the upcoming execution has not consumed them yet.
+  // Signalled by a flag rather than by AST identity: a host parses once for itself
+  // (to read declarations before it builds the interpreter) and the interpreter
+  // parses again internally for execution, so the two ScriptRoot objects never
+  // match — keying on identity would silently double every fetch.
+  private _dataRequestPending = false;
+
   // Statement execution and expression evaluation (extracted to evaluator.ts)
   private evaluator!: StatementExprEvaluator;
 
@@ -232,6 +252,11 @@ export class QuantScriptInterpreter {
 
     // Register data.align() / data.age() builtins (explicit alignment & staleness)
     this.registerDataAlignBuiltins();
+
+    // Register the data.request() resolver. Lifted declarations are bound during
+    // the setup phase; this exists so an un-lifted call fails loudly instead of
+    // resolving to a silent null.
+    this.registerDataRequestBuiltin();
 
     // Callback result storage: aligned Series per variable name (for data.loadCandles with callback)
     this._securityResults = new Map();
@@ -1069,6 +1094,7 @@ export class QuantScriptInterpreter {
     // would otherwise keep re-defining dead variable names into the next
     // script's globalEnv, clobbering any same-named variables it declares.
     this._securityResults.clear();
+    this.clearDataRequests();
     // Destroy the trading engine so ensureTradingEngine() recreates it
     // fresh on next execution — prevents accumulated trades/equity from
     // leaking into subsequent runs.
@@ -1101,6 +1127,7 @@ export class QuantScriptInterpreter {
     // Callback results are rebuilt by processCallbackLoads() on the next setup
     // cycle (input overrides may have changed the values they close over).
     this._securityResults.clear();
+    this.clearDataRequests();
     // Destroy the trading engine entirely so ensureTradingEngine() recreates
     // it fresh on next execution. This guarantees clean trading state (no
     // accumulated trades/equity from previous runs) and re-registers all
@@ -1629,6 +1656,19 @@ export class QuantScriptInterpreter {
         }
       }
     }
+
+    // Resolve and bind data.request() results for this cycle. The parser lifted
+    // those declarations out of the body, so this is the only place their variables
+    // come into existence — and why one request costs one fetch per cycle rather
+    // than one per replayed bar: executeWithDataFrame() is the cycle boundary, the
+    // bar loop lives inside it.
+    //
+    // Runs on warm cycles too, so a long-lived interpreter (the CLI's poll loop)
+    // does not gate on a sample from its very first cycle forever. Within one
+    // execution the AST-identity guard means a host that already prefetched is not
+    // charged a second round trip.
+    await this.ensureDataRequests(ast);
+    this.bindDataRequestVars(ast, isSetup);
 
     // Ensure trade engine is ready (lazy init for strategy scripts, released for indicators).
     // Idempotent — safe to call on every cycle.
@@ -2680,6 +2720,148 @@ export class QuantScriptInterpreter {
   }
 
   /**
+   * Register the data.request() resolver.
+   *
+   * A well-formed declaration never reaches this function: the parser lifts
+   * `var x = data.request({...})` out of the body and bindDataRequestVars() gives
+   * it its value. What survives to here is a call written where it cannot be
+   * hoisted — inside event.onCandle, inside a function, or with non-literal
+   * arguments. That must be an error naming the reason, not a null: in the live DO
+   * the bar loop replays from bar 0 every cycle, so a per-bar call would issue
+   * hundreds of HTTP requests per cycle against a per-minute vendor budget.
+   */
+  private registerDataRequestBuiltin(): void {
+    const requestFn: QSCallable = (args) => {
+      const arg0 = args[0] ? resolveValue(args[0]) : undefined;
+      const dataset = arg0 && arg0.kind === 'object' ? arg0.fields.get('dataset') : undefined;
+      const label = dataset && dataset.kind === 'string' ? dataset.value : '?';
+      throw new QuantScriptRuntimeError(
+        `data.request() must be called at top level with a literal argument, e.g. ` +
+        `var cv = data.request({ dataset: "${label}", symbol: "ETHUSD" }). ` +
+        `A per-bar call would fire once per replayed bar on every execution cycle ` +
+        `(the live runtime replays its window from bar 0), which multiplies one ` +
+        `decision into hundreds of requests. Lift the declaration to the top level ` +
+        `and read the variable inside the handler.`
+      );
+    };
+
+    this.globalEnv.define('data.request', { kind: 'function', fn: requestFn }, 'const');
+  }
+
+  /**
+   * Inject the host's network layer for data.request().
+   *
+   * Kept separate from the fetch so the credential never passes through script
+   * space: a strategy names a dataset and an instrument, and the host decides
+   * where that is served and with what secret. Passing undefined withdraws the
+   * capability (playground), which surfaces as an explicit refusal.
+   */
+  setDataRequestTransport(transport: DataRequestTransport | undefined): void {
+    this.dataRequestTransport = transport;
+  }
+
+  /**
+   * Resolve every data.request() declaration for one execution cycle.
+   *
+   * Public and host-driven, exactly like registerFeed(): a host that wants the
+   * fetch to land at a chosen point (the DO does, before it touches the broker)
+   * calls this with the AST. The next execution consumes those results instead of
+   * issuing the same requests again.
+   */
+  async requestDataRequests(ast: AST.ScriptRoot): Promise<void> {
+    const calls = ast.dataRequestCalls ?? [];
+    if (calls.length === 0) {
+      this.clearDataRequests();
+      return;
+    }
+
+    const manager = new DataRequestManager({
+      log: this.logFn,
+      transport: this.dataRequestTransport,
+    });
+    const resolved = await manager.resolveAll(calls);
+    this._dataRequestResults = resolved;
+    this._dataRequestPending = true;
+    this.logFn(
+      `[data.request] Resolved ${resolved.size} request(s) for this cycle`,
+      LogLevel.DEBUG,
+    );
+
+    // Bind immediately as well: a host may execute with its own AST object, or
+    // read the variables through a path that never reaches the setup block.
+    this.bindDataRequestVars(ast, true);
+  }
+
+  /**
+   * Resolve the cycle's dataset reads unless a prefetch is already waiting.
+   *
+   * Called from every execution, so a host that never thought about
+   * data.request() still gets correct values, and one that prefetched is not
+   * charged a second round trip.
+   */
+  private async ensureDataRequests(ast: AST.ScriptRoot): Promise<void> {
+    if ((ast.dataRequestCalls ?? []).length === 0) return;
+    if (this._dataRequestPending && this._dataRequestResults.size > 0) {
+      this._dataRequestPending = false;
+      return;
+    }
+    await this.requestDataRequests(ast);
+  }
+
+  /**
+   * Drop cached data.request() results and any unconsumed prefetch.
+   *
+   * A long-running host (the CLI's poll loop) calls this between cycles. Without
+   * it nothing changes — each execution already re-resolves once the prefetched
+   * batch is consumed — but it makes the intent explicit and prevents a stranded
+   * prefetch being mistaken for this cycle's answer.
+   */
+  invalidateDataRequests(): void {
+    this.clearDataRequests();
+  }
+
+  /** Withdraw the cache and the pending-prefetch flag together. */
+  private clearDataRequests(): void {
+    this._dataRequestResults.clear();
+    this._dataRequestPending = false;
+  }
+
+  /**
+   * Define the lifted data.request() variables from the resolved cache.
+   *
+   * Refuses rather than binding null when nothing was resolved: a strategy that
+   * gates on a signal it never received must stop the cycle, not trade the way it
+   * would have with the gate absent. Fail-closed so no catch site steps over it.
+   */
+  private bindDataRequestVars(ast: AST.ScriptRoot, isSetup: boolean): void {
+    const calls = ast.dataRequestCalls ?? [];
+    if (calls.length === 0) return;
+
+    if (this._dataRequestResults.size === 0) {
+      // Warm cycle: the setup pass already defined these names and the script body
+      // was skipped, so the existing bindings stand. Nothing new to resolve.
+      if (!isSetup) return;
+      throw new QuantScriptFailClosedError(
+        `data.request() was declared ${calls.length} time(s) but no request was resolved for this ` +
+        `cycle. The host must call interpreter.requestDataRequests(ast) before execution. ` +
+        `Refusing to run the strategy without its dataset input.`
+      );
+    }
+
+    for (const call of calls) {
+      const value = this._dataRequestResults.get(call.varName);
+      if (value) {
+        this.globalEnv.define(call.varName, value, 'const');
+      } else {
+        throw new QuantScriptFailClosedError(
+          `data.request() variable '${call.varName}' has no resolved value for this cycle. ` +
+          `Refusing to run the strategy without its dataset input.`
+        );
+      }
+    }
+  }
+
+  /**
    * Prepend historical candles and auto-execute if code is cached
    * and autoExecute is enabled.
    * Always triggers a full re-execution since prepend shifts all indices.
@@ -2745,6 +2927,10 @@ export class QuantScriptInterpreter {
     // New AST → new data.loadCandles() declarations; stale callback results
     // from the previous script must not leak into the next execution.
     this._securityResults.clear();
+    // Same reasoning for data.request(): a resolved sample belongs to the request
+    // that produced it. Carrying one into a re-deployed script would let a changed
+    // projection read the previous cycle's values.
+    this.clearDataRequests();
 
     const { ast, errors, warnings } = parse(code);
     for (const warn of warnings) {

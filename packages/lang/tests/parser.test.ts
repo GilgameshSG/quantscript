@@ -304,31 +304,27 @@ describe('QuantScript Parser', () => {
 
   // ── ticks() declaration tests ────────────────────────────────────────────
 
-  it('parses ticks() with single symbol and provider', () => {
-    const source = `ticks("BTCUSD", provider: "demotrader.net");`;
+  it('parses ticks() with single symbol and adapter', () => {
+    const source = `ticks({ symbol: "BTCUSD", adapter: "demotrader.net" });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     expect(ast!.ticksDecls).toHaveLength(1);
     const d = ast!.ticksDecls[0];
     expect(d.type).toBe('TicksDeclaration');
-    const posArgs = d.args.filter(a => a.type === 'PositionalArg');
-    expect(posArgs).toHaveLength(1);
-    expect(posArgs[0].value.type).toBe('Literal');
-    if (posArgs[0].value.type === 'Literal') expect(posArgs[0].value.value).toBe('BTCUSD');
-    const namedArgs = d.args.filter(a => a.type === 'NamedArg');
-    expect(namedArgs).toHaveLength(1);
-    expect(namedArgs[0].name).toBe('provider');
+    const obj = (d.args[0] as any).value;
+    expect(obj.type).toBe('ObjectLiteral');
+    expect(obj.properties.map((p: any) => p.key)).toEqual(['symbol', 'adapter']);
   });
 
   it('parses ticks() with array of symbols', () => {
-    const source = `ticks(["BTCUSD", "ETHUSD", "XAUUSD"], provider: "demotrader.net");`;
+    const source = `ticks({ symbols: ["BTCUSD", "ETHUSD", "XAUUSD"], adapter: "demotrader.net" });`;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     expect(ast!.ticksDecls).toHaveLength(1);
-    const d = ast!.ticksDecls[0];
-    const posArgs = d.args.filter(a => a.type === 'PositionalArg');
-    expect(posArgs).toHaveLength(1);
-    expect(posArgs[0].value.type).toBe('ArrayLiteral');
+    const obj = (ast!.ticksDecls[0].args[0] as any).value;
+    const symbols = obj.properties.find((p: any) => p.key === 'symbols');
+    expect(symbols.value.type).toBe('ArrayLiteral');
+    expect(symbols.value.elements).toHaveLength(3);
   });
 
   it('parses ticks() alongside candles()', () => {
@@ -345,11 +341,18 @@ describe('QuantScript Parser', () => {
   it('parses ticks() after mode declaration', () => {
     const source = `
       mode({ type: "forwardtest" });
-      ticks("BTCUSD", provider: "demotrader.net");
+      ticks({ symbol: "BTCUSD", adapter: "demotrader.net" });
     `;
     const { ast, errors } = parse(source);
     expect(errors).toHaveLength(0);
     expect(ast!.ticksDecls).toHaveLength(1);
+  });
+
+  it('rejects the named-arg spelling of ticks()', () => {
+    const source = `ticks(symbol: "BTCUSD", provider: "demotrader.net");`;
+    const { errors } = parse(source);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/ticks\(\) does not accept named-arg syntax \(got 'symbol:'\)/);
   });
 
   it('returns empty ticksDecls when no ticks() is present', () => {
@@ -359,7 +362,7 @@ describe('QuantScript Parser', () => {
   });
 });
 
-describe('named arguments in function calls', () => {
+describe('named arguments are not part of the grammar', () => {
   it('rejects a named argument in a normal call at parse time with a hint', () => {
     const source = `const x = input.int(period: 14);`;
     const { errors } = parse(source);
@@ -367,7 +370,7 @@ describe('named arguments in function calls', () => {
     const msg = errors.join('\n');
     expect(msg).toContain("Named arguments are not supported in function calls (got 'period:')");
     expect(msg).toContain('Use positional arguments');
-    expect(msg).toContain('only valid in top-level declarations');
+    expect(msg).toContain('Top-level declarations take an object literal too');
     expect(msg).toMatch(/Parse error at line 1:\d+/);
   });
 
@@ -390,7 +393,7 @@ describe('named arguments in function calls', () => {
     expect(errors.some(e => e.includes("(got 'title:')"))).toBe(true);
   });
 
-  it('still accepts named args in broker/risk declarations alongside object-syntax candles', () => {
+  it('rejects named args in broker/risk declarations alongside object-syntax candles', () => {
     const source = `
       mode({ type: "backtest" });
       candles({ symbol: "BTCUSD", resolution: "1h", bars: 500 });
@@ -399,9 +402,12 @@ describe('named arguments in function calls', () => {
       const fast = ta.sma(close, 10);
       trade.buy({ symbol: "BTCUSD", qty: 1 });
     `;
-    const { ast, errors } = parse(source);
-    expect(errors).toHaveLength(0);
-    expect(ast!.brokerDecls[0].args.every(a => a.type === 'NamedArg')).toBe(true);
+    const { errors } = parse(source);
+    // One error for broker(), one for risk() — the object-syntax declarations and
+    // the calls between them are untouched, and each declaration reads as one miss.
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toMatch(/broker\(\) does not accept named-arg syntax \(got 'name:'\)/);
+    expect(errors[1]).toMatch(/risk\(\) does not accept named-arg syntax \(got 'maxDrawdown:'\)/);
   });
 
   it('recovers and keeps the value as a positional arg in the AST', () => {

@@ -38,19 +38,40 @@ export interface JsonlSinkOptions {
 // ── Node fs Resolution ───────────────────────────────────────────────────────
 
 /**
+ * The parts of Node's `process` this sink touches, reached through `globalThis`.
+ *
+ * A bundler targeting the Edge Runtime flags every direct `process.<api>` read,
+ * and this module ships inside the playground's browser bundle (the interpreter
+ * constructs a sink for every run, in buffer mode there). Reaching the same
+ * values through one indirect reference keeps the module loadable everywhere
+ * while the actual file access stays behind an explicit Node check.
+ */
+type NodeProcess = {
+  versions?: { node?: string };
+  getBuiltinModule?: (id: string) => unknown;
+};
+
+function nodeProcess(): NodeProcess | undefined {
+  return (globalThis as { process?: NodeProcess }).process;
+}
+
+/** True only under Node — a browser and an edge isolate have no `process.versions.node`. */
+function isNodeRuntime(): boolean {
+  return nodeProcess()?.versions?.node != null;
+}
+
+/**
  * Resolve the Node `fs` module using `process.getBuiltinModule` (Node ≥ 22.3).
  * Returns null outside Node (browser/playground).
  */
 function resolveNodeFs(): typeof import('fs') | null {
-  const isNode = typeof process !== 'undefined' && process.versions?.node != null;
-  if (!isNode) return null;
+  if (!isNodeRuntime()) return null;
 
   try {
-    const getBuiltin = (process as unknown as {
-      getBuiltinModule?: (id: string) => unknown;
-    }).getBuiltinModule;
+    const proc = nodeProcess();
+    const getBuiltin = proc?.getBuiltinModule;
     if (typeof getBuiltin === 'function') {
-      const fs = getBuiltin.call(process, 'node:fs');
+      const fs = getBuiltin.call(proc, 'node:fs');
       if (fs) return fs as typeof import('fs');
     }
   } catch {
@@ -116,7 +137,7 @@ export class JsonlSink implements RunSink {
       const filename = options.filename ?? buildFilename(options);
       this.filePath = `${dir}/${filename}`;
 
-      const isNode = typeof process !== 'undefined' && process.versions?.node != null;
+      const isNode = isNodeRuntime();
       this.fs = resolveNodeFs();
 
       if (this.fs) {

@@ -275,9 +275,9 @@ const fillBars: Candle[] = [
 ];
 
 const INTRABAR_SCRIPT = `
-  mode(mode_type: 'backtest', script_name: 'intrabar-test');
+  mode({ mode_type: 'backtest', script_name: 'intrabar-test' });
   candles({ symbol: "TEST", resolution: "15m", bars: 4 });
-  broker(adapter: "sim", config: { fill_timeframe: "1m" });
+  broker({ adapter: "sim", config: { fill_timeframe: "1m" } });
   var placed = 0;
   event.onCandle((frame) => {
     if (placed < 1) {

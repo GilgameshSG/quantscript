@@ -389,6 +389,58 @@ export interface BrokerCapabilities {
 
   // Account types
   paperMode: boolean;
+
+  // Combined state snapshot (B1)
+  /**
+   * True when the gateway serves `GET /canonical/state` — account, open
+   * positions, pending orders, deals and (optionally) quotes in a single
+   * round trip. Optional so existing capability literals stay valid; the
+   * consumer treats `undefined`/`false` as "use the individual reads", so a
+   * gateway that has not implemented the route is never mis-detected by a 404.
+   */
+  combinedStateSnapshot?: boolean;
+}
+
+// ── Combined State Snapshot (B1) ─────────────────────────────────────────────────
+
+/** One bid/ask quote in the snapshot's `quotes` payload. */
+export interface QSQuoteEntry {
+  symbol: string;
+  bid: number;
+  ask: number;
+}
+
+/**
+ * Payload of `GET /canonical/state` — a single round trip that replaces the
+ * per-cycle fan-out of /account + /positions + /orders + /deals (+ /quotes).
+ * The server fans these out concurrently and returns one envelope; this is a
+ * round-trip reduction, NOT a change-delta cursor (no broker-side change
+ * history is assumed). Scoping follows the same rules as the individual reads:
+ * positions and pending orders are deployment-scoped on every gateway; deals
+ * are deployment-scoped on Bruno and account-wide on MT5 until B2 lands
+ * server-side deal ownership. Absent pieces are `null`/omitted, never a
+ * fabricated empty array, so a partial failure is distinguishable from "none".
+ *
+ * `account`, `positions` and `orders` are ALWAYS returned (what the
+ * introspection cache needs per cycle). `deals` and `quotes` are returned only
+ * when requested (deals when `from=` is supplied, quotes when `symbols=` is) —
+ * so a lean account/positions/orders snapshot never drags the whole-login MT5
+ * deal stream along with it.
+ */
+export interface QSStateSnapshot {
+  account: QSAccountView;
+  positions: QSPosition[];
+  orders: QSOrder[];
+  /** Deal reconciliation window — present only when `from=` was requested
+   *  (deployment-scoped on Bruno, account-wide MT5). */
+  deals?: QSFill[];
+  /** Present only when the caller requested `symbols=`. */
+  quotes?: {
+    quotes: QSQuoteEntry[];
+    missingSymbols: string[];
+  };
+  /** Gateway clock (Unix seconds) at response assembly — for latency/watermarks. */
+  serverTime: number;
 }
 
 // ── Broker Error ─────────────────────────────────────────────────────────────────

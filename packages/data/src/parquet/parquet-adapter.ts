@@ -40,6 +40,7 @@ import type {
   FileFetchOptions,
 } from '../adapters/types.ts';
 import { LogLevel, type LogTag } from '../logger.ts';
+import { isNodeRuntime, loadNodeFsPromises } from '../utils/node-runtime.ts';
 
 // ── Error Class ─────────────────────────────────────────────────────────────
 
@@ -221,8 +222,8 @@ async function createAsyncBuffer(
   }
 
   if (filePath !== undefined) {
-    if (typeof process !== 'undefined' && process.versions?.node) {
-      const fs = await import('node:fs/promises');
+    if (isNodeRuntime()) {
+      const fs = await loadNodeFsPromises();
       const buf = await fs.readFile(filePath);
       return asyncBufferFromArrayBuffer(
         buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
@@ -536,8 +537,8 @@ export async function fetchCandlesFromParquet(
   }
 
   if (options.filePath !== undefined) {
-    if (typeof process !== 'undefined' && process.versions?.node) {
-      const fs = await import('node:fs/promises');
+    if (isNodeRuntime()) {
+      const fs = await loadNodeFsPromises();
       const stat = await fs.stat(options.filePath);
       if (stat.isDirectory()) {
         return fetchCandlesFromParquetDirectory(options.filePath, opts, fs);
@@ -793,8 +794,8 @@ export async function* streamCandlesFromParquet(
   }
 
   if (options.filePath !== undefined) {
-    if (typeof process !== 'undefined' && process.versions?.node) {
-      const fs = await import('node:fs/promises');
+    if (isNodeRuntime()) {
+      const fs = await loadNodeFsPromises();
       const stat = await fs.stat(options.filePath);
       if (stat.isDirectory()) {
         yield* streamCandlesFromParquetDirectory(options.filePath, options, fs);

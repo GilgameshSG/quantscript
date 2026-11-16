@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SimEngine } from '../src/sim-engine.ts';
+import { RunLogger, JsonlSink } from '@quantscript/journal';
 import type { Candle } from '@quantscript/data';
 import type { StrategyConfig } from '../src/types.ts';
 import { DEFAULT_STRATEGY_CONFIG } from '../src/types.ts';
@@ -619,6 +620,67 @@ describe('SimEngine TP/SL Audit', () => {
       expect(byId['exact-tp'].grossPnl).toBe(10);   // 110 - 100
       expect(byId['gap-tp'].grossPnl).toBe(8);      // 108 - 100
       expect(byId['exact-sl'].grossPnl).toBe(-8);   // 92 - 100
+    });
+  });
+
+  // ── 7. Bracket legs must reach the journal ───────────────────────────────────
+  // A consumer filtering trade.filled rows on kind === "close" silently loses every
+  // broker-side exit, because the bracket legs are emitted under their own kinds
+  // ("bracket_tp" / "bracket_sl"). This cost a real wrong conclusion in a live
+  // analysis ("the sim does not journal bracket fills"), so the three kinds and the
+  // numbers on the bracket rows are pinned here.
+  describe('7. Bracket SL/TP fills are journaled under their own kinds', () => {
+    type Row = { type?: string; data?: Record<string, unknown> };
+
+    function attach(eng: SimEngine): JsonlSink {
+      const logger = new RunLogger({ level: 'INFO' }, 'backtest', 'BTCUSD', '15m');
+      const sink = new JsonlSink({ mode: 'buffer', symbol: 'BTCUSD', timeframe: '15m' });
+      logger.addSink(sink);
+      eng.setRunLogger(logger);
+      return sink;
+    }
+
+    function fillRows(sink: JsonlSink): Record<string, unknown>[] {
+      return sink.getLines()
+        .map(l => JSON.parse(l) as Row)
+        .filter(e => e.type === 'trade.filled')
+        .map(e => e.data as Record<string, unknown>);
+    }
+
+    it('TP trigger emits trade.filled kind=bracket_tp at the level, pnl included', () => {
+      const eng = engine();
+      const sink = attach(eng);
+      eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
+      eng.order('tp-journal', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
+      // Bar 2: open 105 (below TP) and high 112 → fills exactly at the 110 level.
+      eng.beginBar(bar({ time: T0 + 1800, open: 105, high: 112, low: 104, close: 110 }), 2);
+
+      const rows = fillRows(sink);
+      const tp = rows.filter(d => d.kind === 'bracket_tp');
+      expect(tp).toHaveLength(1);
+      expect(tp[0].price).toBe(110);
+      expect(tp[0].pnl).toBe(10);
+      expect(tp[0].orderId).toBe('tp-journal');
+      expect(tp[0].qty).toBe(1);
+      // The trap this guards: a bracket exit is NOT reachable as kind "close".
+      expect(rows.filter(d => d.kind === 'close')).toHaveLength(0);
+    });
+
+    it('SL trigger emits trade.filled kind=bracket_sl at the level, loss included', () => {
+      const eng = engine();
+      const sink = attach(eng);
+      eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
+      eng.order('sl-journal', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, undefined);
+      eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
+      // Bar 2: open 95 (above SL) and low 88 → fills exactly at the 90 stop level.
+      eng.beginBar(bar({ time: T0 + 1800, open: 95, high: 99, low: 88, close: 90 }), 2);
+
+      const sl = fillRows(sink).filter(d => d.kind === 'bracket_sl');
+      expect(sl).toHaveLength(1);
+      expect(sl[0].price).toBe(90);
+      expect(sl[0].pnl).toBe(-10);
+      expect(sl[0].orderId).toBe('sl-journal');
     });
   });
 });

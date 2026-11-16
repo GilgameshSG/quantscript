@@ -1055,6 +1055,35 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     }
   }
 
+  // ── Private: Activity Counters ──────────────────────────────────────────────────
+
+  /** Count one executed fill (entry, close, or bracket exit) into the report stats. */
+  private addActivityFill(orderType: OrderType, symbol: string | undefined, qty: number, price: number): void {
+    this.activityFills[orderType]++;
+    this.addActivityVolume(symbol, qty, price);
+  }
+
+  /**
+   * Accumulate one fill's volume. `qty` is always in BASE UNITS — the engine
+   * resolves order size through contractSize before it reaches the fill path.
+   *
+   * `lots` therefore has to be derived by dividing `qty` back out by the symbol's
+   * contractSize. This counter originally added `qty` to `lots` AND `units`, which
+   * made the report line "X lots / X units" tautologically self-equal and
+   * understated lots by the contract multiplier on every symbol whose contractSize
+   * is not 1 (XAUUSD 100, ETHUSD/SOLUSD 10, XRPUSD/DOGEUSD 1000) — so the
+   * per-lot commission and the reported lot count never reconciled.
+   *
+   * Genuine fills only: stop-out liquidations and the end-of-data auto-close are
+   * surfaced through stopOutCount / endOfDataAutoCloseCount instead.
+   */
+  private addActivityVolume(symbol: string | undefined, qty: number, price: number): void {
+    const contractSize = getSymbolDefaults(symbol ?? '').contractSize || 1;
+    this.activityVolume.units += qty;
+    this.activityVolume.lots += qty / contractSize;
+    this.activityVolume.notional += qty * price;
+  }
+
   // ── Private: Order Processing ───────────────────────────────────────────────────
 
   private processOrders(bar: Candle, barIndex: number): void {
@@ -1084,10 +1113,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       const trade = this.openTrades.find(t => t.seqId === seqId);
       if (trade) {
         this.closeTrade(trade, fillPrice, qty, barIndex, entryCommission);
-        this.activityFills.market++;
-        this.activityVolume.lots += qty;
-        this.activityVolume.units += qty;
-        this.activityVolume.notional += fillPrice * qty;
+        this.addActivityFill('market', trade.symbol, qty, fillPrice);
         this.emitEvent('exit_filled', barIndex, trade.entryId, trade.direction, fillPrice, qty,
           `Closed ticket ${trade.seqId} ${trade.direction} "${trade.entryId}" at ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
         this.logDebug(`[TE bar ${barIndex}] FILL close ticket ${trade.seqId} "${trade.entryId}" ${trade.direction} ${qty} @ ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
@@ -1122,10 +1148,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
     // resolution === 'hedge': open new position alongside existing ones
     const hedgeTrade = this.openTrade(order.id, order.direction, fillPrice, qty, barIndex, entryCommission, order.comment, order.symbol);
-    this.activityFills[order.orderType]++;
-    this.activityVolume.lots += qty;
-    this.activityVolume.units += qty;
-    this.activityVolume.notional += fillPrice * qty;
+    this.addActivityFill(order.orderType, order.symbol, qty, fillPrice);
     this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, qty,
       `Opened ${order.direction} "${order.id}" at ${fillPrice.toFixed(2)}, qty: ${qty}`);
     this.logDebug(`[TE bar ${barIndex}] FILL entry "${order.id}" ${order.direction} ${qty} @ ${fillPrice.toFixed(2)}`);
@@ -1149,6 +1172,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       const closeQty = Math.min(remainingQty, trade.qty);
       const closeCommission = this.feeFor(trade.symbol, fillPrice, closeQty, order.direction);
       this.closeTrade(trade, fillPrice, closeQty, barIndex, closeCommission);
+      // Netting executes one order as N close legs (plus the residual below). Each
+      // leg emits its own trade.filled record, so count them the same way — the
+      // Fills counter is leg-based throughout this report (entries, closes, SL/TP).
+      this.addActivityFill(order.orderType, trade.symbol, closeQty, fillPrice);
       this.emitEvent('exit_filled', barIndex, trade.entryId, trade.direction, fillPrice, closeQty,
         `Netting close ticket ${trade.seqId} ${trade.direction} "${trade.entryId}" @ ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
       this.logDebug(`[TE bar ${barIndex}] FILL netting close ticket ${trade.seqId} "${trade.entryId}" ${trade.direction} ${closeQty} @ ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
@@ -1169,6 +1196,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // Any remaining qty opens a new position in the order's direction
     if (remainingQty > 0) {
       const netTrade = this.openTrade(order.id, order.direction, fillPrice, remainingQty, barIndex, commission, order.comment, order.symbol);
+      this.addActivityFill(order.orderType, order.symbol, remainingQty, fillPrice);
       this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, remainingQty,
         `Opened ${order.direction} "${order.id}" at ${fillPrice.toFixed(2)}, qty: ${remainingQty}`);
       this.logDebug(`[TE bar ${barIndex}] FILL entry "${order.id}" ${order.direction} ${remainingQty} @ ${fillPrice.toFixed(2)}`);
@@ -1372,9 +1400,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       this.closeTrade(result.trade, result.fillPrice, closeQty, barIndex, exitCommission);
       if (result.exit.id.startsWith('bracket-sl:')) this.activityFills.sl++;
       else if (result.exit.id.startsWith('bracket-tp:')) this.activityFills.tp++;
-      this.activityVolume.lots += closeQty;
-      this.activityVolume.units += closeQty;
-      this.activityVolume.notional += result.fillPrice * closeQty;
+      this.addActivityVolume(result.trade.symbol, closeQty, result.fillPrice);
       this.emitEvent('exit_filled', barIndex, result.trade.entryId, result.trade.direction, result.fillPrice, closeQty,
         `Exit "${result.exit.id}" triggered at ${result.fillPrice.toFixed(2)}, PnL: ${result.trade.pnl.toFixed(2)}`);
       this.logDebug(`[TE bar ${barIndex}] EXIT "${result.exit.id}" for "${result.trade.entryId}" @ ${result.fillPrice.toFixed(2)}, PnL: ${result.trade.pnl.toFixed(2)}`);

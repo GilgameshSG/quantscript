@@ -16,13 +16,14 @@ export type {
   RiskMetrics,
   BenchmarkMetrics,
   DailyDealCounts,
+  EquityCurveBasis,
 } from './types.ts';
 
 export type { BrokerTrade, BrokerOrderSide } from './broker-trade.ts';
 
 export { reconstructEquityCurve, computeIntraBarMaxDrawdown } from './equity-curve.ts';
 export { computeTradeMetrics } from './trade-metrics.ts';
-export { computeRiskMetrics, computeBarsPerYear } from './risk-metrics.ts';
+export { computeRiskMetrics, computeBarsPerYear, measureBarsPerYear } from './risk-metrics.ts';
 export { computeBenchmarkMetrics } from './benchmark-metrics.ts';
 export { computeDailyDealCounts } from './daily-deals.ts';
 

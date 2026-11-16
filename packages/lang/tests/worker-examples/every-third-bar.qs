@@ -3,7 +3,7 @@
 // Enters on every 3rd bar, exits on every 5th bar.
 // Used for testing worker state persistence across invocations.
 
-candles("BTCUSD", timeframe: "1m", bars: 120, provider: "demotrader.net");
+candles({ symbol: "BTCUSD", resolution: "1m", bars: 120, adapter: "demotrader.net" });
 
 mode({ type: "forwardtest", script_name: "Every Third Bar Test" });
 

@@ -5,6 +5,7 @@ import { EmbeddedActionsParser, type IToken, type TokenType } from 'chevrotain';
 import * as T from './lexer.ts';
 import type * as AST from './ast.ts';
 import { tokenize } from './lexer.ts';
+import { DATA_REQUEST_DATASETS } from './data-request.ts';
 
 // ── QuantScript Parser ───────────────────────────────────────────────────────
 
@@ -14,7 +15,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
   /** Semantic errors for named args in expression calls (reset per parse). */
   public argErrors: string[] = [];
 
-  /** Deprecation warnings for legacy named-arg declaration syntax (reset per parse). */
+  /** Warnings channel (reset per parse). No declaration syntax earns one today. */
   public deprecationWarnings: string[] = [];
 
   constructor() {
@@ -46,7 +47,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.CandlesKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
-        this.checkNamedArgDeprecation(args, 'candles');
+        this.checkNamedArgs(args, 'candles');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         candlesDecls.push({ type: 'CandlesDeclaration', args });
@@ -54,7 +55,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.TicksKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
-        this.checkNamedArgDeprecation(args, 'ticks');
+        this.checkNamedArgs(args, 'ticks');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         ticksDecls.push({ type: 'TicksDeclaration', args });
@@ -62,7 +63,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.BrokerKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
-        this.checkNamedArgDeprecation(args, 'broker');
+        this.checkNamedArgs(args, 'broker');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         brokerDecls.push({ type: 'BrokerDeclaration', args });
@@ -70,7 +71,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.RiskKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
-        this.checkNamedArgDeprecation(args, 'risk');
+        this.checkNamedArgs(args, 'risk');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         riskDecls.push({ type: 'RiskDeclaration', args });
@@ -78,7 +79,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.ModeKw);
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
-        this.checkNamedArgDeprecation(args, 'mode');
+        this.checkNamedArgs(args, 'mode');
         this.consumeTok(T.RParen);
         this.optionalSemi();
         modeDecl = { type: 'ModeDeclaration', args };
@@ -96,6 +97,10 @@ class QuantScriptParser extends EmbeddedActionsParser {
 
     // Extract data.loadCandles() calls from body (with or without callback)
     const dataLoadCalls: AST.DataLoadCall[] = [];
+    // Extract data.request() calls from body — dataset reads the host prefetches
+    // once per execution cycle. See tryExtractDataRequestCall for why they must
+    // be liftable rather than evaluated in the bar loop.
+    const dataRequestCalls: AST.DataRequestCall[] = [];
     const remainingBody: AST.Statement[] = [];
     for (const stmt of body) {
       const loadDataCall = this.tryExtractDataLoadCall(stmt);
@@ -103,10 +108,34 @@ class QuantScriptParser extends EmbeddedActionsParser {
         dataLoadCalls.push(loadDataCall);
         continue;
       }
+      const dataRequestCall = this.tryExtractDataRequestCall(stmt);
+      if (dataRequestCall) {
+        dataRequestCalls.push(dataRequestCall);
+        continue;
+      }
       remainingBody.push(stmt);
     }
 
-    return { type: 'ScriptRoot', body: remainingBody, candlesDecls, ticksDecls, brokerDecls, riskDecls, modeDecl, dataLoadCalls };
+    // data.request() needs a host that holds the platform credential and runs a
+    // decision cycle — only live/forwardtest do. In backtest it can never be
+    // satisfied (thousands of bars, one fetch per cycle is meaningless), and a
+    // silent null there would let a strategy trade a whole run with its gate
+    // absent. Refused at parse time so it cannot deploy at all.
+    if (dataRequestCalls.length > 0) {
+      const mode = this.declaredModeType(modeDecl);
+      if (mode !== 'live' && mode !== 'forwardtest') {
+        this.argErrors.push(
+          mode === 'backtest'
+            ? 'Parse error: data.request() is not supported in backtest mode. ' +
+              'Use backtests/tools/cv-prefetch.mjs to dump the window to a file and load it with ' +
+              'data.loadCandles({ adapter: "csv", file: "..." }) instead.'
+            : 'Parse error: data.request() requires mode({ type: "live" }) or mode({ type: "forwardtest" }). ' +
+              'It reads a live dataset once per decision cycle, so it is unavailable in indicator mode and in backtest.'
+        );
+      }
+    }
+
+    return { type: 'ScriptRoot', body: remainingBody, candlesDecls, ticksDecls, brokerDecls, riskDecls, modeDecl, dataLoadCalls, dataRequestCalls };
   });
 
   // ── Statements ─────────────────────────────────────────────────────────────
@@ -870,8 +899,9 @@ class QuantScriptParser extends EmbeddedActionsParser {
 
   // ── Call Arguments ─────────────────────────────────────────────────────────
 
-  // Declaration arguments: named args (identifier ':' expr) are allowed only
-  // here — used by the top-level mode/candles/ticks/broker/risk declarations.
+  // Declaration arguments: the `identifier ':' expression` shape is recognised here
+  // only so it can be rejected with a message that shows the working spelling —
+  // see checkNamedArgs. Object literals and positionals are the grammar.
   private parseDeclArgs(): AST.CallArg[] {
     const args: AST.CallArg[] = [];
     if (this.lookaheadMatches(T.RParen)) return args;
@@ -886,7 +916,8 @@ class QuantScriptParser extends EmbeddedActionsParser {
   }
 
   private parseDeclArg(): AST.CallArg {
-    // Try named arg: identifier ':' expression
+    // Named arg: identifier ':' expression. Still consumed for error reporting and
+    // recovery, then rejected by checkNamedArgs.
     if (this.lookaheadMatches(T.Identifier) && this.LA(2).tokenType === T.Colon) {
       const nameToken = this.consumeTok(T.Identifier);
       this.consumeTok(T.Colon);
@@ -898,13 +929,32 @@ class QuantScriptParser extends EmbeddedActionsParser {
     return { type: 'PositionalArg', value };
   }
 
-  /** Check if any args use the legacy named-arg syntax and emit a deprecation warning. */
-  private checkNamedArgDeprecation(args: AST.CallArg[], declName: string): void {
-    if (args.some(a => a.type === 'NamedArg')) {
-      this.deprecationWarnings.push(
-        `[DEPRECATION] Named arguments in ${declName}() are deprecated. Use object syntax: ${declName}({ ... })`
-      );
-    }
+  /** The spelling each declaration expects — quoted back in the error message. */
+  private static readonly declShapes: Record<string, string> = {
+    mode: 'mode({ type: "backtest" })',
+    candles: 'candles({ symbol: "BTCUSD", resolution: "1h" })',
+    ticks: 'ticks({ symbol: "EURUSD", adapter: "demotrader.net" })',
+    broker: 'broker({ adapter: "sim", config: { initial_capital: 10000 } })',
+    risk: 'risk({ max_position_pct: 20, daily_loss_limit: 3 })',
+  };
+
+  /**
+   * Reject the Python/Pine named-argument spelling in a top-level declaration.
+   *
+   * `mode(mode_type: "live")` was never valid JavaScript and is not needed —
+   * `mode({ mode_type: "live" })` means exactly the same thing to every field
+   * reader in strategy-config.ts. One error per declaration (a declaration that
+   * names five fields still reads as one mistake), and the script aborts as it
+   * does for a named argument in a function call.
+   */
+  private checkNamedArgs(args: AST.CallArg[], declName: string): void {
+    const named = args.find(a => a.type === 'NamedArg');
+    if (!named || named.type !== 'NamedArg') return;
+    const shape = QuantScriptParser.declShapes[declName] ?? `${declName}({ ... })`;
+    this.argErrors.push(
+      `Parse error: ${declName}() does not accept named-arg syntax (got '${named.name}:'). ` +
+      `Use object syntax: ${shape}`
+    );
   }
 
   // Expression-call arguments: positional only. A named-arg pattern is still
@@ -933,7 +983,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         `Named arguments are not supported in function calls (got '${nameToken.image}:'). ` +
         `Use positional arguments (e.g. input.int(14, "RSI", 2, 50)) or a single object argument ` +
         `(e.g. trade.buy({ symbol: "BTCUSD", qty: 1 })). ` +
-        `Named arguments are only valid in top-level declarations like mode() and candles().`
+        `Top-level declarations take an object literal too: mode({ type: "backtest" }).`
       );
       const value = this.parseExpression();
       return { type: 'PositionalArg', value };
@@ -1114,6 +1164,172 @@ class QuantScriptParser extends EmbeddedActionsParser {
     return result;
   }
 
+  /**
+   * The `type` declared by mode(), or null when the script declares no mode()
+   * (which the runtime resolves to indicator mode). Read inline from the
+   * declaration args so the parser does not depend on strategy-config.
+   */
+  private declaredModeType(modeDecl: AST.ModeDeclaration | null): 'backtest' | 'forwardtest' | 'live' | null {
+    if (!modeDecl) return null;
+    for (const arg of modeDecl.args) {
+      if (arg.type !== 'PositionalArg' || arg.value.type !== 'ObjectLiteral') continue;
+      for (const prop of arg.value.properties) {
+        if (prop.key !== 'type') continue;
+        if (prop.value.type === 'Literal' && typeof prop.value.value === 'string') {
+          const m = prop.value.value.toLowerCase();
+          if (m === 'backtest' || m === 'forwardtest' || m === 'live') return m;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Read a string-list declaration field: either an array of string literals
+   * (`["regime", "hurst"]`) or a comma-separated string (`"regime,hurst"`).
+   * Returns null unless every element is a literal — a list the host cannot
+   * resolve before execution is not a request it can make.
+   */
+  private literalStringList(value: AST.Expr): string[] | null {
+    if (value.type === 'Literal' && typeof value.value === 'string') {
+      const parts = value.value.split(',').map(s => s.trim()).filter(Boolean);
+      return parts.length > 0 ? parts : null;
+    }
+    if (value.type === 'ArrayLiteral') {
+      const out: string[] = [];
+      for (const el of value.elements) {
+        if (el.type !== 'Literal' || typeof el.value !== 'string') return null;
+        out.push(el.value.trim());
+      }
+      return out.length > 0 ? out : null;
+    }
+    return null;
+  }
+
+  /**
+   * Recognize `var <name> = data.request({ ... })` and lift it out of the body.
+   *
+   * Mirrors tryExtractDataLoadCall(): only literal-valued fields are read, because
+   * a request whose parameters are not known before execution cannot be issued by
+   * the host at all — and issuing it inside the bar loop would multiply into one
+   * HTTP call per replayed bar per cycle. So an un-liftable call is a parse error,
+   * not a runtime null.
+   */
+  private tryExtractDataRequestCall(stmt: AST.Statement): AST.DataRequestCall | null {
+    if (stmt.type !== 'VariableDeclaration') return null;
+    const init = stmt.initializer;
+    if (init.type !== 'FunctionCall') return null;
+
+    // Check callee is data.request
+    const callee = init.callee;
+    if (callee.type !== 'MemberAccess') return null;
+    if (callee.property !== 'request') return null;
+    if (callee.object.type !== 'Identifier' || callee.object.name !== 'data') return null;
+
+    const NAME = 'data.request()';
+
+    // Named args are rejected by the shared call-path guard before we get here;
+    // the only accepted shape is one object literal.
+    const onlyArg = init.args.length === 1 ? init.args[0] : undefined;
+    if (!onlyArg || onlyArg.type !== 'PositionalArg' || onlyArg.value.type !== 'ObjectLiteral') {
+      this.argErrors.push(
+        `Parse error: ${NAME} expects a single object literal argument, e.g. ` +
+        `${NAME}({ dataset: "signals", symbol: "ETHUSD" }).`
+      );
+      return null;
+    }
+    const objArg = onlyArg.value;
+
+    let dataset: string | null = null;
+    let symbol: string | null = null;
+    const result: AST.DataRequestCall = {
+      type: 'DataRequestCall',
+      varName: stmt.name,
+      dataset: '',
+      symbol: '',
+    };
+
+    for (const prop of objArg.properties) {
+      const value = prop.value;
+      switch (prop.key) {
+        case 'dataset':
+          if (value.type === 'Literal' && typeof value.value === 'string') {
+            dataset = value.value;
+          } else {
+            this.argErrors.push(`Parse error: ${NAME} 'dataset' must be a string literal.`);
+          }
+          break;
+        case 'symbol':
+          // Must be literal: the whole point of lifting is that the host knows the
+          // request before the first bar runs.
+          if (value.type === 'Literal' && typeof value.value === 'string') {
+            symbol = value.value;
+          } else {
+            this.argErrors.push(
+              `Parse error: ${NAME} 'symbol' must be a string literal (not a variable or expression) — ` +
+              `the request has to be resolvable before the bar loop executes.`
+            );
+          }
+          break;
+        case 'fields': {
+          const list = this.literalStringList(value);
+          if (!list) this.argErrors.push(`Parse error: ${NAME} 'fields' must be an array of string literals or a comma-separated string.`);
+          else result.fields = list;
+          break;
+        }
+        case 'required': {
+          const list = this.literalStringList(value);
+          if (!list) this.argErrors.push(`Parse error: ${NAME} 'required' must be an array of string literals or a comma-separated string.`);
+          else result.required = list;
+          break;
+        }
+        case 'interval':
+          if (value.type === 'Literal' && typeof value.value === 'string') {
+            result.interval = value.value;
+          } else {
+            this.argErrors.push(`Parse error: ${NAME} 'interval' must be a string literal.`);
+          }
+          break;
+        case 'allow_stale':
+        case 'max_age': {
+          if (value.type === 'Literal' && typeof value.value === 'number' && isFinite(value.value) && value.value >= 0) {
+            if (prop.key === 'allow_stale') result.allowStale = value.value;
+            else result.maxAge = value.value;
+          } else {
+            this.argErrors.push(`Parse error: ${NAME} '${prop.key}' must be a non-negative number of seconds.`);
+          }
+          break;
+        }
+        default:
+          // Unknown keys are refused rather than ignored: a typo in a field name
+          // would otherwise silently narrow the projection the strategy gates on.
+          this.argErrors.push(
+            `Parse error: ${NAME} does not accept '${prop.key}'. ` +
+            `Supported: dataset, symbol, fields, interval, allow_stale, max_age, required.`
+          );
+      }
+    }
+
+    if (!dataset) {
+      this.argErrors.push(`Parse error: ${NAME} requires a 'dataset' field. Supported datasets: ${DATA_REQUEST_DATASETS.join(', ')}.`);
+      return null;
+    }
+    if (!DATA_REQUEST_DATASETS.includes(dataset as (typeof DATA_REQUEST_DATASETS)[number])) {
+      this.argErrors.push(
+        `Parse error: ${NAME} unknown dataset "${dataset}". Supported datasets: ${DATA_REQUEST_DATASETS.join(', ')}.`
+      );
+      return null;
+    }
+    if (!symbol) {
+      this.argErrors.push(`Parse error: ${NAME} requires a literal 'symbol' field (the broker instrument, e.g. "ETHUSD").`);
+      return null;
+    }
+    result.dataset = dataset;
+    result.symbol = symbol;
+
+    return result;
+  }
+
   private buildParser(): void {
     // Single top-level rule registered via RULE; all other methods are direct calls.
   }
@@ -1151,18 +1367,6 @@ export function parse(source: string): { ast: AST.ScriptRoot | null; errors: str
       if (arg.type === 'PositionalArg' && arg.value.type !== 'ObjectLiteral') {
         argErrors.push(
           `Parse error: mode() does not accept positional arguments. Use object syntax: mode({ type: "backtest" })`
-        );
-        break;
-      }
-    }
-  }
-
-  // candles() does not accept named-arg syntax — require object syntax
-  if (ast?.candlesDecls) {
-    for (const decl of ast.candlesDecls) {
-      if (decl.args.some(a => a.type === 'NamedArg')) {
-        argErrors.push(
-          `Parse error: candles() does not accept named-arg syntax. Use object syntax: candles({ symbol: "BTCUSD", resolution: "1h" })`
         );
         break;
       }

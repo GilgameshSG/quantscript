@@ -30,6 +30,7 @@ import type {
   FileFetchOptions,
 } from '../adapters/types.ts';
 import { LogLevel, type LogTag } from '../logger.ts';
+import { isNodeRuntime, loadNodeFsPromises } from '../utils/node-runtime.ts';
 
 // ── Error Class ─────────────────────────────────────────────────────────────
 
@@ -488,10 +489,10 @@ export async function fetchCandlesFromCsv(
   }
 
   if (options.filePath !== undefined) {
-    // Node.js environment: use dynamic import for fs
-    if (typeof process !== 'undefined' && process.versions?.node) {
+    // Node.js environment: read from disk through the builtin fs
+    if (isNodeRuntime()) {
       try {
-        const fs = await import('node:fs/promises');
+        const fs = await loadNodeFsPromises();
         const stat = await fs.stat(options.filePath);
         if (stat.isDirectory()) {
           return await fetchCandlesFromDirectory(options.filePath, options, fs);
@@ -713,9 +714,9 @@ export async function* streamCandlesFromCsv(
   }
 
   if (options.filePath !== undefined) {
-    // Node.js environment: use dynamic import for fs
-    if (typeof process !== 'undefined' && process.versions?.node) {
-      const fs = await import('node:fs/promises');
+    // Node.js environment: read from disk through the builtin fs
+    if (isNodeRuntime()) {
+      const fs = await loadNodeFsPromises();
       const stat = await fs.stat(options.filePath);
       if (stat.isDirectory()) {
         yield* streamCandlesFromDirectory(options.filePath, options, fs);

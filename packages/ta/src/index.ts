@@ -41,6 +41,7 @@ export { fisher, Fisher } from './fisher.ts';
 export { atr, ATR } from './atr.ts';
 export { stdev, STDEV } from './stdev.ts';
 export { variance, Variance } from './variance.ts';
+export { varianceRatio, VarianceRatio, vrFromReturns } from './variance-ratio.ts';
 export { dev, DEV } from './dev.ts';
 export { bbands, BBands } from './bbands.ts';
 export { kc, KC } from './kc.ts';

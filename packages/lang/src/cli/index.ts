@@ -23,6 +23,7 @@ import { parseTimeframeToSeconds } from '@quantscript/data';
 import type { PerformanceMetrics } from '../trading/types.ts';
 import { buildReport } from '@quantscript/sim-broker';
 import { SecondaryFeedManager } from '../secondary-feed-manager.ts';
+import { createPlatformDataRequestTransport } from '../data-request-platform.ts';
 
 // ── Logger (default console handler) ──────────────────────────────────────────
 
@@ -614,6 +615,16 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
     },
   });
 
+  // data.request() transport: reads the same two values every other adapter reads
+  // from the environment. Left unconfigured rather than fatal — a script that does
+  // not declare data.request() never finds out, and one that does gets an error
+  // naming the missing variable.
+  interpreter.setDataRequestTransport(createPlatformDataRequestTransport({
+    name: 'cli',
+    baseUrl: process.env.QUANTSCRIPT_PLATFORM_URL ?? process.env.PLATFORM_URL ?? '',
+    workerSecret: process.env.WORKER_SECRET ?? process.env.QUANTSCRIPT_WORKER_SECRET ?? '',
+  }));
+
   // ── Detect live script → downgrade to forwardtest mode ────────────────────
   if (isLiveScript) {
     interpreter.setModeOverride('forwardtest');
@@ -780,6 +791,12 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
               resolveAdapter: (provider) => resolveCandleAdapter(candleRegistry, provider),
             });
             await feedManager.refreshSecondaryFeeds({ dataLoadCalls: ast.dataLoadCalls ?? [], captureFormingBars: false });
+
+            // Withdraw last cycle's data.request() results so the re-execution below
+            // fetches afresh. This interpreter outlives a single decision, so without
+            // it a strategy would gate forever on the sample its first cycle pulled.
+            // A no-op for scripts that declare nothing.
+            interpreter.invalidateDataRequests();
 
             // Re-align callback results to the grown primary timeline — required
             // even when no new secondary bar confirmed (mid-window), otherwise

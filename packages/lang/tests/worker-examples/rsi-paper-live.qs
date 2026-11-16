@@ -3,7 +3,7 @@
 // Buys when RSI drops below 30 (oversold), closes when RSI recovers above 50.
 // Uses event.onCandle() for per-bar iteration and trade.buy()/trade.closePosition().
 
-candles("BTCUSD", timeframe: "1m", bars: 120, provider: "demotrader.net");
+candles({ symbol: "BTCUSD", resolution: "1m", bars: 120, adapter: "demotrader.net" });
 
 mode({ type: "forwardtest", script_name: "RSI Forwardtest Live Test" });
 

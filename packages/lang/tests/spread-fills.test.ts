@@ -250,7 +250,7 @@ describe('Spread — broker(sim) config parsing', () => {
   it('extracts spread and candle_price from the config object', () => {
     const source = `candles({ symbol: "XAUUSD" });
       mode({ type: "backtest" });
-      broker(adapter: "sim", config: { spread: 0.35, candle_price: "bid" });`;
+      broker({ adapter: "sim", config: { spread: 0.35, candle_price: "bid" } });`;
     const { ast } = parse(source);
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
     expect(config.spread).toBe(0.35);
@@ -260,7 +260,7 @@ describe('Spread — broker(sim) config parsing', () => {
   it('rejects negative spread and unknown candle_price values', () => {
     const source = `candles({ symbol: "XAUUSD" });
       mode({ type: "backtest" });
-      broker(adapter: "sim", config: { spread: -1, candle_price: "ask" });`;
+      broker({ adapter: "sim", config: { spread: -1, candle_price: "ask" } });`;
     const { ast } = parse(source);
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
     expect(config.spread).toBeUndefined();

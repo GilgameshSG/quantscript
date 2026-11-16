@@ -25,4 +25,6 @@ export type {
   QSTradeResult,
   BrokerCapabilities,
   QSBrokerError,
+  QSQuoteEntry,
+  QSStateSnapshot,
 } from '@quantscript/sim-broker';

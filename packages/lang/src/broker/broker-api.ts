@@ -108,15 +108,6 @@ export interface BrokerAPI {
   getOrders(symbol?: string): Promise<BrokerOrder[]>;
 
   /**
-   * Scope subsequent introspection reads (getPositions/getOrders) to entities
-   * whose metadata.deploymentId matches the given canonical ownership key,
-   * using server-side filtering where the broker supports it.
-   * Pass null to clear the scope (account-wide reads).
-   * Optional — brokers without server-side metadata filtering ignore this.
-   */
-  setDeploymentScope?(deploymentId: string | null): void;
-
-  /**
    * Get full order status including resulting position and deals.
    * Optional — not all brokers support this endpoint.
    * Returns null if the order is not found.

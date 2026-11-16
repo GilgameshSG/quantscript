@@ -127,7 +127,6 @@ export interface TicksConfig {
  * Syntax:
  *   ticks({ symbol: "EURUSD", adapter: "demotrader.net" });
  *   ticks({ symbols: ["EURUSD", "GBPUSD"], adapter: "demotrader.net" });
- *   ticks(symbol: "EURUSD", adapter: "demotrader.net");  — legacy
  * 
  * Uses the first ticks() declaration if multiple exist.
  */
@@ -222,7 +221,8 @@ export const CANDLES_DECL_KEYS = [
 
 /** Broker() top-level keys read by brokerConfigFromFields, after aliasing. */
 export const BROKER_DECL_KEYS = [
-  'saved', 'adapter', 'email', 'password', 'token', 'login', 'position_mode', 'config',
+  'saved', 'adapter', 'identifierKind', 'identifier', 'email', 'password', 'token', 'apiKey', 'login',
+  'position_mode', 'config',
 ] as const;
 
 /**
@@ -241,11 +241,15 @@ export const BROKER_CONFIG_KEYS = [
 /**
  * Normalize declaration arguments into a flat key-value map.
  *
- * Handles three syntax forms:
- *   1. Object literal:  candles({ symbol: "BTCUSD", ... })
- *   2. Named args:      candles(symbol: "BTCUSD", ...)
- *   3. Positional args: candles("BTCUSD", "1m", 300) — mapped via positionalMap
- *      (mode() does NOT accept positional args — use object syntax)
+ * The grammar is:
+ *   1. Object literal:  candles({ symbol: "BTCUSD", ... })   — every declaration
+ *   2. Positional args: candles("BTCUSD", "1m", 300) — mapped via positionalMap,
+ *      and mode() rejects them outright (use object syntax)
+ *
+ * The legacy named-arg spelling — candles(symbol: "BTCUSD") — is rejected by
+ * parser.ts for all five declarations, so the branch below only ever sees an AST
+ * the caller chose to extract despite its parse errors. It stays so that a
+ * recovered AST resolves the same fields instead of silently losing them.
  *
  * Field aliases (e.g. `mode_type` → `type`) are applied so downstream code
  * can use the same canonical keys regardless of syntax.
@@ -283,8 +287,8 @@ function normalizeDeclArgs(
  * Extract broker configuration from a broker() declaration.
  * broker({ saved: "MyBrokerAccount1" });
  * broker({ adapter: "demotrader.net", email: "...", password: "...", token: "...", login: "...", position_type: "hedging" });
+ * broker({ adapter: "mintmarkets.mu", apiKey: "...", login: "..." });   — gateway-issued key
  * broker({ adapter: "demotrader.net", email: "...", password: "...", config: { allocated_capital: 10000 } });
- * broker(saved: "MyBrokerAccount1");  — legacy named-arg syntax
  */
 export function extractBrokerConfigFromDecl(decl: BrokerDeclaration): BrokerConfigExtract {
   return brokerConfigFromFields(normalizeDeclArgs(decl.args));
@@ -301,6 +305,7 @@ export function brokerConfigFromFields(fields: Record<string, unknown>): BrokerC
   const result: BrokerConfigExtract = {
     positionType: 'any',
     hasCredentials: false,
+    hasAuthSecret: false,
   };
 
   // Handle config: { ... } object (allocated_capital etc.)
@@ -320,6 +325,15 @@ export function brokerConfigFromFields(fields: Record<string, unknown>): BrokerC
       case 'adapter':
         if (typeof val === 'string') result.adapter = val;
         break;
+      case 'identifierKind':
+        // Only the kinds a gateway can look up. An unknown kind is dropped, which
+        // leaves `identifier` without a kind — the gateway then refuses it rather
+        // than guessing which column to search.
+        if (val === 'email' || val === 'mobile') result.identifierKind = val;
+        break;
+      case 'identifier':
+        if (typeof val === 'string') result.identifier = val;
+        break;
       case 'email':
         if (typeof val === 'string') result.email = val;
         break;
@@ -328,6 +342,9 @@ export function brokerConfigFromFields(fields: Record<string, unknown>): BrokerC
         break;
       case 'token':
         if (typeof val === 'string') result.token = val;
+        break;
+      case 'apiKey':
+        if (typeof val === 'string') result.apiKey = val;
         break;
       case 'login':
         if (typeof val === 'string') result.login = val;
@@ -344,14 +361,14 @@ export function brokerConfigFromFields(fields: Record<string, unknown>): BrokerC
     }
   }
 
-  result.hasCredentials = !!(result.email || result.password || result.token || result.login);
+  result.hasCredentials = !!(result.identifier || result.email || result.password || result.token || result.apiKey || result.login);
+  result.hasAuthSecret = !!(result.password || result.token || result.apiKey);
   return result;
 }
 
 /**
  * Extract risk configuration from risk() declarations.
  * risk({ max_position_pct: 20, daily_loss_limit: 3 });
- * risk(max_position_pct: 20, daily_loss_limit: 3);  — legacy
  */
 export function extractRiskConfig(decls: RiskDeclaration[]): Record<string, unknown> | undefined {
   if (decls.length === 0) return undefined;
@@ -426,7 +443,8 @@ export function extractRiskConfig(decls: RiskDeclaration[]): Record<string, unkn
  * mode({ mode: "backtest" });    — alias
  * mode({ mode_type: "backtest" }); — legacy alias
  * 
- * Positional arguments are not supported: mode("backtest") is a parse error.
+ * Positional arguments are not supported: mode("backtest") is a parse error, and
+ * so is the old named-arg spelling: mode(type: "backtest").
  * 
  * mode() sets the execution mode and optional script name.
  * All simulation parameters are configured via broker({ adapter: "sim", ... }).
@@ -466,9 +484,6 @@ export function extractModeConfig(decl: ModeDeclaration): ScriptDataConfig {
  *     swap_short: 4.9,
  *     swap_3day: 3
  *   }});
- * 
- * Legacy named-arg syntax also supported:
- *   broker(adapter: "sim", config: { ... });
  * 
  * Returns Partial<StrategyConfig> for SimEngine instantiation.
  */
@@ -631,16 +646,38 @@ export interface BrokerConfigExtract {
   adapter?: string;
   saved?: string;
   positionType?: PositionType;
+  /** Which kind of human identifier `identifier` holds. Absent on brokers that
+   *  need none (MT5) and on declarations using the legacy `email` field. */
+  identifierKind?: 'email' | 'mobile';
+  /** The human identifier the broker authenticates: an email address or an
+   *  E.164 mobile number, as named by `identifierKind`. */
+  identifier?: string;
+  /** Legacy spelling of `identifierKind: "email"` + `identifier`. Kept so scripts
+   *  written before the pair existed still connect. */
   email?: string;
   password?: string;
   token?: string;
+  /** Gateway-issued API key for the trading account. The DO authenticates from
+   *  its pushed credential bag, so this is only meaningful on a path that has no
+   *  bag (playground live runs, CLI live runs). The browser tab holds this for
+   *  the duration of the run; the operational token it obtains expires in 1h. */
+  apiKey?: string;
   /** Trading account PK (integer). Common to all brokers — selects which
    *  trading account to use. The MT5 Manager Web API admin login is NOT
    *  this field; it lives in the gateway's own env config. */
   login?: string;
   /** Capital allocated to this strategy from the shared broker account (live mode only). */
   allocatedCapital?: number;
+  /** True when the declaration names an account at all — `login` alone counts,
+   *  because the deployed Durable Object authenticates from the credential bag
+   *  pushed to it and its script text is deliberately `{adapter, login}`. */
   hasCredentials: boolean;
+  /** True only when the declaration carries a secret the gateway will accept
+   *  (`apiKey`, `password` or `token`) — so a host with no bag to fall back on
+   *  can tell "already authenticated" from "names an account". `identifier`,
+   *  `email` and `login` are selectors, not secrets: a declaration holding only
+   *  those cannot connect and still needs its credentials resolved. */
+  hasAuthSecret: boolean;
 }
 
 // ── Data Load Call Extraction ─────────────────────────────────────────────────────

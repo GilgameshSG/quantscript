@@ -194,7 +194,9 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
     lines.push(`━━━ Activity ${'━'.repeat(36)}`);
     lines.push(`Orders: ${activity.ordersPlaced.total} (market: ${activity.ordersPlaced.market}, limit: ${activity.ordersPlaced.limit}, stop: ${activity.ordersPlaced.stop})`);
     lines.push(`Fills: ${activity.fills.total} (market: ${activity.fills.market}, limit: ${activity.fills.limit}, stop: ${activity.fills.stop}, SL: ${activity.fills.sl}, TP: ${activity.fills.tp})`);
-    lines.push(`Volume: ${activity.volume.lots.toFixed(2)} lots / ${activity.volume.units.toFixed(2)} units / $${Math.round(activity.volume.notional).toLocaleString()} notional`);
+    // `notional` is cumulative turnover: every fill leg is priced in, so a round
+    // trip counts its entry and its exit. It is not open exposure.
+    lines.push(`Volume: ${activity.volume.lots.toFixed(2)} lots / ${activity.volume.units.toFixed(2)} units / $${Math.round(activity.volume.notional).toLocaleString()} traded`);
   }
 
   // ── Costs ─────────────────────────────────────────────────────────────────

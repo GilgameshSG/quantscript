@@ -16,7 +16,7 @@ import {
   // Momentum
   RSI, MACD, Stoch, ROC, MOM, CMO, WillR, Fisher,
   // Volatility
-  ATR, STDEV, Variance, DEV, BBands, KC,
+  ATR, STDEV, Variance, VarianceRatio, DEV, BBands, KC,
   // Trend
   ADX, DMI, TR, SAR, Supertrend, CCI,
   // Volume
@@ -58,6 +58,7 @@ export interface StreamingTA {
   atr(high: number, low: number, close: number, length: number): number;
   stdev(source: number, length: number): number;
   variance(source: number, length: number): number;
+  varianceRatio(source: number, length: number, q?: number): number;
   dev(source: number, length: number): number;
   bbands(source: number, length: number, mult: number): [number, number, number];
   kc(high: number, low: number, close: number, length: number, mult: number): [number, number, number];
@@ -184,6 +185,9 @@ export function createStreamingTA(): StreamingTA {
     },
     variance(source, length) {
       return getInstance(`variance:${length}`, () => new Variance(length)).update(source);
+    },
+    varianceRatio(source, length, q = 10) {
+      return getInstance(`varianceRatio:${length}:${q}`, () => new VarianceRatio(length, q)).update(source);
     },
     dev(source, length) {
       return getInstance(`dev:${length}`, () => new DEV(length)).update(source);

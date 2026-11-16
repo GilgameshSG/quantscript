@@ -11,6 +11,7 @@ export interface ScriptRoot {
   riskDecls: RiskDeclaration[];
   modeDecl: ModeDeclaration | null;
   dataLoadCalls: DataLoadCall[];
+  dataRequestCalls: DataRequestCall[];
   body: Statement[];
 }
 
@@ -53,6 +54,35 @@ export interface DataLoadCall {
   lookahead?: boolean;
   /** @deprecated Use `fill` instead. "on" maps to fill: "none". */
   gaps?: string;
+}
+
+/**
+ * Extracted data.request() call from a variable declaration.
+ * Represents one read of a derived, non-OHLCV dataset per execution cycle.
+ *
+ * A script names a *dataset* and an *instrument* — never a URL, a header or a
+ * column — so the request can be resolved by the host before the bar loop runs.
+ *
+ * Example: var cv = data.request({ dataset: "signals", symbol: "ETHUSD", fields: ["regime"] });
+ */
+export interface DataRequestCall {
+  type: 'DataRequestCall';
+  /** Variable name the result is bound to (e.g. "cv"). */
+  varName: string;
+  /** Dataset id (from `dataset`) — the route family the host is allowed to serve. */
+  dataset: string;
+  /** Broker instrument symbol (from `symbol`); the server translates it to the provider asset. */
+  symbol: string;
+  /** Field projection (from `fields`). Undefined = the server's default projection. */
+  fields?: string[];
+  /** Interval label (from `interval`). Does not change what `latest` returns. */
+  interval?: string;
+  /** Server-side stale-fallback window in seconds (from `allow_stale`). */
+  allowStale?: number;
+  /** Client-side freshness guard in seconds (from `max_age`). */
+  maxAge?: number;
+  /** Field names that must not resolve to null (from `required`). */
+  required?: string[];
 }
 
 // ── Statements ───────────────────────────────────────────────────────────────

@@ -861,7 +861,7 @@ describe('QuantScript Interpreter', async () => {
 
   it('trade order functions reject named arguments at parse time', () => {
     const { errors } = parse(`
-      mode(mode_type: "backtest", script_name: "test");
+      mode({ mode_type: "backtest", script_name: "test" });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       event.onCandle((frame) => {
         trade.buy(symbol: "TEST", qty: 1);

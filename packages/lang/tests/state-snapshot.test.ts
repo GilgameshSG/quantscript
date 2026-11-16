@@ -247,7 +247,7 @@ describe('serializeQSValue / deserializeQSValue', () => {
 describe('exportState', () => {
   it('returns a JSON-safe object from fresh interpreter', async () => {
     const { interpreter } = await runScript(`
-      mode(mode_type: "indicator", script_name: "Test");
+      mode({ mode_type: "indicator", script_name: "Test" });
       event.onCandle((frame) => {
         let x = frame.close + 1;
       });
@@ -264,7 +264,7 @@ describe('exportState', () => {
   });
 
   it('includes metadata fields', async () => {
-    const source = `mode(mode_type: "indicator", script_name: "MetadataTest"); event.onCandle((frame) => {});`;
+    const source = `mode({ mode_type: "indicator", script_name: "MetadataTest" }); event.onCandle((frame) => { });`;
     const { interpreter } = createInterpreter();
     interpreter.updateCode(source);
     const bars = generateBars(5);
@@ -290,7 +290,7 @@ describe('exportState', () => {
 
   it('does NOT include chart/log output data', async () => {
     const { interpreter } = await runScript(`
-      mode(mode_type: "indicator", script_name: "OutputTest");
+      mode({ mode_type: "indicator", script_name: "OutputTest" });
       event.onCandle((frame) => {
         chart.plot(frame.close, "Close");
         console.log("logging");
@@ -308,7 +308,7 @@ describe('exportState', () => {
 describe('JSON roundtrip', () => {
   it('export → stringify → parse → import preserves all fields', async () => {
     const { interpreter } = await runScript(`
-      mode(mode_type: "indicator", script_name: "RoundtripTest");
+      mode({ mode_type: "indicator", script_name: "RoundtripTest" });
       var counter = 0;
       event.onCandle((frame) => {
         counter = counter + 1;
@@ -334,7 +334,7 @@ describe('importState — var persistence', () => {
   it('restores persistent var variables', async () => {
     // Worker 1: run script that sets a var
     const { interpreter: w1 } = await runScript(`
-      mode(mode_type: "indicator", script_name: "VarPersist");
+      mode({ mode_type: "indicator", script_name: "VarPersist" });
       var counter = 0;
       event.onCandle((frame) => {
         counter = counter + 1;
@@ -374,7 +374,7 @@ describe('globals — top-level let persistence', () => {
 
   it('captures top-level let globals modified inside onCandle', async () => {
     const source = `
-      mode(mode_type: "indicator", script_name: "LetPersist");
+      mode({ mode_type: "indicator", script_name: "LetPersist" });
       let basketSeedTime = 0;
       let cooldown = 0;
       event.onCandle((frame) => {
@@ -392,7 +392,7 @@ describe('globals — top-level let persistence', () => {
 
   it('restores let globals after top-level re-execution on a fresh interpreter', async () => {
     const source = `
-      mode(mode_type: "indicator", script_name: "LetPersist");
+      mode({ mode_type: "indicator", script_name: "LetPersist" });
       let basketSeedTime = 0;
       let cooldown = 0;
       event.onCandle((frame) => {
@@ -438,7 +438,7 @@ describe('globals — top-level let persistence', () => {
 
     // Integration: plain scalar lets are captured alongside a top-level ta.* let
     const source = `
-      mode(mode_type: "indicator", script_name: "LetSeries");
+      mode({ mode_type: "indicator", script_name: "LetSeries" });
       let s = ta.sma(close, 3);
       let n = 7;
       event.onCandle((frame) => {});
@@ -451,7 +451,7 @@ describe('globals — top-level let persistence', () => {
 
   it('ignores globals removed or renamed in the new script', async () => {
     const sourceA = `
-      mode(mode_type: "indicator", script_name: "LetRemoved");
+      mode({ mode_type: "indicator", script_name: "LetRemoved" });
       let oldState = 5;
       event.onCandle((frame) => { oldState = oldState + 1; });
     `;
@@ -463,7 +463,7 @@ describe('globals — top-level let persistence', () => {
     // (Different body = different script hash, so partial import applies — the
     // same path the DO uses when a deployment's script is edited.)
     const sourceB = `
-      mode(mode_type: "indicator", script_name: "LetRemoved");
+      mode({ mode_type: "indicator", script_name: "LetRemoved" });
       let freshState = 0;
       event.onCandle((frame) => { freshState = freshState + 1; });
     `;
@@ -482,7 +482,7 @@ describe('globals — top-level let persistence', () => {
 
   it('restores globals on partial import (allowScriptMismatch: true)', async () => {
     const sourceA = `
-      mode(mode_type: "indicator", script_name: "ScriptA");
+      mode({ mode_type: "indicator", script_name: "ScriptA" });
       let kept = 3;
       event.onCandle((frame) => { kept = kept + 1; });
     `;
@@ -491,7 +491,7 @@ describe('globals — top-level let persistence', () => {
 
     // Different script body (different hash) but same let name
     const sourceB = `
-      mode(mode_type: "indicator", script_name: "ScriptA");
+      mode({ mode_type: "indicator", script_name: "ScriptA" });
       let kept = 0;
       event.onCandle((frame) => {});
     `;
@@ -510,7 +510,7 @@ describe('globals — top-level let persistence', () => {
 
   it('survives a JSON stringify/parse roundtrip', async () => {
     const source = `
-      mode(mode_type: "indicator", script_name: "LetJson");
+      mode({ mode_type: "indicator", script_name: "LetJson" });
       let label = "seeded";
       let flag = true;
       event.onCandle((frame) => {});
@@ -535,7 +535,7 @@ describe('globals — top-level let persistence', () => {
 describe('importState — state.* user state', () => {
   it('restores state.* user state', async () => {
     const { interpreter: w1 } = await runScript(`
-      mode(mode_type: "indicator", script_name: "StateTest");
+      mode({ mode_type: "indicator", script_name: "StateTest" });
       event.onCandle((frame) => {
         state.entriesToday = 5;
         state.lastPrice = frame.close;
@@ -559,7 +559,7 @@ describe('importState — state.* user state', () => {
 describe('importState — trading engine', () => {
   it('restores trading engine open position', async () => {
     const source = `
-      mode(mode_type: "backtest", script_name: "TradeTest");
+      mode({ mode_type: "backtest", script_name: "TradeTest" });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       event.onCandle((frame) => {
         if (candleIndex == 5) {
@@ -604,7 +604,7 @@ describe('importState — version mismatch', () => {
 
 describe('importState — script hash mismatch', () => {
   it('rejects import by default when script hash differs', async () => {
-    const sourceA = `mode(mode_type: "indicator", script_name: "ScriptA"); event.onCandle((frame) => { state.value = 42; });`;
+    const sourceA = `mode({ mode_type: "indicator", script_name: "ScriptA" }); event.onCandle((frame) => { state.value = 42; });`;
     const { interpreter: w1 } = createInterpreter();
     w1.updateCode(sourceA);
     const bars = generateBars(5);
@@ -622,13 +622,13 @@ describe('importState — script hash mismatch', () => {
 
     // Create a different interpreter with different code (different hash)
     const { interpreter: w2 } = createInterpreter();
-    w2.updateCode('mode(mode_type: "indicator", script_name: "ScriptB"); event.onCandle((frame) => {});');
+    w2.updateCode('mode({ mode_type: "indicator", script_name: "ScriptB" }); event.onCandle((frame) => { });');
 
     expect(() => w2.importState(snap)).toThrow('Script hash mismatch');
   });
 
   it('allows partial import with allowScriptMismatch: true', async () => {
-    const sourceA = `mode(mode_type: "indicator", script_name: "ScriptA"); var x = 10; event.onCandle((frame) => { state.value = 42; });`;
+    const sourceA = `mode({ mode_type: "indicator", script_name: "ScriptA" }); var x = 10; event.onCandle((frame) => { state.value = 42; });`;
     const { interpreter: w1 } = createInterpreter();
     w1.updateCode(sourceA);
     const bars = generateBars(5);
@@ -645,7 +645,7 @@ describe('importState — script hash mismatch', () => {
 
     // Different code but allow mismatch
     const { interpreter: w2 } = createInterpreter();
-    w2.updateCode('mode(mode_type: "indicator", script_name: "ScriptB"); event.onCandle((frame) => {});');
+    w2.updateCode('mode({ mode_type: "indicator", script_name: "ScriptB" }); event.onCandle((frame) => { });');
 
     // Should not throw
     w2.importState(snap, { allowScriptMismatch: true });
@@ -660,7 +660,7 @@ describe('importState — script hash mismatch', () => {
 describe('importState — duplicate roundtrip stability', () => {
   it('export → import → export produces stable snapshot', async () => {
     const { interpreter: w1 } = await runScript(`
-      mode(mode_type: "indicator", script_name: "StabilityTest");
+      mode({ mode_type: "indicator", script_name: "StabilityTest" });
       var counter = 0;
       event.onCandle((frame) => {
         counter = counter + 1;
@@ -707,7 +707,7 @@ describe('importState — candle data not replaced', () => {
       fetchTime: Math.floor(Date.now() / 1000),
     };
     w2.getFrameModel().setCandles(series2);
-    w2.updateCode('mode({ type: "indicator", script_name: "CandleTest" }); event.onCandle((frame) => {});');
+    w2.updateCode('mode({ type: "indicator", script_name: "CandleTest" }); event.onCandle((frame) => { });');
 
     w2.importState(snap);
 

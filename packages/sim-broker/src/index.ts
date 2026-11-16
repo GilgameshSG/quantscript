@@ -32,6 +32,8 @@ export type {
   QSTradeResult,
   BrokerCapabilities,
   QSBrokerError,
+  QSQuoteEntry,
+  QSStateSnapshot,
 } from './canonical/canonical-types.ts';
 export { resolveQSOrderSize } from './canonical/resolve-size.ts';
 export type { SizeResolutionContext } from './canonical/resolve-size.ts';

@@ -9,8 +9,15 @@ import { parseTimeframeToSeconds } from '@quantscript/data';
  *
  * @param equityCurve Bar-by-bar equity curve points.
  * @param initialCapital Starting capital.
- * @param timeframe Strategy bar timeframe string (e.g. "1m", "1h", "1D").
+ * @param timeframe Strategy bar timeframe string (e.g. "1m", "1h", "1D"). Used to
+ *   derive the annualisation rate, but only as a fallback — see
+ *   `observedBarsPerYear`.
  * @param intraBarMaxDrawdown Pre-computed intra-bar max drawdown (optional).
+ * @param observedBarsPerYear Annualisation rate measured from the series itself,
+ *   for callers whose points are not one per bar. Pass the result of
+ *   {@link measureBarsPerYear}. When null/omitted the rate is derived from
+ *   `timeframe`, which is correct only when the curve really is sampled at that
+ *   timeframe.
  * @returns Risk metrics, or null if insufficient data.
  */
 export function computeRiskMetrics(
@@ -18,10 +25,11 @@ export function computeRiskMetrics(
   initialCapital: number,
   timeframe: string,
   intraBarMaxDrawdown?: number,
+  observedBarsPerYear?: number | null,
 ): RiskMetrics | null {
   if (equityCurve.length < 2) return null;
 
-  const barsPerYear = computeBarsPerYear(timeframe);
+  const barsPerYear = observedBarsPerYear ?? computeBarsPerYear(timeframe);
   const n = equityCurve.length;
 
   // ── Returns series ──────────────────────────────────────────────────────────
@@ -127,6 +135,9 @@ function computeMaxDrawdownDuration(equityCurve: EquityCurvePoint[]): number {
   return maxDuration;
 }
 
+/** Calendar seconds in a year, the basis every annualisation here uses. */
+const SECONDS_PER_YEAR = 365.25 * 24 * 3600;
+
 /**
  * Compute the number of bars per year for a given timeframe.
  * Used for annualizing returns and volatility.
@@ -135,8 +146,52 @@ export function computeBarsPerYear(timeframe: string): number {
   const secondsPerBar = parseTimeframeToSeconds(timeframe);
   if (secondsPerBar <= 0) return 365; // fallback to daily
 
-  const secondsPerYear = 365.25 * 24 * 3600;
-  return Math.round(secondsPerYear / secondsPerBar);
+  return Math.round(SECONDS_PER_YEAR / secondsPerBar);
+}
+
+/**
+ * Annualisation rate measured from the series itself: how many return increments
+ * it actually produces per calendar year.
+ *
+ * `computeBarsPerYear` answers "how many bars of this timeframe fit in a year",
+ * which is the right question only when the curve has one point per bar. An
+ * equity curve sampled on a throttle is not that. The strategy-do writes an
+ * equity snapshot on the first bar-processing pass at least an hour after the
+ * previous one, so the cadence is `max(1 hour, one bar)` rounded up to the next
+ * bar boundary — and it therefore differs per timeframe. Measured across 201
+ * live deployments: 65 min on 5m, 75 min on 15m, 120 min on 1h (the hourly pass
+ * lands just under the threshold because the previous snapshot was stamped at
+ * write time inside that pass, so it snapshots every *other* bar) and 240 min on
+ * 4h. Passing "1h" for all of them annualised a 4h deployment's 2,192
+ * observations as 8,766, overstating its volatility and Sharpe by 2.0x and its
+ * Calmar by 4.0x.
+ *
+ * The rate is measured over the series' own span rather than from its modal gap
+ * because increments per calendar year is the quantity variance scales with:
+ * annual variance = per-observation variance x observations per year. A gap
+ * spanning a market closure or a pause is one observation carrying that whole
+ * move, so counting observations against elapsed calendar time is what keeps the
+ * two sides consistent. A median-gap rate would assume the series trades through
+ * closures and overstate the count — measured on the 15m index deployments, 7,013
+ * against a true 4,100.
+ *
+ * Returns null when the rate is not measurable (fewer than two points, or a
+ * non-positive span), so the caller falls back to the timeframe-derived rate
+ * rather than dividing by zero. The estimate is only as good as the span: a
+ * series shorter than a few weeks has not yet sampled a full closure cycle, so
+ * its rate — and therefore its annualised metrics — runs high. That is a
+ * property of having little history, not of this estimator, and every annualised
+ * metric on such a series is unreliable whatever rate it uses.
+ */
+export function measureBarsPerYear(equityCurve: EquityCurvePoint[]): number | null {
+  if (equityCurve.length < 2) return null;
+
+  const spanSeconds =
+    equityCurve[equityCurve.length - 1].time - equityCurve[0].time;
+  if (!(spanSeconds > 0)) return null;
+
+  const increments = equityCurve.length - 1;
+  return Math.round(increments / (spanSeconds / SECONDS_PER_YEAR));
 }
 
 // ── Statistical helpers ────────────────────────────────────────────────────────
