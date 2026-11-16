@@ -66,17 +66,17 @@ node packages/lang/dist/cli/index.js run1 path/to/strategy.qs --file path/to/dat
 Candle data is declared inside the strategy:
 
 ```
-candles(adapter: "parquet", symbol: "XAUUSD", resolution_type: "15m");
+candles({ adapter: "parquet", symbol: "XAUUSD", resolution: "15m" });
 ```
 
-and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.parquet` (or `.csv`). See `examples/` for a minimal end-to-end strategy.
+and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.parquet` (or `.csv`). See `mybacktests/qs/simple-example.qs` for a minimal end-to-end strategy.
 
 ## Example strategy
 
 ```javascript
-mode(mode_type: "backtest", script_name: "BasicMeanReversion");
-broker(adapter: "sim", config: { initial_capital: 100000, spread: 25, candle_price: "mid" });
-candles(adapter: "parquet", symbol: "XAUUSD", resolution_type: "15m");
+mode({ type: "backtest", script_name: "BasicMeanReversion" });
+broker({ adapter: "sim", config: { initial_capital: 100000, spread: 25, candle_price: "mid" } });
+candles({ adapter: "parquet", symbol: "XAUUSD", resolution: "15m" });
 
 const sym = "XAUUSD";
 
@@ -106,17 +106,17 @@ Data paths, symbol, timeframe, and the date window are passed as flags — the
 
 The window is given as **integer Unix seconds** (UTC); `--to` is the exclusive
 midnight of the day after the last day you want. The full dataset window is
-2020-05-01 → 2026-07-01:
+2020-05-01 → 2026-08-01:
 
 ```powershell
 # Compute the timestamps (or just use the literals below):
-# node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-07-01T00:00:00Z')/1000)"
-# → 1588291200 1782864000
+# node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-08-01T00:00:00Z')/1000)"
+# → 1588291200 1785542400
 
 node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
   --file mybacktests/ohlc --fill-file mybacktests/ohlc `
   --symbol XAUUSD --timeframe 15m `
-  --from 1588291200 --to 1782864000 `
+  --from 1588291200 --to 1785542400 `
   --snapshot-freq daily `
   --journal-dir mybacktests/qs/runs `
   --journal-name simple-example_a3f71c.jsonl `
@@ -146,7 +146,7 @@ the same `@quantscript/*` packages:
 ```powershell
 node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
 # qs2mjs: Converting mybacktests/qs/simple-example.qs...
-#   Output: mybacktests/qs/simple-example.mjs (274 lines)
+#   Output: mybacktests/qs/simple-example.mjs (327 lines)
 ```
 
 Usage: `node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <dir>]`.
@@ -158,23 +158,23 @@ seconds — and prints the full report to the console:
 ```powershell
 node mybacktests/qs/simple-example.mjs `
   --jsonl --runs-dir mybacktests/qs/runs `
-  --from 2020-05 --to 2026-07
+  --from 2020-05 --to 2026-08
 ```
 
 ```
-Period: 2020-05-01 → 2026-07-01 (140798 bars)
-Net Profit: 1012.48 (10.12%)
-Total Trades: 833
+Period: 2020-05-01 → 2026-07-31 (143773 bars)
+Net Profit: 414.02 (4.14%)
+Total Trades: 853
 ...
 Minimum Balance: 8447.20
-Total Swap: -1382.40 (negative = charged, positive = credited)
+Total Swap: -1406.40 (negative = charged, positive = credited)
 ```
 
 | Flag | Purpose |
 |---|---|
 | `--jsonl` | Write the JSONL journal (omit for console-only output) |
 | `--runs-dir <dir>` | Journal output dir (default `mybacktests/qs/runs`) |
-| `--from` / `--to` | Window as `YYYY-MM` (e.g. `--from 2020-05 --to 2026-07`) |
+| `--from` / `--to` | Window as `YYYY-MM` (e.g. `--from 2020-05 --to 2026-08`) |
 | `--data-dir <dir>` | OHLC data dir (default `mybacktests/ohlc`) |
 | `--symbol` / `--timeframe` | Override the strategy symbol / timeframe |
 | `--lotsize <n>` | Override the "Position Lots" input (default 0.02) |

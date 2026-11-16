@@ -7,7 +7,8 @@
 //
 // The .qs body passes through almost unchanged. Only the QS-native builtin
 // declarations (mode/broker/candles/ticks) are stripped. Everything else —
-// ta.*, trade.*, const/let, functions, console.log — passes through as-is.
+// ta.*, trade.*, strategy.* (introspection + per-bar properties), const/let,
+// functions, console.log — passes through as-is.
 //
 // Usage: node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <journal-dir>]
 // Journals default to a `runs/` subfolder next to the input .qs; --runs-dir overrides.
@@ -75,7 +76,20 @@ function stripTopLevelCall(source, funcName) {
 /**
  * Check for unsupported QuantScript builtins and fail loudly.
  * These features have no .mjs equivalent and require the full interpreter.
+ * Returns { usesStrategy } so the generator can emit the strategy.* shim
+ * only for strategies that actually use it.
  */
+// strategy.* members the shim supports. Calls mirror getStrategyIntrospectionBuiltins
+// (packages/lang/src/builtins/strategy.ts); properties mirror getStrategyConstants /
+// syncStrategyProperties. Anything else (e.g. strategy.setStatus, live-only) is refused.
+const STRATEGY_CALL_MEMBERS = new Set(['account', 'positions', 'orders', 'fills']);
+const STRATEGY_PROP_MEMBERS = new Set([
+  'position_size', 'position_avg_price', 'position_side',
+  'equity', 'cash', 'openprofit', 'netprofit',
+  'opentrades', 'closedtrades', 'wintrades', 'losstrades', 'eventrades',
+  'initial_capital',
+]);
+
 function checkUnsupportedBuiltins(source) {
   const unsupported = [];
 
@@ -89,9 +103,22 @@ function checkUnsupportedBuiltins(source) {
     unsupported.push('risk.* calls');
   }
 
-  // strategy.* namespace (per-bar properties)
-  if (/\bstrategy\.\w+/.test(source)) {
-    unsupported.push('strategy.* properties');
+  // strategy.* namespace — member-level allowlist (shim covers introspection
+  // calls and per-bar properties; unknown members fail loudly). Scan with
+  // comments stripped so commented-out code doesn't trigger the check.
+  const sourceNoComments = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\/\/.*$/gm, '');
+  let usesStrategy = false;
+  const unknownMembers = new Set();
+  for (const m of sourceNoComments.matchAll(/\bstrategy\.(\w+)/g)) {
+    const name = m[1];
+    if (STRATEGY_CALL_MEMBERS.has(name) || STRATEGY_PROP_MEMBERS.has(name)) {
+      usesStrategy = true;
+    } else {
+      unknownMembers.add(name);
+    }
+  }
+  for (const name of unknownMembers) {
+    unsupported.push(`strategy.${name} (no .mjs shim for this member)`);
   }
 
   // data.* namespace (cross-timeframe data loading)
@@ -119,11 +146,13 @@ function checkUnsupportedBuiltins(source) {
     console.error('\nThese features require the full QuantScript interpreter and cannot be converted to standalone .mjs.');
     process.exit(1);
   }
+
+  return { usesStrategy };
 }
 
 function parseQs(source) {
   // Check for unsupported builtins first (fail loudly)
-  checkUnsupportedBuiltins(source);
+  const { usesStrategy } = checkUnsupportedBuiltins(source);
 
   const result = {
     scriptName: 'Strategy',
@@ -132,6 +161,7 @@ function parseQs(source) {
     topLevel: '',     // pass-through top-level statements (after stripping QS builtins)
     loopBody: '',     // event.onCandle body
     headerComment: '',
+    usesStrategy,     // emit the strategy.* shim only when the strategy uses it
   };
 
   // ── Header comment ─────────────────────────────────────────────────────
@@ -139,11 +169,18 @@ function parseQs(source) {
   if (headerMatch) result.headerComment = headerMatch[0].trimEnd();
 
   // ── mode() declaration ─────────────────────────────────────────────────
-  const modeMatch = source.match(/mode\s*\([^)]*script_name:\s*"([^"]+)"/);
+  const modeMatch = source.match(/mode\s*\([^)]*(?:script_name|name):\s*"([^"]+)"/);
   if (modeMatch) result.scriptName = modeMatch[1];
 
   // ── broker() declaration ───────────────────────────────────────────────
-  const brokerMatch = source.match(/broker\s*\(\s*adapter:\s*"sim"\s*,\s*config:\s*\{([^}]+)\}/);
+  // Accepts both syntaxes: broker(adapter: "sim", config: {...}) and
+  // broker({ adapter: "sim", config: {...} }).
+  const brokerMatch = source.match(/broker\s*\(\s*\{?\s*adapter:\s*"sim"\s*,\s*config:\s*\{([^}]+)\}/);
+  if (!brokerMatch && /\bbroker\s*\(/.test(source.replace(/^\/\/.*$/gm, ''))) {
+    console.error('ERROR: broker() declaration found but could not be parsed (expected adapter: "sim" with a config object).');
+    console.error('Refusing to fall back to default broker settings — capital/spread/fees would silently differ from the .qs run.');
+    process.exit(1);
+  }
   if (brokerMatch) {
     const config = brokerMatch[1];
     const extract = (key) => {
@@ -187,7 +224,7 @@ function parseQs(source) {
     result.candles = {
       adapter: extract('adapter') ?? 'parquet',
       symbol: extract('symbol') ?? 'XAUUSD',
-      resolution_type: extract('resolution_type') ?? '15m',
+      resolution_type: extract('resolution_type') ?? extract('resolution') ?? '15m',
     };
   }
 
@@ -291,6 +328,74 @@ function transformLoopBody(body) {
 // ═════════════════════════════════════════════════════════════════════════════
 // PHASE 3: GENERATOR — assemble .mjs using SimBroker
 // ═════════════════════════════════════════════════════════════════════════════
+
+// ── strategy.* shim ───────────────────────────────────────────────────────────
+// Emitted only when the source strategy uses strategy.*. Mirrors the
+// interpreter's strategy namespace (packages/lang/src/builtins/strategy.ts):
+// - Introspection calls delegate to SimBroker's trade namespace. SimBroker is
+//   single-strategy in backtest, so broker entities ARE the strategy's own
+//   entities, and its native filter (tag comment-prefix, symbol, side, type,
+//   terminal-order exclusion) matches the interpreter's filterPositions /
+//   filterOrders semantics.
+// - parseStrategyFilter mirrors parseEntityFilter (builtins/trade.ts) for
+//   plain JS values: null/undefined → no filter; non-object → throw; null
+//   fields skipped; only string tag/symbol/side/type and boolean
+//   includeTerminal are honored.
+// - Per-bar properties start at the getStrategyConstants() defaults and are
+//   overwritten every bar by syncStrategyProps(), called right after
+//   beginBar — the same order the interpreter uses (beginBar → sync → body).
+const STRATEGY_SHIM_TEMPLATE = `  // ── strategy.* shim (mirrors interpreter builtins/strategy.ts) ──────────
+  function parseStrategyFilter(v, op) {
+    if (v === undefined || v === null) return null;
+    if (typeof v !== 'object' || Array.isArray(v)) {
+      throw new Error(\`strategy.\${op}() filter must be an object, e.g. strategy.\${op}({ tag: "MyStrat|" })\`);
+    }
+    const f = {};
+    for (const [k, fv] of Object.entries(v)) {
+      if (fv === null || fv === undefined) continue;
+      if (k === 'includeTerminal') { f.includeTerminal = Boolean(fv); continue; }
+      if (typeof fv !== 'string') continue;
+      if (k === 'tag' || k === 'symbol' || k === 'side' || k === 'type') f[k] = fv;
+    }
+    return f;
+  }
+  const strategy = {
+    account: () => trade.account(),
+    positions: (filter) => trade.positions(parseStrategyFilter(filter, 'positions')),
+    orders: (filter) => trade.orders(parseStrategyFilter(filter, 'orders')),
+    fills: () => trade.fills(),
+    // Per-bar property defaults (getStrategyConstants)
+    position_size: 0,
+    position_avg_price: 0,
+    position_side: 'flat',
+    equity: 100000,
+    cash: 0,
+    openprofit: 0,
+    netprofit: 0,
+    opentrades: 0,
+    closedtrades: 0,
+    wintrades: 0,
+    losstrades: 0,
+    eventrades: 0,
+    initial_capital: 100000,
+  };
+  const strategyEngine = simBroker.engine_;
+  function syncStrategyProps(bar) {
+    strategy.position_size = strategyEngine.getPositionSize();
+    strategy.position_avg_price = strategyEngine.getPositionAvgPrice();
+    strategy.equity = strategyEngine.getEquity(bar);
+    strategy.cash = strategyEngine.getCash();
+    strategy.openprofit = strategyEngine.getOpenProfit(bar);
+    strategy.netprofit = strategyEngine.getNetProfit();
+    strategy.opentrades = strategyEngine.getOpenTradeCount();
+    strategy.closedtrades = strategyEngine.getClosedTradeCount();
+    strategy.wintrades = strategyEngine.getWinTradeCount();
+    strategy.losstrades = strategyEngine.getLossTradeCount();
+    strategy.initial_capital = strategyEngine.getInitialCapital();
+    strategy.position_side = strategyEngine.getPositionSide();
+    strategy.eventrades = strategyEngine.getEvenTradeCount();
+  }
+`;
 
 function generateMjs(parsed, runsDir) {
   const { scriptName, broker, candles, topLevel, loopBody, inputs } = parsed;
@@ -449,6 +554,9 @@ function generateMjs(parsed, runsDir) {
   parts.push(`  });`);
   parts.push(`  simBroker.setRunLogger(logger);`);
   parts.push(`  const trade = simBroker.trade;`);
+  if (parsed.usesStrategy) {
+    parts.push(STRATEGY_SHIM_TEMPLATE);
+  }
   parts.push(``);
 
   // 12. Main loop
@@ -462,6 +570,9 @@ function generateMjs(parsed, runsDir) {
     parts.push(`    simBroker.beginBar(candle, i, getIntrabars(candle));`);
   } else {
     parts.push(`    simBroker.beginBar(candle, i);`);
+  }
+  if (parsed.usesStrategy) {
+    parts.push(`    syncStrategyProps(candle);`);
   }
   parts.push(``);
 
