@@ -22,6 +22,7 @@ concurrency:
 safe-outputs:
   add-comment:
     max: 1
+    target: "*"
 ---
 
 # Agent Smoke Test
@@ -36,7 +37,8 @@ Perform these steps, in order:
 1. Read `AGENTS.md` and list the packages under `packages/`.
 2. Run `node --version` and `git log --oneline -3` (read-only commands).
 3. Post exactly one comment on issue #${{ github.event.inputs.issue_number }} using
-   the `add-comment` safe output, passing that issue number explicitly. The comment
+   the `add-comment` safe output, passing `item_number: ${{ github.event.inputs.issue_number }}`
+   explicitly (the field is named `item_number`, not `issue_number`). The comment
    must contain:
    - A one-line statement that the smoke test completed.
    - The Node version reported in step 2.
