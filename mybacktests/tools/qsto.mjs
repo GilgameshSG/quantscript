@@ -90,6 +90,95 @@ const STRATEGY_PROP_MEMBERS = new Set([
   'initial_capital',
 ]);
 
+// Multi-output ta.* builtins return an array of lines; single-output ones
+// return a number. The interpreter supports [n] lookback on both via history
+// buffers; the .mjs port has no such machinery, so lookback shapes must be
+// refused loudly instead of silently emitting undefined.
+const MULTI_OUTPUT_TA = new Set(['macd', 'bbands', 'kc', 'supertrend', 'adx', 'dmi']);
+
+/** Index just past the ')' matching the '(' at openIdx (-1 if unbalanced). */
+function matchingParenEnd(src, openIdx) {
+  let depth = 1;
+  for (let i = openIdx + 1; i < src.length; i++) {
+    if (src[i] === '(') depth++;
+    else if (src[i] === ')') { depth--; if (depth === 0) return i + 1; }
+  }
+  return -1;
+}
+
+/**
+ * Find series-lookback usage: [n] on a number-valued base (candle columns,
+ * single-output ta results, saved aliases, multi-output elements). Plain
+ * array element selection (mc[1] on a multi-output result, positions[0]) is
+ * NOT lookback and must keep converting. Returns example snippets.
+ */
+function findLookbackUsage(src) {
+  const examples = new Set();
+  const numVars = new Set();
+  const arrayVars = new Set();
+  const snippet = (text) => text.replace(/\s+/g, ' ').trim().slice(0, 60);
+
+  for (const m of src.matchAll(/\bta\.(\w+)\s*\(/g)) {
+    const multi = MULTI_OUTPUT_TA.has(m[1]);
+    const open = m.index + m[0].length - 1;
+    const end = matchingParenEnd(src, open);
+    if (end < 0) continue;
+    let after = end;
+    while (after < src.length && /\s/.test(src[after])) after++;
+    if (src[after] === '[') {
+      if (!multi) {
+        examples.add(snippet(src.slice(m.index, after + 1)) + '…]');
+      } else {
+        // [k] selects an output line; a second [n] is lookback on that number.
+        const closeBracket = src.indexOf(']', after);
+        let after2 = closeBracket + 1;
+        while (after2 < src.length && /\s/.test(src[after2])) after2++;
+        if (closeBracket >= 0 && src[after2] === '[') {
+          examples.add(snippet(src.slice(m.index, after2 + 1)) + '…]');
+        }
+      }
+    }
+    // Assignment whose RHS is exactly this call: taint the target variable.
+    const lineStart = src.lastIndexOf('\n', m.index) + 1;
+    const assign = src.slice(lineStart, m.index).match(/^\s*(?:let\s+|const\s+|var\s+)?(\w+)\s*=\s*$/);
+    if (assign) (multi ? arrayVars : numVars).add(assign[1]);
+  }
+
+  // Candle/frame columns are numbers; direct lookback or saved aliases count.
+  for (const m of src.matchAll(/\b(?:candle|frame)\.\w+\s*\[/g)) {
+    examples.add(snippet(m[0]) + '…]');
+  }
+  for (const m of src.matchAll(/(?:^|[;\n{}])\s*(?:let\s+|const\s+|var\s+)?(\w+)\s*=\s*(?:candle|frame)\.\w+\s*(?=[;\n,}])/g)) {
+    numVars.add(m[1]);
+  }
+
+  // Propagate taint through simple aliases and multi-output element saves.
+  const assignRe = /(?:^|[;\n{}])\s*(?:let\s+|const\s+|var\s+)?(\w+)\s*=(?!=)\s*([^;\n]+)/g;
+  for (let pass = 0; pass < 10; pass++) {
+    let changed = false;
+    for (const m of src.matchAll(assignRe)) {
+      const lhs = m[1], rhs = m[2].trim();
+      let target = null;
+      if (numVars.has(rhs)) target = numVars;
+      else if (arrayVars.has(rhs)) target = arrayVars;
+      else {
+        const el = rhs.match(/^(\w+)\s*\[[^\[\]]*\]$/);
+        if (el && arrayVars.has(el[1])) target = numVars;
+      }
+      if (target && !target.has(lhs)) { target.add(lhs); changed = true; }
+    }
+    if (!changed) break;
+  }
+
+  for (const name of numVars) {
+    if (new RegExp('\\b' + name + '\\s*\\[').test(src)) examples.add(`${name}[…]`);
+  }
+  for (const name of arrayVars) {
+    if (new RegExp('\\b' + name + '\\s*\\[[^\\[\\]]*\\]\\s*\\[').test(src)) examples.add(`${name}[k][…]`);
+  }
+  return [...examples];
+}
+
 function checkUnsupportedBuiltins(source) {
   const unsupported = [];
 
@@ -124,6 +213,12 @@ function checkUnsupportedBuiltins(source) {
   // data.* namespace (cross-timeframe data loading)
   if (/\bdata\.\w+\s*\(/.test(source)) {
     unsupported.push('data.* calls');
+  }
+
+  // Series lookback — the port has no history buffers for [n] on numbers.
+  const lookbacks = findLookbackUsage(sourceNoComments);
+  if (lookbacks.length > 0) {
+    unsupported.push(`series lookback (${lookbacks.slice(0, 3).join(', ')}) — .mjs ports have no history buffers`);
   }
 
   // event.* handlers (except event.onCandle)

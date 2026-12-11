@@ -214,7 +214,7 @@ if (!summary && report?.lines) {
       largestLoss: getNum('Largest Loss'),
       sharpeRatio: getNum('Sharpe Ratio'),
       sortinoRatio: getNum('Sortino Ratio'),
-      calmarRatio: getNum('Calmar (Net / Max DD)'),
+      calmarRatio: getNum('Calmar (ann.)'),
       minimumBalance: getNum('Minimum Balance'),
     }
   };
@@ -585,10 +585,13 @@ function generateInterpretation() {
   interp.push('### Source Strategy');
   interp.push('');
   if (manifest?.strategyFile) {
+    // Basename only — the manifest records the path as invoked, which on
+    // Windows is a full drive path that bloats the report table.
+    const baseName = (p) => String(p).split(/[\\/]/).pop();
     interp.push('| Field | Value |');
     interp.push('|-------|-------|');
-    interp.push(`| Strategy file | \`${manifest.strategyFile}\` |`);
-    if (manifest.portFile) interp.push(`| Port (.mjs) | \`${manifest.portFile}\` |`);
+    interp.push(`| Strategy file | \`${baseName(manifest.strategyFile)}\` |`);
+    if (manifest.portFile) interp.push(`| Port (.mjs) | \`${baseName(manifest.portFile)}\` |`);
     if (manifest.scriptName) interp.push(`| Script | ${manifest.scriptName} |`);
     if (manifest.symbol) interp.push(`| Symbol / TF | ${manifest.symbol} ${manifest.timeframe || ''} |`);
     if (manifest.broker) {
