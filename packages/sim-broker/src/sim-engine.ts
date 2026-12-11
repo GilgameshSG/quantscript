@@ -1360,8 +1360,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
     // ── Partial close: split closed-leg record, keep remainder open ─────────
     if (isPartial) {
+      const legSeqId = this.nextSeqId++;
       const closedLeg: Trade = {
-        ticket: this.nextSeqId++,
+        ticket: legSeqId,
         entryId: trade.entryId,
         symbol: trade.symbol,
         direction: trade.direction,
@@ -1377,7 +1378,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         swap: swapPortion,
         status: 'closed',
         comment: trade.comment,
-        seqId: this.nextSeqId++,
+        seqId: legSeqId,
       };
 
       // Reduce the open trade's quantities; same ticket & seqId

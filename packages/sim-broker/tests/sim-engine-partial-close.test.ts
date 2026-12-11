@@ -151,10 +151,9 @@ describe('SimEngine partial close', () => {
       expect(slAfter!.qty).toBe(2);
       expect(tpAfter!.qty).toBe(2);
 
-      // No phantom cash: equity should be near initial capital
+      // No phantom cash: equity should exactly reconcile
       const result = eng.finalize();
-      expect(result.finalEquity).toBeGreaterThan(0);
-      expect(result.finalEquity).toBeLessThan(50000); // not phantom-inflated
+      expect(result.finalEquity).toBe(9994);
     });
   });
 
@@ -438,8 +437,8 @@ describe('SimEngine partial close', () => {
       expect(engBuy.getPendingExits().length).toBeGreaterThan(0); // TP still pending
 
       const resBuy = engBuy.finalize();
-      // Should not have phantom negative equity
-      expect(resBuy.finalEquity).toBeGreaterThan(5000);
+      // Should not have phantom negative equity — exact reconciliation
+      expect(resBuy.finalEquity).toBe(10006);
 
       // Sell test
       const engSell = engine();
@@ -457,8 +456,7 @@ describe('SimEngine partial close', () => {
       expect(engSell.getPendingExits().length).toBeGreaterThan(0);
 
       const resSell = engSell.finalize();
-      expect(resSell.finalEquity).toBeGreaterThan(0);
-      expect(resSell.finalEquity).toBeLessThan(50000); // not phantom-inflated
+      expect(resSell.finalEquity).toBe(9994); // not phantom-inflated — exact reconciliation
     });
   });
 });
