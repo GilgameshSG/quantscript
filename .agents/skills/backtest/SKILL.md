@@ -60,8 +60,14 @@ truth for results.** Always parse results from the journal with
 
 ## Step 1 — Date window
 
-`--from` is inclusive; `--to` is **exclusive** (the month specified is NOT
-included — `--to 2026-07` means data through end of June 2026).
+Both pipelines are **inclusive on both ends**: a bar is kept when
+`from <= time <= to`.
+
+- CLI interpreter: `--to` is the exact cutoff second and IS included.
+  `--to 1782864000` (2026-07-01 00:00) includes that one July bar; use
+  `--to 1782863999` to stop at the last June bar.
+- `.mjs` port: `--to YYYY-MM` becomes the FIRST second of that month, so
+  `--to 2026-07` means all of June PLUS the single 2026-07-01 00:00 bar.
 
 - CLI interpreter: integer Unix seconds UTC:
   `node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-07-01T00:00:00Z')/1000)"`
@@ -131,7 +137,7 @@ the shell CWD; absolute paths are used as-is.
 |---|---|
 | `--jsonl` | Write the JSONL journal (omit for console-only output) |
 | `--runs-dir <dir>` | Journal dir (default `mybacktests/qs/runs`) |
-| `--from` / `--to` | Window as `YYYY-MM` (exclusive `--to`) |
+| `--from` / `--to` | Window as `YYYY-MM` (`--to` includes the first bar of the given month) |
 | `--data-dir <dir>` | OHLC data dir (default `mybacktests/ohlc`) |
 | `--symbol` / `--timeframe` | Override strategy symbol / timeframe |
 | `--lotsize <n>` etc. | Override strategy `input.*` defaults |
