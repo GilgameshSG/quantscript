@@ -2,7 +2,7 @@
  * Backfill candle fetching — for the case where the caller requests an exact
  * bar count WITHOUT a cut-off start date: fetch the latest `bars` bars,
  * walking the fetch window progressively further back in time until the
- * provider has yielded that many bars or its history is exhausted.
+ * provider has yielded that many bars or the bounded search ends.
  *
  * Why: callers historically computed `from = to - bars × tfSecs` and handed
  * that window to the adapter, which returns "every bar that exists in the
@@ -10,8 +10,11 @@
  * without producing bars — e.g. 2500 × 5m XAUUSD resolved to only ~1786 real
  * bars (~8.7 days of wall clock). This helper treats the bar count as a hard
  * contract: keep paging back until N bars are in hand, capped by `maxBars`
- * (default 10,000). When history runs out first, return what we have with a
- * WARN.
+ * (default 10,000). Empty windows widen to cross closures but never past one
+ * week, and two consecutive week-long empties end the search — a dead feed
+ * must fail fast, not crawl backward for months. If the search stops short,
+ * return what we have with a WARN; empty windows alone do not prove that the
+ * provider's history is exhausted.
  */
 
 import type { Candle, CandleSeries } from '../types.ts';
@@ -21,6 +24,23 @@ import { parseTimeframeToSeconds } from './candle-utils.ts';
 
 /** Hard ceiling on how many bars a backfill will ever pursue. */
 export const DEFAULT_BACKFILL_MAX_BARS = 10_000;
+
+/**
+ * Longest wall-clock span a single fetch window may widen to when it comes
+ * back empty. Market closures (weekends, holidays) top out around three days,
+ * so a week-long window always contains open-market days: an empty one means
+ * the provider is down, not that history is exhausted. Without this bound a
+ * dead feed widens to ~35 days per window and walks months into the past,
+ * overrunning the execution-cycle timeout that guards deployment runs.
+ */
+const WIDEN_MAX_WINDOW_SECS = 7 * 24 * 3600;
+
+/**
+ * Consecutive week-long empty windows tolerated before the search stops.
+ * Two such windows span ~14 days with zero bars — decisive evidence of an
+ * outage (or an unserved symbol), not a gap worth paging across.
+ */
+const MAX_CONSECUTIVE_EMPTY_CAP_WINDOWS = 2;
 
 export interface BackfillFetchOptions {
   symbol: string;
@@ -36,8 +56,7 @@ export interface BackfillFetchOptions {
   log?: (message: string, level: LogLevel, tag?: LogTag) => void;
 }
 
-/** Match "provider has nothing for this window" errors so paging can stop
- * gracefully instead of aborting (adapters throw on empty ranges). */
+/** Match empty-window errors so the search can cross market closures. */
 function isEmptyWindowError(msg: string): boolean {
   return /no data|not found|no bars|no candles/i.test(msg);
 }
@@ -45,10 +64,11 @@ function isEmptyWindowError(msg: string): boolean {
 /**
  * Fetch exactly `bars` of the most-recent candles for a symbol/timeframe by
  * requesting successive wall-clock windows (newest → oldest) and merging
- * results deduped by bar time. Each window is sized to the still-missing bar
- * count, so gap-heavy feeds simply walk further back rather than returning
- * short. Throws only when the very first window fails with a non-empty-window
- * error (e.g. bad symbol) — partial history is returned with a WARN.
+ * results deduped by bar time. Start with the still-missing bar count, then
+ * widen empty windows to cross weekends even when only one bar is missing —
+ * but never past a week of slots, and never more than twice in a row at that
+ * width. Search at most 40 windows, never before Unix time zero. If no bars
+ * can be collected, throw; otherwise a short result carries a WARN.
  */
 export async function fetchCandlesBackfill(
   adapter: CandleAdapter,
@@ -70,18 +90,28 @@ export async function fetchCandlesBackfill(
   const collected = new Map<number, Candle>();
   let template: CandleSeries | null = null;
   let windowTo = to;
-  let emptyPages = 0;
-  let historyExhausted = false;
+  let windowBars = request + 1;
+  // Limit each window independently of the output cap: maxBars=1 must still
+  // allow a search across a weekend, but an empty window never widens past
+  // WIDEN_MAX_WINDOW_SECS of wall-clock time.
+  const maxWindowBars = Math.max(request + 1, Math.ceil(WIDEN_MAX_WINDOW_SECS / tfSecs));
+  let lastEmptyError: unknown;
+  let consecutiveCapEmpties = 0;
+  let stopReason = 'backfill request limit reached';
 
-  // Every iteration advances the window strictly backward by ≥2 bar slots,
-  // so the loop is bounded even for providers that always return data.
   const MAX_PAGES = 40;
   for (let page = 0; page < MAX_PAGES; page++) {
     const need = request - collected.size;
     if (need <= 0) break;
 
-    const windowFrom = windowTo - (need + 1) * tfSecs;
-    let result: CandleSeries;
+    if (windowTo < 0) {
+      stopReason = 'reached Unix time zero';
+      break;
+    }
+    const windowBarsUsed = windowBars;
+    const windowFrom = Math.max(0, windowTo - windowBars * tfSecs);
+    const previousCount = collected.size;
+    let result: CandleSeries | null = null;
     try {
       result = await adapter.fetchCandles({
         symbol: options.symbol,
@@ -93,32 +123,46 @@ export async function fetchCandlesBackfill(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!isEmptyWindowError(msg)) {
-        // A genuine provider failure. If nothing collected yet, surface it;
-        // otherwise treat it as "no earlier history" and stop paging.
+        // Preserve a partial result on provider failure, but do not call it
+        // exhausted history: the request failed before we could check.
         if (collected.size === 0) throw err;
-        historyExhausted = true;
+        stopReason = `provider request failed: ${msg}`;
         break;
       }
-      // Empty window: recent requests can land entirely in a weekend/holiday
-      // gap — keep walking back. But a streak of empties with zero bars ever
-      // collected means the symbol simply has no data (e.g. unknown symbol).
-      emptyPages++;
-      if (collected.size === 0 && emptyPages >= 2) throw err;
-      if (emptyPages >= 3) {
-        historyExhausted = true;
-        break;
-      }
-      windowTo = windowFrom - 1;
-      continue;
+      lastEmptyError = err;
     }
-    emptyPages = 0;
-    template ??= result;
 
-    for (const c of result.candles) {
-      // Defensive: adapters should already be range-clamped.
-      if (c.time > windowTo || c.time <= windowFrom - 1) continue;
-      collected.set(c.time, c);
+    if (result) {
+      for (const c of result.candles) {
+        // Defensive: adapters should already be range-clamped.
+        if (c.time > windowTo || c.time <= windowFrom - 1) continue;
+        collected.set(c.time, c);
+      }
     }
+
+    const gainedBars = collected.size > previousCount;
+    if (gainedBars) {
+      template ??= result!;
+      consecutiveCapEmpties = 0;
+    } else if (windowBarsUsed >= maxWindowBars) {
+      // A full week always spans open-market days; an empty one is a fault,
+      // not a closure. Stop instead of walking back through months of a dead
+      // feed — the caller gets the partial result (or the empty error) fast.
+      if (++consecutiveCapEmpties >= MAX_CONSECUTIVE_EMPTY_CAP_WINDOWS) {
+        stopReason =
+          `no bars across ${consecutiveCapEmpties} consecutive `
+          + `${Math.round(WIDEN_MAX_WINDOW_SECS / 86400)}-day windows`;
+        break;
+      }
+    } else {
+      consecutiveCapEmpties = 0;
+    }
+
+    // Treat empty arrays and no-data exceptions identically. Repeated small
+    // windows would exhaust the request budget inside a weekend; widen them.
+    windowBars = gainedBars
+      ? request - collected.size + 1
+      : Math.min(windowBars * 2, maxWindowBars);
 
     // Advance: the next window ends just before this one started. (The
     // adapter covered everything in [windowFrom, windowTo]; anything it
@@ -134,13 +178,14 @@ export async function fetchCandlesBackfill(
     log(
       `[backfill] ${adapter.name} has only ${candles.length} bars of `
       + `${options.symbol} (${options.timeframe}) — requested ${options.bars}`
-      + (historyExhausted ? ' (provider history exhausted at this timeframe)' : '')
+      + (candles.length < request ? ` (${stopReason})` : '')
       + (options.bars > cap ? ` (hard cap ${cap} applied)` : ''),
       LogLevel.WARN,
     );
   }
 
   if (!template) {
+    if (lastEmptyError) throw lastEmptyError;
     throw new Error(
       `${adapter.name} returned no data for "${options.symbol}" (${options.timeframe}).`,
     );

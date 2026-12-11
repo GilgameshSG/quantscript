@@ -24,6 +24,13 @@ export type PositionType = 'hedging' | 'netting' | 'any';
 
 export interface ScriptDataConfig {
   symbol?: string;
+  /**
+   * Per-broker traded symbol map: broker adapter name → symbol on that broker.
+   * Its keys double as the script's supported-broker list for multi-broker
+   * deployment. `symbol` stays the canonical/backtest symbol. Hosts resolve
+   * the deployment symbol from this map and refuse brokers absent from it.
+   */
+  symbols?: Record<string, string>;
   timeframe?: string;
   bars?: number;
   from?: number;
@@ -72,6 +79,19 @@ export function dataConfigFromFields(fields: Record<string, unknown>): ScriptDat
       case 'symbol':
         if (typeof val === 'string') config.symbol = val;
         break;
+      case 'symbols': {
+        // Per-broker symbol map. Lenient here: keep only non-empty string
+        // entries of a plain object. Strict validation (known broker keys,
+        // alias collisions) lives in the deploying host, which refuses loudly.
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          const map: Record<string, string> = {};
+          for (const [k, v] of Object.entries(val)) {
+            if (typeof v === 'string' && v.length > 0) map[k] = v;
+          }
+          config.symbols = map;
+        }
+        break;
+      }
       case 'resolution':
         if (typeof val === 'string') config.timeframe = val;
         break;
@@ -215,7 +235,7 @@ export function applyDeclAliases(decl: Record<string, unknown>): Record<string, 
 
 /** Candles() top-level keys read by dataConfigFromFields, after aliasing. */
 export const CANDLES_DECL_KEYS = [
-  'symbol', 'resolution', 'bars', 'from', 'to', 'from_timestamp', 'to_timestamp',
+  'symbol', 'symbols', 'resolution', 'bars', 'from', 'to', 'from_timestamp', 'to_timestamp',
   'adapter', 'file', 'fill_file', 'stream', 'poll',
 ] as const;
 

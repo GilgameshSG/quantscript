@@ -378,6 +378,19 @@ export {
   type TicksConfig,
 } from './strategy-config.ts';
 
+// ── Deployment Bindings ─────────────────────────────────────────────────────
+// The versioned broker()/candles() overlay a deployment stores while its script
+// source stays canonical.
+export {
+  parseDeploymentBinding,
+  applyCandlesBinding,
+  applyBrokerBinding,
+  type DeploymentBindingV1,
+  type DeploymentBrokerBinding,
+  type DeploymentCandlesBinding,
+  type ParseDeploymentBindingResult,
+} from './deployment-binding.ts';
+
 // ── Symbol Registry ─────────────────────────────────────────────────────────
 export { getSymbolDefaults, registerSymbol, registerSymbols, getRegisteredSymbols, type SymbolDefaults } from '@quantscript/data';
 

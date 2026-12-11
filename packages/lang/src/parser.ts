@@ -878,14 +878,25 @@ class QuantScriptParser extends EmbeddedActionsParser {
     const properties: Array<{ key: string; value: AST.Expr }> = [];
     this.skipSemis();
     while (!this.lookaheadMatches(T.RBrace) && !this.isAtEnd()) {
-      const key = this.consumeIdentifier();
-      // ES6 shorthand: { symbol } ≡ { symbol: symbol }
-      if (this.lookaheadMatches(T.Colon)) {
+      // Quoted keys allow names that are not identifiers, e.g. the per-broker
+      // symbol map { "demotrader.net": "XAUUSD" }. Unescaped like string values.
+      // A quoted key must be followed by ':' — shorthand is identifier-only.
+      if (this.lookaheadMatches(T.StringLiteral)) {
+        const tok = this.consumeTok(T.StringLiteral);
+        const key = tok.image.slice(1, -1).replace(/\\(.)/g, '$1');
         this.consumeTok(T.Colon);
         const value = this.parseExpression();
         properties.push({ key, value });
       } else {
-        properties.push({ key, value: { type: 'Identifier', name: key } });
+        const key = this.consumeIdentifier();
+        // ES6 shorthand: { symbol } ≡ { symbol: symbol }
+        if (this.lookaheadMatches(T.Colon)) {
+          this.consumeTok(T.Colon);
+          const value = this.parseExpression();
+          properties.push({ key, value });
+        } else {
+          properties.push({ key, value: { type: 'Identifier', name: key } });
+        }
       }
       this.skipSemis();
       if (this.lookaheadMatches(T.Comma)) {

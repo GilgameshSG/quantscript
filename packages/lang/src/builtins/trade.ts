@@ -838,6 +838,18 @@ async function probeOrderPlacement(
 export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { current: RunLogger | null }, barHadTradeRef?: { current: boolean }, logFn?: LogFn, currentBarRef?: { current: Candle | null }, auditSinkRef?: { current: AuditSinkFn | null }, tradeContext?: TradeContext, isHistoricalBarRef?: HistoricalBarRef): BuiltinDef[] {
   const builtins: BuiltinDef[] = [];
 
+  // Orders may omit symbol: default to the deployment's resolved symbol so a
+  // multi-broker script never hardcodes the wrong instrument. An explicit
+  // symbol in the script still wins. With neither present, validation below
+  // fails loudly (convenience orders) or the broker rejects the empty symbol.
+  function applyDefaultSymbol(fields: Record<string, QSValue>): void {
+    const sym = fields['symbol'];
+    const missing = !sym || (typeof sym === 'object' && sym.kind === 'null');
+    if (missing && tradeContext?.symbol) {
+      fields['symbol'] = qsString(tradeContext.symbol);
+    }
+  }
+
   // Validate required convenience-order fields (symbol, qty or size).
   // Logs a visible ERROR so the user sees it even without awaiting the result.
   function validateConvenienceFields(fields: Record<string, QSValue>, method: string): string | null {
@@ -987,6 +999,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     argStyle: 'object',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
+      applyDefaultSymbol(fields);
       const req = parseCanonicalRequest(fields);
       const meta = extractJournalMeta(fields);
       return dispatchRequest(req, meta);
@@ -1000,6 +1013,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     argStyle: 'object',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
+      applyDefaultSymbol(fields);
       const err = validateConvenienceFields(fields, 'buy');
       if (err) return errorResult('INVALID_PARAM', err);
       const req = parseConvenienceRequest(fields, 'buy', 'market');
@@ -1015,6 +1029,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     argStyle: 'object',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
+      applyDefaultSymbol(fields);
       const err = validateConvenienceFields(fields, 'sell');
       if (err) return errorResult('INVALID_PARAM', err);
       const req = parseConvenienceRequest(fields, 'sell', 'market');
@@ -1030,6 +1045,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     argStyle: 'object',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
+      applyDefaultSymbol(fields);
       const err = validateConvenienceFields(fields, 'buyLimit');
       if (err) return errorResult('INVALID_PARAM', err);
       const req = parseConvenienceRequest(fields, 'buy', 'limit');
@@ -1045,6 +1061,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     argStyle: 'object',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
+      applyDefaultSymbol(fields);
       const err = validateConvenienceFields(fields, 'sellLimit');
       if (err) return errorResult('INVALID_PARAM', err);
       const req = parseConvenienceRequest(fields, 'sell', 'limit');
@@ -1060,6 +1077,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     argStyle: 'object',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
+      applyDefaultSymbol(fields);
       const err = validateConvenienceFields(fields, 'buyStop');
       if (err) return errorResult('INVALID_PARAM', err);
       const req = parseConvenienceRequest(fields, 'buy', 'stop');
@@ -1075,6 +1093,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     argStyle: 'object',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
+      applyDefaultSymbol(fields);
       const err = validateConvenienceFields(fields, 'sellStop');
       if (err) return errorResult('INVALID_PARAM', err);
       const req = parseConvenienceRequest(fields, 'sell', 'stop');

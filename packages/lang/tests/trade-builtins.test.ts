@@ -300,6 +300,76 @@ describe('Trade Builtins', () => {
     });
   });
 
+  describe('default order symbol from tradeContext', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const num = (value: number): QSValue => ({ kind: 'number', value });
+    const nul = (): QSValue => ({ kind: 'null' } as QSValue);
+
+    const tradeContext = {
+      deploymentId: 'd', strategyId: 's', deployRef: 'r', scriptId: 'sc',
+      runId: 'run', symbol: 'GOLD', mode: 'LIVE',
+    };
+
+    function captureCreateOrder() {
+      let captured: any = null;
+      mockBroker.createOrder = async (req: any) => {
+        captured = req;
+        return { success: true, orderId: 'sim-d1', symbol: req.symbol, side: req.side, type: req.type, qty: req.qty, status: 'pending' };
+      };
+      return () => captured;
+    }
+
+    function errorCode(result: QSValue): string | undefined {
+      if (result.kind !== 'object') return undefined;
+      const error = result.fields.get('error');
+      if (!error || error.kind !== 'object') return undefined;
+      const code = error.fields.get('code');
+      return code && code.kind === 'string' ? code.value : undefined;
+    }
+
+    it('fills an omitted symbol from the deployment symbol', async () => {
+      const captured = captureCreateOrder();
+      const buy = builtins({ tradeContext }).find(b => b.name === 'buy')!;
+      await buy.handler([obj([['qty', num(0.01)]])], {} as any);
+      expect(captured().symbol).toBe('GOLD');
+    });
+
+    it('fills a null symbol from the deployment symbol', async () => {
+      const captured = captureCreateOrder();
+      const sell = builtins({ tradeContext }).find(b => b.name === 'sell')!;
+      await sell.handler([obj([['symbol', nul()], ['qty', num(0.01)]])], {} as any);
+      expect(captured().symbol).toBe('GOLD');
+    });
+
+    it('lets an explicit symbol win over the deployment symbol', async () => {
+      const captured = captureCreateOrder();
+      const buy = builtins({ tradeContext }).find(b => b.name === 'buy')!;
+      await buy.handler([obj([['symbol', str('XAUUSD')], ['qty', num(0.01)]])], {} as any);
+      expect(captured().symbol).toBe('XAUUSD');
+    });
+
+    it('still fails loudly with no context symbol and no script symbol', async () => {
+      const buy = builtins().find(b => b.name === 'buy')!;
+      const result = await buy.handler([obj([['qty', num(0.01)]])], {} as any);
+      expect(errorCode(result)).toBe('INVALID_PARAM');
+    });
+
+    it('applies to createOrder and pending order types too', async () => {
+      const captured = captureCreateOrder();
+      const defs = builtins({ tradeContext });
+      await defs.find(b => b.name === 'createOrder')!.handler(
+        [obj([['side', str('buy')], ['qty', num(0.01)]])], {} as any);
+      expect(captured().symbol).toBe('GOLD');
+      await defs.find(b => b.name === 'buyLimit')!.handler(
+        [obj([['qty', num(0.01)], ['price', num(2000)]])], {} as any);
+      expect(captured().symbol).toBe('GOLD');
+      await defs.find(b => b.name === 'sellStop')!.handler(
+        [obj([['qty', num(0.01)], ['stopPrice', num(1900)]])], {} as any);
+      expect(captured().symbol).toBe('GOLD');
+    });
+  });
+
   describe('historical bar guard', () => {
     const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
     const str = (value: string): QSValue => ({ kind: 'string', value });

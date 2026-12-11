@@ -36,6 +36,37 @@ describe('extractDataConfig', () => {
     expect(config.timeframe).toBe('1m');
   });
 
+  it('extracts the per-broker symbols map without disturbing symbol/adapter', () => {
+    const source = `candles({ symbol: "XAUUSD", resolution: "5m", adapter: "demotrader.net", symbols: { "demotrader.net": "XAUUSD", "mintmarkets.mu": "GOLD" } });`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const config = extractDataConfig(ast!.candlesDecls);
+    expect(config.symbol).toBe('XAUUSD');
+    expect(config.provider).toBe('demotrader.net');
+    expect(config.symbols).toEqual({ 'demotrader.net': 'XAUUSD', 'mintmarkets.mu': 'GOLD' });
+  });
+
+  it('drops non-string and empty entries from the symbols map (lenient extraction)', () => {
+    const source = `candles({ symbol: "XAUUSD", symbols: { "demotrader.net": "XAUUSD", "mintmarkets.mu": "", "mintcfd.com": 42 } });`;
+    const { ast } = parse(source);
+    const config = extractDataConfig(ast!.candlesDecls);
+    expect(config.symbols).toEqual({ 'demotrader.net': 'XAUUSD' });
+  });
+
+  it('ignores a non-object symbols value', () => {
+    const source = `candles({ symbol: "XAUUSD", symbols: ["XAUUSD"] });`;
+    const { ast } = parse(source);
+    const config = extractDataConfig(ast!.candlesDecls);
+    expect(config.symbols).toBeUndefined();
+    expect(config.symbol).toBe('XAUUSD');
+  });
+
+  it('leaves symbols undefined for legacy scripts without a map', () => {
+    const { ast } = parse('candles({ symbol: "BTCUSD", resolution: "5m" });');
+    const config = extractDataConfig(ast!.candlesDecls);
+    expect(config.symbols).toBeUndefined();
+  });
+
   it('handles minimal candles() with only symbol', () => {
     const { ast } = parse('candles({ symbol: "XAUUSD" });');
     const config = extractDataConfig(ast!.candlesDecls);

@@ -302,6 +302,43 @@ describe('QuantScript Parser', () => {
     expect(keys).toEqual(['symbol', 'from', 'to']);
   });
 
+  // ── quoted object-literal keys ───────────────────────────────────────────
+
+  it('parses quoted keys containing dots (per-broker symbol map)', () => {
+    const source = `candles({ symbol: "XAUUSD", symbols: { "demotrader.net": "XAUUSD", "mintmarkets.mu": "GOLD" } });`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const obj = (ast!.candlesDecls[0].args[0] as any).value;
+    const map = obj.properties.find((p: any) => p.key === 'symbols');
+    expect(map.value.type).toBe('ObjectLiteral');
+    expect(map.value.properties.map((p: any) => p.key)).toEqual(['demotrader.net', 'mintmarkets.mu']);
+    expect(map.value.properties[1].value.value).toBe('GOLD');
+  });
+
+  it('unescapes quoted keys like string values', () => {
+    const source = `candles({ symbols: { "a\\"b": "XAUUSD" } });`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const obj = (ast!.candlesDecls[0].args[0] as any).value;
+    const map = obj.properties.find((p: any) => p.key === 'symbols');
+    expect(map.value.properties[0].key).toBe('a"b');
+  });
+
+  it('rejects a quoted key without a colon (no shorthand for strings)', () => {
+    const source = `candles({ symbols: { "demotrader.net" } });`;
+    const { errors } = parse(source);
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  it('keeps identifier shorthand working alongside quoted keys', () => {
+    const source = `candles({ symbol, symbols: { "demotrader.net": "BTCUSD" } });`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const obj = (ast!.candlesDecls[0].args[0] as any).value;
+    expect(obj.properties[0].key).toBe('symbol');
+    expect(obj.properties[0].value.type).toBe('Identifier');
+  });
+
   // ── ticks() declaration tests ────────────────────────────────────────────
 
   it('parses ticks() with single symbol and adapter', () => {

@@ -36,6 +36,7 @@ export interface RiskGuardLike {
 
 /** Read-only virtual-account surface consumed by harness code (strategy-do). */
 export interface VirtualAccountLike {
+  readonly positionsObservedAt: number | null;
   readonly allocatedCapital: number;
   readonly balance: number;
   readonly equity: number;
@@ -52,6 +53,7 @@ export interface VirtualAccountLike {
 
 /** BrokerStateSync surface consumed by the interpreter and harness code. */
 export interface LiveBrokerStateSyncLike {
+  readonly dispatchPaused: boolean;
   getVirtualAccount(): VirtualAccountLike | null;
   getCachedAccountInfo(): BrokerAccountInfo | null;
   updateConfig(config: Partial<LiveConfig>): void;

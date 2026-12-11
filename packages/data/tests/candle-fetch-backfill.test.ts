@@ -114,6 +114,89 @@ describe('fetchCandlesBackfill', () => {
     expect(new Set(times).size).toBe(times.length);
   });
 
+  describe.each([
+    ['empty response', undefined],
+    ['no-data exception', 'no data available'],
+  ] as const)('market gaps with %s', (_label, emptyError) => {
+    it('retrieves all 1500 gold bars across a full weekend after collecting 1379', async () => {
+      const recent = runOfBars(TO, 1379, TF_SEC);
+      const olderEnd = recent.at(-1)!.time - 48 * 3600;
+      const older = runOfBars(olderEnd, 200, TF_SEC);
+      const universe = new Map([...recent, ...older].map(c => [c.time, c]));
+      const adapter = makeStub({ universe, emptyError });
+      const warns: string[] = [];
+      const series = await fetchCandlesBackfill(adapter, {
+        symbol: 'XAUUSD', timeframe: TF, bars: 1500, to: TO,
+        log: (msg, level) => { if (level === LogLevel.WARN) warns.push(msg); },
+      });
+      const expected = [...universe.values()].sort((a, b) => a.time - b.time).slice(-1500);
+      expect(series.candles).toEqual(expected);
+      expect(series.candles).toHaveLength(1500);
+      expect(warns).toEqual([]);
+      expect(adapter.calls.length).toBeLessThanOrEqual(40);
+    });
+
+    it('crosses a weekend even when only one bar remains', async () => {
+      const recent = runOfBars(TO, 9, TF_SEC);
+      const older = runOfBars(TO - 72 * 3600, 5, TF_SEC);
+      const universe = new Map([...recent, ...older].map(c => [c.time, c]));
+      const adapter = makeStub({ universe, emptyError });
+      const series = await fetchCandlesBackfill(adapter, {
+        symbol: 'TEST', timeframe: TF, bars: 10, to: TO,
+      });
+      expect(series.candles).toEqual([older[0], ...recent.slice().reverse()]);
+      expect(adapter.calls.length).toBeLessThanOrEqual(40);
+    });
+
+    it.each([['1m', 60], ['5m', 300], ['1h', 3600]] as const)(
+      'starts inside a three-day closure on %s', async (timeframe, seconds) => {
+        const candles = runOfBars(TO - 72 * 3600, 10, seconds);
+        const universe = new Map(candles.map(c => [c.time, c]));
+        const adapter = makeStub({ universe, emptyError });
+        const series = await fetchCandlesBackfill(adapter, {
+          symbol: 'TEST', timeframe, bars: 3, to: TO,
+        });
+        expect(series.candles).toEqual(candles.slice(0, 3).reverse());
+        expect(adapter.calls.length).toBeLessThanOrEqual(40);
+      },
+    );
+  });
+
+  it('bounds the search when the provider returns empty arrays forever', async () => {
+    const adapter = makeStub({ universe: new Map() });
+    await expect(fetchCandlesBackfill(adapter, {
+      symbol: 'TEST', timeframe: TF, bars: 5, to: TO,
+    })).rejects.toThrow(/no data/i);
+    // Two consecutive week-long empty windows end the search — far short of
+    // the 40-page request budget.
+    expect(adapter.calls.length).toBeLessThan(20);
+    for (let i = 1; i < adapter.calls.length; i++) {
+      expect(adapter.calls[i].to).toBe(adapter.calls[i - 1].from - 1);
+    }
+  });
+
+  it('stops widening after repeated week-long empty windows (provider outage)', async () => {
+    // 10 bars at the tip, then nothing — the feed is up for the first request
+    // and dead afterwards (the incident signature).
+    const universe = new Map<number, Candle>();
+    for (const c of runOfBars(TO, 10, TF_SEC)) universe.set(c.time, c);
+    const adapter = makeStub({ universe, emptyError: 'no data available' });
+    const warns: string[] = [];
+    const series = await fetchCandlesBackfill(adapter, {
+      symbol: 'XAUUSD.c', timeframe: TF, bars: 100, to: TO,
+      log: (msg, level) => { if (level === LogLevel.WARN) warns.push(msg); },
+    });
+    expect(series.candles).toHaveLength(10);
+    expect(adapter.calls.length).toBeLessThanOrEqual(10);
+    // Never widens past ~a week of slots at 5m.
+    for (const call of adapter.calls) {
+      expect(call.to - call.from).toBeLessThanOrEqual(7 * 86400 + TF_SEC);
+    }
+    // The search gives up within a bounded look-back, not months of history.
+    expect(TO - adapter.calls.at(-1)!.from).toBeLessThan(30 * 86400);
+    expect(warns.some((w) => /only 10 bars/i.test(w) && /7-day windows/.test(w))).toBe(true);
+  });
+
   it('ignores bars the provider leaks outside the requested window', async () => {
     const universe = new Map<number, Candle>();
     for (const c of runOfBars(TO, 20, TF_SEC)) universe.set(c.time, c);
@@ -159,6 +242,7 @@ describe('fetchCandlesBackfill', () => {
     await expect(
       fetchCandlesBackfill(adapter, { symbol: 'NOPE', timeframe: TF, bars: 5, to: TO }),
     ).rejects.toThrow(/not found/i);
+    expect(adapter.calls.length).toBeLessThan(20);
   });
 
   it('caps at maxBars (default 10,000) and logs a cap WARN', async () => {
