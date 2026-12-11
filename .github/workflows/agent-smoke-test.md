@@ -23,6 +23,9 @@ safe-outputs:
   add-comment:
     max: 1
     target: "*"
+  # v1.4.8 detector is Codex/Copilot-only and cannot reach OpenRouter; re-enable when gh-aw ships Pi-native detection.
+  threat-detection:
+    enabled: false
 ---
 
 # Agent Smoke Test
