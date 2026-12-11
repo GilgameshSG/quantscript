@@ -179,6 +179,59 @@ function findLookbackUsage(src) {
   return [...examples];
 }
 
+/** Skip a quoted literal; `start` is the opening quote. Returns the closing quote index. */
+function skipQuoted(text, start) {
+  const quote = text[start];
+  let pos = start + 1;
+  while (pos < text.length) {
+    if (text[pos] === '\\') { pos += 2; continue; }
+    if (text[pos] === quote) return pos;
+    pos++;
+  }
+  return text.length;
+}
+
+/**
+ * Same-length copy of `src` where comments and string/template literal contents
+ * are blanked to spaces (newlines preserved, indices map 1:1 to the original).
+ * Detection logic runs on the mask so code mentioned inside a comment or string
+ * can never trigger a refusal.
+ *
+ * Limitations by design: regex literals are not recognised, and template
+ * `${...}` contents are blanked along with the template.
+ */
+function maskNonCode(src) {
+  const out = src.split('');
+  const blank = (from, to) => { for (let k = from; k < to; k++) if (out[k] !== '\n') out[k] = ' '; };
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '/' && src[i + 1] === '/') {
+      let nl = src.indexOf('\n', i); if (nl < 0) nl = src.length;
+      blank(i, nl); i = nl; continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      let end = src.indexOf('*/', i + 2); end = end < 0 ? src.length : end + 2;
+      blank(i, end); i = end; continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const end = skipQuoted(src, i);
+      blank(i, Math.min(end + 1, src.length)); i = end + 1; continue;
+    }
+    if (ch === '`') {
+      let pos = i + 1;
+      while (pos < src.length) {
+        if (src[pos] === '\\') { pos += 2; continue; }
+        if (src[pos] === '`') break;
+        pos++;
+      }
+      blank(i, Math.min(pos + 1, src.length)); i = pos + 1; continue;
+    }
+    i++;
+  }
+  return out.join('');
+}
+
 function checkUnsupportedBuiltins(source) {
   const unsupported = [];
 
@@ -193,12 +246,12 @@ function checkUnsupportedBuiltins(source) {
   }
 
   // strategy.* namespace — member-level allowlist (shim covers introspection
-  // calls and per-bar properties; unknown members fail loudly). Scan with
-  // comments stripped so commented-out code doesn't trigger the check.
-  const sourceNoComments = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\/\/.*$/gm, '');
+  // calls and per-bar properties; unknown members fail loudly). Scanned on the
+  // comment/string-masked copy so prose can never trigger the check.
+  const code = maskNonCode(source);
   let usesStrategy = false;
   const unknownMembers = new Set();
-  for (const m of sourceNoComments.matchAll(/\bstrategy\.(\w+)/g)) {
+  for (const m of code.matchAll(/\bstrategy\.(\w+)/g)) {
     const name = m[1];
     if (STRATEGY_CALL_MEMBERS.has(name) || STRATEGY_PROP_MEMBERS.has(name)) {
       usesStrategy = true;
@@ -216,7 +269,7 @@ function checkUnsupportedBuiltins(source) {
   }
 
   // Series lookback — the port has no history buffers for [n] on numbers.
-  const lookbacks = findLookbackUsage(sourceNoComments);
+  const lookbacks = findLookbackUsage(code);
   if (lookbacks.length > 0) {
     unsupported.push(`series lookback (${lookbacks.slice(0, 3).join(', ')}) — .mjs ports have no history buffers`);
   }
