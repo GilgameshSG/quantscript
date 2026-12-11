@@ -7,7 +7,7 @@ import { type BuiltinDef, createBuiltinFactory } from './types.ts';
 import type { RuntimeContext } from '../runtime-context.ts';
 import {
   type IndicatorState,
-  createState, pushHistory, readHistory, historyToQS,
+  createState, pushHistory, pushHistoryMulti, readHistory, historyToQS,
   seriesId, DEFAULT_HISTORY_DEPTH, WindowBuffer,
 } from './indicator-state.ts';
 import {
@@ -89,12 +89,13 @@ function withLazySeriesFromState(
   result: QSValue,
   state: IndicatorState,
   fallbackFn?: (offset: number) => QSValue,
+  channel = 0,
 ): QSValue {
   if (isNull(result)) return result;
   const virtualSeries = {
     get(offset: number = 0): QSValue | undefined {
       if (offset < state.historyCount) {
-        const val = readHistory(state, offset);
+        const val = readHistory(state, offset, channel);
         return val !== null ? qsNumber(val) : qsNumber(NaN);
       }
       // Beyond history buffer — fall back to stateless recompute if available.
@@ -1258,9 +1259,11 @@ export function getTaBuiltins(): BuiltinDef[] {
           if (!isNaN(result.macd)) lastResult = result;
         }
         const macdVal = lastResult && !isNaN(lastResult.macd) ? lastResult.macd : null;
-        pushHistory(state, macdVal);
-        (state as any).lastSignal = lastResult && !isNaN(lastResult.signal) ? lastResult.signal : null;
-        (state as any).lastHistogram = lastResult && !isNaN(lastResult.histogram) ? lastResult.histogram : null;
+        const sigVal = lastResult && !isNaN(lastResult.signal) ? lastResult.signal : null;
+        const histVal = lastResult && !isNaN(lastResult.histogram) ? lastResult.histogram : null;
+        pushHistoryMulti(state, [macdVal, sigVal, histVal]);
+        (state as any).lastSignal = sigVal;
+        (state as any).lastHistogram = histVal;
         _runtimeCtx.setIndicatorState(key, state);
         const macdQS = macdVal !== null ? qsNumber(macdVal) : qsNumber(NaN);
         const signalQS = (state as any).lastSignal !== null ? qsNumber((state as any).lastSignal) : qsNumber(NaN);
@@ -1269,8 +1272,8 @@ export function getTaBuiltins(): BuiltinDef[] {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(macdQS, state, (o) => { const [m] = fallback(o); return qsNumber(m); }),
-            withLazySeriesFromState(signalQS, state, (o) => { const [, s] = fallback(o); return qsNumber(s); }),
-            withLazySeriesFromState(histQS, state, (o) => { const [, , h] = fallback(o); return qsNumber(h); }),
+            withLazySeriesFromState(signalQS, state, (o) => { const [, s] = fallback(o); return qsNumber(s); }, 1),
+            withLazySeriesFromState(histQS, state, (o) => { const [, , h] = fallback(o); return qsNumber(h); }, 2),
           ],
         };
       }
@@ -1283,8 +1286,8 @@ export function getTaBuiltins(): BuiltinDef[] {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(historyToQS(macdVal), state, (o) => { const [m] = fallback(o); return qsNumber(m); }),
-            withLazySeriesFromState(signalVal !== null ? qsNumber(signalVal) : qsNumber(NaN), state, (o) => { const [, s] = fallback(o); return qsNumber(s); }),
-            withLazySeriesFromState(histVal !== null ? qsNumber(histVal) : qsNumber(NaN), state, (o) => { const [, , h] = fallback(o); return qsNumber(h); }),
+            withLazySeriesFromState(signalVal !== null ? qsNumber(signalVal) : qsNumber(NaN), state, (o) => { const [, s] = fallback(o); return qsNumber(s); }, 1),
+            withLazySeriesFromState(histVal !== null ? qsNumber(histVal) : qsNumber(NaN), state, (o) => { const [, , h] = fallback(o); return qsNumber(h); }, 2),
           ],
         };
       }
@@ -1296,12 +1299,14 @@ export function getTaBuiltins(): BuiltinDef[] {
         const intermediateBarIdx = (state as any).lastBarIndex;
         const offsetFromCurrent = barIdx - intermediateBarIdx;
         const v = series.get(offsetFromCurrent);
-        if (!v || isNull(v)) { pushHistory(state, null); continue; }
+        if (!v || isNull(v)) { pushHistoryMulti(state, [null, null, null]); continue; }
         const result = instance.update(toNumber(v));
         const macdVal = !isNaN(result.macd) ? result.macd : null;
-        pushHistory(state, macdVal);
-        (state as any).lastSignal = !isNaN(result.signal) ? result.signal : null;
-        (state as any).lastHistogram = !isNaN(result.histogram) ? result.histogram : null;
+        const sigVal = !isNaN(result.signal) ? result.signal : null;
+        const histVal = !isNaN(result.histogram) ? result.histogram : null;
+        pushHistoryMulti(state, [macdVal, sigVal, histVal]);
+        (state as any).lastSignal = sigVal;
+        (state as any).lastHistogram = histVal;
       }
 
       const macdVal = readHistory(state, 0);
@@ -1311,8 +1316,8 @@ export function getTaBuiltins(): BuiltinDef[] {
         kind: 'array' as const,
         values: [
           withLazySeriesFromState(historyToQS(macdVal), state, (o) => { const [m] = fallback(o); return qsNumber(m); }),
-          withLazySeriesFromState(signalVal !== null ? qsNumber(signalVal) : qsNumber(NaN), state, (o) => { const [, s] = fallback(o); return qsNumber(s); }),
-          withLazySeriesFromState(histVal !== null ? qsNumber(histVal) : qsNumber(NaN), state, (o) => { const [, , h] = fallback(o); return qsNumber(h); }),
+          withLazySeriesFromState(signalVal !== null ? qsNumber(signalVal) : qsNumber(NaN), state, (o) => { const [, s] = fallback(o); return qsNumber(s); }, 1),
+          withLazySeriesFromState(histVal !== null ? qsNumber(histVal) : qsNumber(NaN), state, (o) => { const [, , h] = fallback(o); return qsNumber(h); }, 2),
         ],
       };
     }, ['source', 'fastLength', 'slowLength', 'signalLength']),
@@ -1483,16 +1488,16 @@ export function getTaBuiltins(): BuiltinDef[] {
         const lowerVal = lastResult && !isNaN(lastResult[0]) ? lastResult[0] : null;
         const middleVal = lastResult && !isNaN(lastResult[1]) ? lastResult[1] : null;
         const upperVal = lastResult && !isNaN(lastResult[2]) ? lastResult[2] : null;
-        pushHistory(state, middleVal);
+        pushHistoryMulti(state, [middleVal, lowerVal, upperVal]);
         (state as any).lastLower = lowerVal;
         (state as any).lastUpper = upperVal;
         _runtimeCtx.setIndicatorState(key, state);
         return {
           kind: 'array' as const,
           values: [
-            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = fallback(o); return qsNumber(l); }),
+            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = fallback(o); return qsNumber(l); }, 1),
             withLazySeriesFromState(middleVal !== null ? qsNumber(middleVal) : qsNumber(NaN), state, (o) => { const [, m] = fallback(o); return qsNumber(m); }),
-            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = fallback(o); return qsNumber(u); }),
+            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = fallback(o); return qsNumber(u); }, 2),
           ],
         };
       }
@@ -1504,9 +1509,9 @@ export function getTaBuiltins(): BuiltinDef[] {
         return {
           kind: 'array' as const,
           values: [
-            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = fallback(o); return qsNumber(l); }),
+            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = fallback(o); return qsNumber(l); }, 1),
             withLazySeriesFromState(historyToQS(middleVal), state, (o) => { const [, m] = fallback(o); return qsNumber(m); }),
-            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = fallback(o); return qsNumber(u); }),
+            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = fallback(o); return qsNumber(u); }, 2),
           ],
         };
       }
@@ -1518,12 +1523,14 @@ export function getTaBuiltins(): BuiltinDef[] {
         const intermediateBarIdx = (state as any).lastBarIndex;
         const offsetFromCurrent = barIdx - intermediateBarIdx;
         const v = series.get(offsetFromCurrent);
-        if (!v || isNull(v)) { pushHistory(state, null); continue; }
+        if (!v || isNull(v)) { pushHistoryMulti(state, [null, null, null]); continue; }
         const result = instance.update(toNumber(v));
         const middleVal = !isNaN(result[1]) ? result[1] : null;
-        pushHistory(state, middleVal);
-        (state as any).lastLower = !isNaN(result[0]) ? result[0] : null;
-        (state as any).lastUpper = !isNaN(result[2]) ? result[2] : null;
+        const lowerVal = !isNaN(result[0]) ? result[0] : null;
+        const upperVal = !isNaN(result[2]) ? result[2] : null;
+        pushHistoryMulti(state, [middleVal, lowerVal, upperVal]);
+        (state as any).lastLower = lowerVal;
+        (state as any).lastUpper = upperVal;
       }
 
       const middleVal = readHistory(state, 0);
@@ -1532,9 +1539,9 @@ export function getTaBuiltins(): BuiltinDef[] {
       return {
         kind: 'array' as const,
         values: [
-          withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNull(), state, (o) => { const [l] = fallback(o); return isNaN(l) ? qsNull() : qsNumber(l); }),
+          withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNull(), state, (o) => { const [l] = fallback(o); return isNaN(l) ? qsNull() : qsNumber(l); }, 1),
           withLazySeriesFromState(historyToQS(middleVal), state, (o) => { const [, m] = fallback(o); return isNaN(m) ? qsNull() : qsNumber(m); }),
-          withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNull(), state, (o) => { const [,, u] = fallback(o); return isNaN(u) ? qsNull() : qsNumber(u); }),
+          withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNull(), state, (o) => { const [,, u] = fallback(o); return isNaN(u) ? qsNull() : qsNumber(u); }, 2),
         ],
       };
     }, ['source', 'length', 'mult']),
@@ -1592,16 +1599,16 @@ export function getTaBuiltins(): BuiltinDef[] {
         const lowerVal = lastResult && !isNaN(lastResult[0]) ? lastResult[0] : null;
         const middleVal = lastResult && !isNaN(lastResult[1]) ? lastResult[1] : null;
         const upperVal = lastResult && !isNaN(lastResult[2]) ? lastResult[2] : null;
-        pushHistory(state, middleVal);
+        pushHistoryMulti(state, [middleVal, lowerVal, upperVal]);
         (state as any).lastLower = lowerVal;
         (state as any).lastUpper = upperVal;
         _runtimeCtx.setIndicatorState(key, state);
         return {
           kind: 'array' as const,
           values: [
-            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = compute(o); return qsNumber(l); }),
+            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = compute(o); return qsNumber(l); }, 1),
             withLazySeriesFromState(middleVal !== null ? qsNumber(middleVal) : qsNumber(NaN), state, (o) => { const [, m] = compute(o); return qsNumber(m); }),
-            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = compute(o); return qsNumber(u); }),
+            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = compute(o); return qsNumber(u); }, 2),
           ],
         };
       }
@@ -1613,9 +1620,9 @@ export function getTaBuiltins(): BuiltinDef[] {
         return {
           kind: 'array' as const,
           values: [
-            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = compute(o); return qsNumber(l); }),
+            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = compute(o); return qsNumber(l); }, 1),
             withLazySeriesFromState(historyToQS(middleVal), state, (o) => { const [, m] = compute(o); return qsNumber(m); }),
-            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = compute(o); return qsNumber(u); }),
+            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = compute(o); return qsNumber(u); }, 2),
           ],
         };
       }
@@ -1627,11 +1634,13 @@ export function getTaBuiltins(): BuiltinDef[] {
         const intermediateBarIdx = (state as any).lastBarIndex;
         const offsetFromCurrent = barIdx - intermediateBarIdx;
         const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent);
-        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistory(state, null); continue; }
+        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistoryMulti(state, [null, null, null]); continue; }
         const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
-        pushHistory(state, !isNaN(result[1]) ? result[1] : null);
-        (state as any).lastLower = !isNaN(result[0]) ? result[0] : null;
-        (state as any).lastUpper = !isNaN(result[2]) ? result[2] : null;
+        const lowerVal = !isNaN(result[0]) ? result[0] : null;
+        const upperVal = !isNaN(result[2]) ? result[2] : null;
+        pushHistoryMulti(state, [!isNaN(result[1]) ? result[1] : null, lowerVal, upperVal]);
+        (state as any).lastLower = lowerVal;
+        (state as any).lastUpper = upperVal;
       }
 
       const middleVal = readHistory(state, 0);
@@ -1640,9 +1649,9 @@ export function getTaBuiltins(): BuiltinDef[] {
       return {
         kind: 'array' as const,
         values: [
-          withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNull(), state, (o) => { const [l] = compute(o); return isNaN(l) ? qsNull() : qsNumber(l); }),
+          withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNull(), state, (o) => { const [l] = compute(o); return isNaN(l) ? qsNull() : qsNumber(l); }, 1),
           withLazySeriesFromState(historyToQS(middleVal), state, (o) => { const [, m] = compute(o); return isNaN(m) ? qsNull() : qsNumber(m); }),
-          withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNull(), state, (o) => { const [,, u] = compute(o); return isNaN(u) ? qsNull() : qsNumber(u); }),
+          withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNull(), state, (o) => { const [,, u] = compute(o); return isNaN(u) ? qsNull() : qsNumber(u); }, 2),
         ],
       };
     }, ['high', 'low', 'close', 'length', 'mult']),
@@ -1817,14 +1826,14 @@ export function getTaBuiltins(): BuiltinDef[] {
         }
         const valResult = lastResult && !isNaN(lastResult[0]) ? lastResult[0] : null;
         const dirResult = lastResult ? lastResult[1] : 1;
-        pushHistory(state, valResult);
+        pushHistoryMulti(state, [valResult, dirResult]);
         (state as any).lastDir = dirResult;
         _runtimeCtx.setIndicatorState(key, state);
         return {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(valResult !== null ? qsNumber(valResult) : qsNull(), state, fallbackVal),
-            withLazySeriesFromState(qsNumber(dirResult), state, fallbackDir),
+            withLazySeriesFromState(qsNumber(dirResult), state, fallbackDir, 1),
           ],
         };
       }
@@ -1836,7 +1845,7 @@ export function getTaBuiltins(): BuiltinDef[] {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(historyToQS(valResult), state, fallbackVal),
-            withLazySeriesFromState(qsNumber(dirResult), state, fallbackDir),
+            withLazySeriesFromState(qsNumber(dirResult), state, fallbackDir, 1),
           ],
         };
       }
@@ -1848,10 +1857,10 @@ export function getTaBuiltins(): BuiltinDef[] {
         const intermediateBarIdx = (state as any).lastBarIndex;
         const offsetFromCurrent = barIdx - intermediateBarIdx;
         const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent);
-        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistory(state, null); continue; }
+        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistoryMulti(state, [null, null]); continue; }
         const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
         const valResult = !isNaN(result[0]) ? result[0] : null;
-        pushHistory(state, valResult);
+        pushHistoryMulti(state, [valResult, result[1]]);
         (state as any).lastDir = result[1];
       }
 
@@ -1861,7 +1870,7 @@ export function getTaBuiltins(): BuiltinDef[] {
         kind: 'array' as const,
         values: [
           withLazySeriesFromState(historyToQS(valResult), state, fallbackVal),
-          withLazySeriesFromState(qsNumber(dirResult), state, fallbackDir),
+          withLazySeriesFromState(qsNumber(dirResult), state, fallbackDir, 1),
         ],
       };
     }, ['factor', 'length', 'high', 'low', 'close']),
@@ -2380,7 +2389,7 @@ export function getTaBuiltins(): BuiltinDef[] {
         return { kind: 'array' as const, values: [adxVal, isNaN(p) ? qsNull() : qsNumber(p), isNaN(m) ? qsNull() : qsNumber(m)] };
       }
 
-      const key = `adx:${len}:${seriesId(lowSeries)}:${seriesId(closeSeries)}`;
+      const key = `adx:${len}:${seriesId(highSeries)}:${seriesId(lowSeries)}:${seriesId(closeSeries)}`;
       let state = _runtimeCtx.getIndicatorState(key);
 
       if (!state) {
@@ -2398,7 +2407,7 @@ export function getTaBuiltins(): BuiltinDef[] {
         const adxVal = lastResult && !isNaN(lastResult[0]) ? lastResult[0] : null;
         const plusVal = lastResult && !isNaN(lastResult[1]) ? lastResult[1] : null;
         const minusVal = lastResult && !isNaN(lastResult[2]) ? lastResult[2] : null;
-        pushHistory(state, adxVal);
+        pushHistoryMulti(state, [adxVal, plusVal, minusVal]);
         (state as any).lastPlus = plusVal;
         (state as any).lastMinus = minusVal;
         _runtimeCtx.setIndicatorState(key, state);
@@ -2406,8 +2415,8 @@ export function getTaBuiltins(): BuiltinDef[] {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(adxVal !== null ? qsNumber(adxVal) : qsNull(), state, fallbackAdx),
-            withLazySeriesFromState(plusVal !== null ? qsNumber(plusVal) : qsNull(), state, fallbackPlus),
-            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus),
+            withLazySeriesFromState(plusVal !== null ? qsNumber(plusVal) : qsNull(), state, fallbackPlus, 1),
+            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus, 2),
           ],
         };
       }
@@ -2420,8 +2429,8 @@ export function getTaBuiltins(): BuiltinDef[] {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(historyToQS(adxVal), state, fallbackAdx),
-            withLazySeriesFromState(plusVal !== null ? qsNumber(plusVal) : qsNull(), state, fallbackPlus),
-            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus),
+            withLazySeriesFromState(plusVal !== null ? qsNumber(plusVal) : qsNull(), state, fallbackPlus, 1),
+            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus, 2),
           ],
         };
       }
@@ -2433,12 +2442,14 @@ export function getTaBuiltins(): BuiltinDef[] {
         const intermediateBarIdx = (state as any).lastBarIndex;
         const offsetFromCurrent = barIdx - intermediateBarIdx;
         const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent);
-        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistory(state, null); continue; }
+        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistoryMulti(state, [null, null, null]); continue; }
         const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
         const adxVal = !isNaN(result[0]) ? result[0] : null;
-        pushHistory(state, adxVal);
-        (state as any).lastPlus = !isNaN(result[1]) ? result[1] : null;
-        (state as any).lastMinus = !isNaN(result[2]) ? result[2] : null;
+        const plusVal = !isNaN(result[1]) ? result[1] : null;
+        const minusVal = !isNaN(result[2]) ? result[2] : null;
+        pushHistoryMulti(state, [adxVal, plusVal, minusVal]);
+        (state as any).lastPlus = plusVal;
+        (state as any).lastMinus = minusVal;
       }
 
       const adxVal = readHistory(state, 0);
@@ -2448,8 +2459,8 @@ export function getTaBuiltins(): BuiltinDef[] {
         kind: 'array' as const,
         values: [
           withLazySeriesFromState(historyToQS(adxVal), state, fallbackAdx),
-          withLazySeriesFromState(plusVal !== null ? qsNumber(plusVal) : qsNull(), state, fallbackPlus),
-          withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus),
+          withLazySeriesFromState(plusVal !== null ? qsNumber(plusVal) : qsNull(), state, fallbackPlus, 1),
+          withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus, 2),
         ],
       };
     }, ['high', 'low', 'close', 'length']),
@@ -2498,14 +2509,14 @@ export function getTaBuiltins(): BuiltinDef[] {
         }
         const plusVal = lastResult && !isNaN(lastResult[0]) ? lastResult[0] : null;
         const minusVal = lastResult && !isNaN(lastResult[1]) ? lastResult[1] : null;
-        pushHistory(state, plusVal);
+        pushHistoryMulti(state, [plusVal, minusVal]);
         (state as any).lastMinus = minusVal;
         _runtimeCtx.setIndicatorState(key, state);
         return {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(plusVal !== null ? qsNumber(plusVal) : qsNull(), state, fallbackPlus),
-            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus),
+            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNull(), state, fallbackMinus, 1),
           ],
         };
       }
@@ -2517,7 +2528,7 @@ export function getTaBuiltins(): BuiltinDef[] {
           kind: 'array' as const,
           values: [
             withLazySeriesFromState(historyToQS(plusVal), state, fallbackPlus),
-            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNumber(NaN), state, fallbackMinus),
+            withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNumber(NaN), state, fallbackMinus, 1),
           ],
         };
       }
@@ -2529,11 +2540,12 @@ export function getTaBuiltins(): BuiltinDef[] {
         const intermediateBarIdx = (state as any).lastBarIndex;
         const offsetFromCurrent = barIdx - intermediateBarIdx;
         const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent);
-        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistory(state, null); continue; }
+        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistoryMulti(state, [null, null]); continue; }
         const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
         const plusVal = !isNaN(result[0]) ? result[0] : null;
-        pushHistory(state, plusVal);
-        (state as any).lastMinus = !isNaN(result[1]) ? result[1] : null;
+        const minusVal = !isNaN(result[1]) ? result[1] : null;
+        pushHistoryMulti(state, [plusVal, minusVal]);
+        (state as any).lastMinus = minusVal;
       }
 
       const plusVal = readHistory(state, 0);
@@ -2542,7 +2554,7 @@ export function getTaBuiltins(): BuiltinDef[] {
         kind: 'array' as const,
         values: [
           withLazySeriesFromState(historyToQS(plusVal), state, fallbackPlus),
-          withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNumber(NaN), state, fallbackMinus),
+          withLazySeriesFromState(minusVal !== null ? qsNumber(minusVal) : qsNumber(NaN), state, fallbackMinus, 1),
         ],
       };
     }, ['high', 'low', 'close', 'length']),

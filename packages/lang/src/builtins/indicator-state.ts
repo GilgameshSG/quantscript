@@ -21,6 +21,10 @@ export interface IndicatorState {
 
   /** Circular buffer of computed values (newest at head). */
   history: (number | null)[];
+  /** Extra per-output buffers for multi-output indicators (channel 1+).
+   *  Share historyHead/historyCount with the primary buffer — all channels
+   *  are written together via pushHistoryMulti. */
+  channels?: (number | null)[][];
   /** Buffer capacity. */
   historyLen: number;
   /** Next write position in the circular buffer. */
@@ -59,14 +63,38 @@ export function pushHistory(state: IndicatorState, value: number | null): void {
 }
 
 /**
- * Read from history: offset 0 = most recent, offset 1 = one bar before, etc.
- * Returns null if the offset is beyond available data.
+ * Push one value per output channel at the same bar slot (multi-output
+ * indicators). values[0] goes to the primary history, values[c] to channel c.
+ * All channels advance together so offsets stay bar-aligned.
  */
-export function readHistory(state: IndicatorState, offset: number): number | null {
+export function pushHistoryMulti(state: IndicatorState, values: (number | null)[]): void {
+  state.history[state.historyHead] = values[0] ?? null;
+  if (values.length > 1) {
+    if (!state.channels) state.channels = [];
+    for (let c = 1; c < values.length; c++) {
+      let buf = state.channels[c - 1];
+      if (!buf) {
+        buf = new Array<number | null>(state.historyLen).fill(null);
+        state.channels[c - 1] = buf;
+      }
+      buf[state.historyHead] = values[c] ?? null;
+    }
+  }
+  state.historyHead = (state.historyHead + 1) % state.historyLen;
+  if (state.historyCount < state.historyLen) state.historyCount++;
+}
+
+/**
+ * Read from history: offset 0 = most recent, offset 1 = one bar before, etc.
+ * channel selects the output line (0 = primary). Returns null if the offset
+ * is beyond available data or the channel was never written.
+ */
+export function readHistory(state: IndicatorState, offset: number, channel = 0): number | null {
   if (offset < 0 || offset >= state.historyCount) return null;
   // head points to the NEXT write slot, so the most recent value is at (head - 1).
   const idx = (state.historyHead - 1 - offset + state.historyLen) % state.historyLen;
-  return state.history[idx];
+  if (channel === 0) return state.history[idx];
+  return state.channels?.[channel - 1]?.[idx] ?? null;
 }
 
 // ── QSValue bridge ───────────────────────────────────────────────────────────
