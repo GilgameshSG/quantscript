@@ -1,6 +1,6 @@
 {
   "name": "@quantscript/analytics",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "QuantScript trading performance analytics — equity curve, risk metrics, benchmark comparison",
   "type": "module",
   "main": "./dist/index.js",

@@ -1,7 +1,7 @@
 {
   "name": "quantscript",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "QuantScript — open-source scripting language for quantitative trading. Write strategies in .qs, backtest against historical data, and deploy live.",
   "type": "module",
   "workspaces": [

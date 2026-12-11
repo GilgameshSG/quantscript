@@ -1,6 +1,6 @@
 {
   "name": "@quantscript/lang",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "QuantScript language core — lexer, parser, interpreter, and backtest engine",
   "type": "module",
   "main": "./dist/index.js",

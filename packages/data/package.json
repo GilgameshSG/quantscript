@@ -1,6 +1,6 @@
 {
   "name": "@quantscript/data",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "QuantScript data adapters — CSV, candle utilities, and adapter interfaces",
   "type": "module",
   "main": "./dist/index.js",
