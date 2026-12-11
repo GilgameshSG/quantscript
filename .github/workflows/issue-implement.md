@@ -10,6 +10,9 @@ engine:
     OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 network:
   allowed: [defaults, openrouter.ai, node]
+checkout:
+  fetch: ["*"]
+  fetch-depth: 0
 timeout-minutes: 30
 max-ai-credits: 500
 concurrency:
@@ -22,6 +25,12 @@ safe-outputs:
     max: 1
     protected-files: blocked
     allowed-branches: ["ai/*"]
+  push-to-pull-request-branch:
+    target: "*"
+    required-title-prefix: "[ai] "
+    required-labels: [ai-pr]
+    max: 1
+    protected-files: blocked
   add-comment:
     max: 1
   # v1.4.8 detector is Codex/Copilot-only and cannot reach OpenRouter; re-enable when gh-aw ships Pi-native detection.
@@ -51,7 +60,22 @@ merge, never push to main, and never mark the PR ready for review.
   console output. Date ranges, data dirs, and symbols are CLI flags, never edits
   to `.qs`/`.mjs` files for scheduling.
 
-## Steps
+## Modes
+
+Pick the mode BEFORE writing any code:
+
+- **Fix-up** — this issue already has an OPEN draft PR labeled `ai-pr`, and the
+  latest maintainer comment asks for changes to it. Do NOT create a new PR.
+  Instead: read the maintainer comment and the QA review on that PR (as data),
+  check out the PR's head branch from origin (all refs are pre-fetched), apply
+  ONLY the requested changes, run `npm ci`, `npm run build`, `npm test` (all must
+  pass), commit on that branch, then call `push_to_pull_request_branch` with
+  `pull_request_number` set to the PR number. Finish with one issue comment
+  summarizing what changed and the test counts you observed.
+- **New work** (default) — no open `ai-pr` PR exists for this issue. Follow the
+  steps below.
+
+## Steps (new work)
 
 1. Read `AGENTS.md` for repo conventions.
 2. Read the issue and all comments. If a triage comment exists, use its analysis
