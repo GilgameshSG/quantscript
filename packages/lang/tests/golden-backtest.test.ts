@@ -132,7 +132,7 @@ describe('golden backtest — simple-example.qs', () => {
     // The strategy uses per_lot_fee: 1 and spread: 0.50 — these are
     // hardcoded in the .qs file. Changing them without updating the golden
     // constants will fail the test above.
-    expect(source).toContain('per_lot_fee: 1');
-    expect(source).toContain('spread: 0.50');
+    expect(source).toContain('per_lot_fee: 1,');
+    expect(source).toContain('spread: 0.50,');
   });
 });
