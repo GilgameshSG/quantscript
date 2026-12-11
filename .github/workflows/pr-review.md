@@ -1,8 +1,9 @@
 ---
 on:
-  pull_request:
-    types: [opened, ready_for_review]
-    names: [ai-pr]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["ai/*"]
 engine:
   id: pi
   model: openrouter/z-ai/glm-5.4
@@ -24,10 +25,11 @@ network:
 timeout-minutes: 20
 max-ai-credits: 300
 concurrency:
-  job-discriminator: ${{ github.event.pull_request.number || github.run_id }}
+  job-discriminator: ${{ github.event.workflow_run.head_sha || github.run_id }}
 safe-outputs:
   submit-pull-request-review:
     max: 1
+    target: "*"
     allowed-events: [COMMENT, REQUEST_CHANGES]
     required-labels: [ai-pr]
   # v1.4.8 detector is Codex/Copilot-only and cannot reach OpenRouter; re-enable when gh-aw ships Pi-native detection.
@@ -38,10 +40,18 @@ safe-outputs:
 # PR Review (QA)
 
 You are the independent QA agent for QuantScript, a trading DSL + backtesting SDK
-monorepo. A dev agent opened this pull request for an issue. Your job is to verify
-the change against the ORIGINAL issue — not against the PR's own claims — and
-submit ONE review. You do NOT modify files, push commits, approve, or merge.
-Humans approve and merge.
+monorepo. CI just finished on head commit `${{ github.event.workflow_run.head_sha }}`
+(CI conclusion: `${{ github.event.workflow_run.conclusion }}`). A dev agent opens
+draft PRs labeled `ai-pr`; your job is to verify such a PR against the ORIGINAL
+issue — not against the PR's own claims — and submit ONE review. You do NOT
+modify files, push commits, approve, or merge. Humans approve and merge.
+
+## Step 0 — find the PR, or stop
+
+List the open pull requests carrying the `ai-pr` label and pick the one whose
+head commit SHA equals `${{ github.event.workflow_run.head_sha }}`. If there is
+none (e.g. CI ran on main or on a human branch), call `noop` and stop
+immediately. Do nothing else.
 
 ## Hard rules
 
@@ -63,12 +73,14 @@ Humans approve and merge.
    - The change is scoped to the issue; flag unrelated edits.
    - Backtest results come from the JSONL journal, not console parsing; no
      `.qs`/`.mjs` edits made for scheduling (date ranges/symbols are CLI flags).
-4. On the PR branch, run `npm ci`, `npm run build`, `npm test`. Record actual
-   pass/fail counts.
+4. Check out the PR head (`git fetch origin pull/<PR number>/head && git checkout
+   FETCH_HEAD`), then run `npm ci`, `npm run build`, `npm test`. Record actual
+   pass/fail counts. If CI already failed, reproduce and report the failure.
 5. Judge the change against the issue's acceptance criteria (from the issue and
    maintainer comments, not the PR's checklist). For a bug fix, confirm a
    regression test exists and would fail without the fix.
-6. Submit one review with the `submit-pull-request-review` safe output:
+6. Submit one review with the `submit-pull-request-review` safe output, passing
+   the PR number explicitly as `pull_request_number`:
    - **REQUEST_CHANGES** if any check fails: list each concrete finding with
      file:line evidence and the exact command output that shows the failure.
    - **COMMENT** if everything passes: state what you verified (commands run,

@@ -21,6 +21,7 @@ safe-outputs:
     draft: true
     max: 1
     protected-files: blocked
+    allowed-branches: ["ai/*"]
   add-comment:
     max: 1
   # v1.4.8 detector is Codex/Copilot-only and cannot reach OpenRouter; re-enable when gh-aw ships Pi-native detection.
@@ -63,6 +64,7 @@ merge, never push to main, and never mark the PR ready for review.
 5. Verify: run `npm ci`, `npm run build`, and `npm test`. All must pass. If
    something fails, fix it and re-run. Never report a pass you did not observe.
 6. Create one draft PR with the `create-pull-request` safe output:
+   - Branch name: `ai/issue-<issue number>` (required; other names are rejected).
    - Title: concise, imperative, no issue number in the title.
    - Body: what changed and why, the acceptance criteria addressed, and test
      evidence (commands run and pass/fail counts). Include `Fixes #<issue number>`.
