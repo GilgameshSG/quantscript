@@ -19,12 +19,17 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm install -g npm@latest
+      - run: npm install -g npm@11
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: OIDC diagnostics
+        run: |
+          npm --version
+          if [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then echo "OIDC request URL present"; else echo "OIDC request URL MISSING"; fi
+          if [ -n "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" ]; then echo "OIDC request token present"; else echo "OIDC request token MISSING"; fi
       - name: Publish packages in dependency order
         run: |
           for p in data journal analytics ta sim-broker lang; do
-            npm publish -w packages/$p --access public
+            npm publish -w packages/$p --access public --loglevel verbose
           done
