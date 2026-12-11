@@ -487,34 +487,37 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       );
       if (!liquidation) break;
 
-      this.closeTrade(liquidation.trade, liquidation.liquidationPrice, liquidation.trade.qty, barIndex, 0);
-      this.stopOutCount++;
-      this.logDebug(
-        `[TE bar ${barIndex}] LIQUIDATION (${liquidation.reason}): ` +
-        `ticket ${liquidation.trade.seqId} "${liquidation.trade.entryId}" ` +
-        `${liquidation.trade.direction} @ ${liquidation.liquidationPrice.toFixed(2)}`
-      );
-      this.runLogger?.emit('position.closed', 'WARN', 'engine', {
-        ticket: liquidation.trade.seqId,
-        orderId: liquidation.trade.entryId,
-        side: liquidation.trade.direction,
-        qty: liquidation.trade.qty,
-        price: liquidation.liquidationPrice,
-        pnl: liquidation.trade.pnl,
-        reason: `liquidation:${liquidation.reason}`,
-        barIndex,
-      });
-      this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
-        kind: 'liquidation',
-        ticket: liquidation.trade.seqId,
-        orderId: liquidation.trade.entryId,
-        side: liquidation.trade.direction,
-        qty: liquidation.trade.qty,
-        price: liquidation.liquidationPrice,
-        pnl: liquidation.trade.pnl,
-        comment: liquidation.trade.comment ?? null,
-        barIndex,
-      });
+      const closedLeg = this.closeTrade(liquidation.trade, liquidation.liquidationPrice, liquidation.trade.qty, barIndex, 0);
+      if (closedLeg) {
+        this.stopOutCount++;
+        const legQty = closedLeg.closeQty ?? closedLeg.qty;
+        this.logDebug(
+          `[TE bar ${barIndex}] LIQUIDATION (${liquidation.reason}): ` +
+          `ticket ${closedLeg.seqId} "${closedLeg.entryId}" ` +
+          `${closedLeg.direction} @ ${liquidation.liquidationPrice.toFixed(2)}`
+        );
+        this.runLogger?.emit('position.closed', 'WARN', 'engine', {
+          ticket: closedLeg.seqId,
+          orderId: closedLeg.entryId,
+          side: closedLeg.direction,
+          qty: legQty,
+          price: liquidation.liquidationPrice,
+          pnl: closedLeg.pnl,
+          reason: `liquidation:${liquidation.reason}`,
+          barIndex,
+        });
+        this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
+          kind: 'liquidation',
+          ticket: closedLeg.seqId,
+          orderId: closedLeg.entryId,
+          side: closedLeg.direction,
+          qty: legQty,
+          price: liquidation.liquidationPrice,
+          pnl: closedLeg.pnl,
+          comment: closedLeg.comment ?? null,
+          barIndex,
+        });
+      }
     }
   }
 
@@ -534,14 +537,15 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       this.logDebug(`[TE] End of data: ${openCount} open trade(s) — ${buyCount} buy, ${sellCount} sell, net qty=${posSize.toFixed(4)}`);
       this.logDebug(`[TE] Floating PnL: ${floatingPnl.toFixed(2)} (unrealized, before auto-close)`);
 
+      const justClosed: Trade[] = [];
       for (const trade of allOpenTrades) {
         // Close at the exit-side price: longs at bid, shorts at ask.
-        this.closeTrade(trade, this.exitMarkPrice(trade.direction, this.lastBar.close), trade.qty, this.currentBarIndex, 0);
+        const closedLeg = this.closeTrade(trade, this.exitMarkPrice(trade.direction, this.lastBar.close), trade.qty, this.currentBarIndex, 0);
+        if (closedLeg) justClosed.push(closedLeg);
       }
       endOfDataAutoCloseCount = openCount;
 
-      // Classify the just-closed trades (they're now at the end of closedTrades)
-      const justClosed = this.closedTrades.slice(-openCount);
+      // Classify the just-closed trades
       const winners = justClosed.filter(t => t.pnl > 0);
       const losers  = justClosed.filter(t => t.pnl <= 0);
       const winPnl  = winners.reduce((s, t) => s + t.pnl, 0);
@@ -554,26 +558,26 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         floatingPnlBeforeClose: floatingPnl,
         barIndex: this.currentBarIndex,
       });
-      for (const trade of justClosed) {
+      for (const ct of justClosed) {
         this.runLogger?.emit('position.closed', 'NOTICE', 'engine', {
-          ticket: trade.seqId,
-          orderId: trade.entryId,
-          side: trade.direction,
-          qty: trade.qty,
-          price: trade.exitPrice ?? null,
-          pnl: trade.pnl,
+          ticket: ct.seqId,
+          orderId: ct.entryId,
+          side: ct.direction,
+          qty: ct.closeQty ?? ct.qty,
+          price: ct.exitPrice ?? null,
+          pnl: ct.pnl,
           reason: 'end_of_data_auto_close',
           barIndex: this.currentBarIndex,
         });
         this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
           kind: 'end_of_data',
-          ticket: trade.seqId,
-          orderId: trade.entryId,
-          side: trade.direction,
-          qty: trade.qty,
-          price: trade.exitPrice ?? null,
-          pnl: trade.pnl,
-          comment: trade.comment ?? null,
+          ticket: ct.seqId,
+          orderId: ct.entryId,
+          side: ct.direction,
+          qty: ct.closeQty ?? ct.qty,
+          price: ct.exitPrice ?? null,
+          pnl: ct.pnl,
+          comment: ct.comment ?? null,
           barIndex: this.currentBarIndex,
         });
       }
@@ -736,10 +740,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     const oppositeTrade = this.openTrades.find(t => t.entryId === entryId && t.direction !== direction);
     if (oppositeTrade) {
       const closeQty = Math.min(qty, oppositeTrade.qty);
-      this.closeTrade(oppositeTrade, fillPrice, closeQty, barIndex, commission);
-      this.emitEvent('exit_filled', barIndex, entryId, oppositeTrade.direction, fillPrice, closeQty,
-        `External close "${entryId}" at ${fillPrice.toFixed(2)}, PnL: ${oppositeTrade.pnl.toFixed(2)}`);
-      this.logDebug(`[TE] External fill: close "${entryId}" ${oppositeTrade.direction} ${closeQty} @ ${fillPrice.toFixed(2)}`);
+      const closedLeg = this.closeTrade(oppositeTrade, fillPrice, closeQty, barIndex, commission);
+      if (closedLeg) {
+        const legQty = closedLeg.closeQty ?? closedLeg.qty;
+        this.emitEvent('exit_filled', barIndex, entryId, closedLeg.direction, fillPrice, legQty,
+          `External close "${entryId}" at ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+        this.logDebug(`[TE] External fill: close "${entryId}" ${closedLeg.direction} ${legQty} @ ${fillPrice.toFixed(2)}`);
+      }
       return;
     }
 
@@ -1112,22 +1119,24 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       const seqId = parseInt(seqIdStr, 10);
       const trade = this.openTrades.find(t => t.seqId === seqId);
       if (trade) {
-        this.closeTrade(trade, fillPrice, qty, barIndex, entryCommission);
-        this.addActivityFill('market', trade.symbol, qty, fillPrice);
-        this.emitEvent('exit_filled', barIndex, trade.entryId, trade.direction, fillPrice, qty,
-          `Closed ticket ${trade.seqId} ${trade.direction} "${trade.entryId}" at ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
-        this.logDebug(`[TE bar ${barIndex}] FILL close ticket ${trade.seqId} "${trade.entryId}" ${trade.direction} ${qty} @ ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
-        this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
-          kind: 'close',
-          ticket: trade.seqId,
-          orderId: trade.entryId,
-          side: trade.direction,
-          qty,
-          price: fillPrice,
-          pnl: trade.pnl,
-          comment: trade.comment ?? null,
-          barIndex,
-        });
+        const closedLeg = this.closeTrade(trade, fillPrice, qty, barIndex, entryCommission);
+        if (closedLeg) {
+          this.addActivityFill('market', closedLeg.symbol, closedLeg.closeQty ?? closedLeg.qty, fillPrice);
+          this.emitEvent('exit_filled', barIndex, closedLeg.entryId, closedLeg.direction, fillPrice, closedLeg.closeQty ?? closedLeg.qty,
+            `Closed ticket ${closedLeg.seqId} ${closedLeg.direction} "${closedLeg.entryId}" at ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+          this.logDebug(`[TE bar ${barIndex}] FILL close ticket ${closedLeg.seqId} "${closedLeg.entryId}" ${closedLeg.direction} ${closedLeg.closeQty ?? closedLeg.qty} @ ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+          this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
+            kind: 'close',
+            ticket: closedLeg.seqId,
+            orderId: closedLeg.entryId,
+            side: closedLeg.direction,
+            qty: closedLeg.closeQty ?? closedLeg.qty,
+            price: fillPrice,
+            pnl: closedLeg.pnl,
+            comment: closedLeg.comment ?? null,
+            barIndex,
+          });
+        }
       }
       return;
     }
@@ -1171,25 +1180,28 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       if (remainingQty <= 0) break;
       const closeQty = Math.min(remainingQty, trade.qty);
       const closeCommission = this.feeFor(trade.symbol, fillPrice, closeQty, order.direction);
-      this.closeTrade(trade, fillPrice, closeQty, barIndex, closeCommission);
-      // Netting executes one order as N close legs (plus the residual below). Each
-      // leg emits its own trade.filled record, so count them the same way — the
-      // Fills counter is leg-based throughout this report (entries, closes, SL/TP).
-      this.addActivityFill(order.orderType, trade.symbol, closeQty, fillPrice);
-      this.emitEvent('exit_filled', barIndex, trade.entryId, trade.direction, fillPrice, closeQty,
-        `Netting close ticket ${trade.seqId} ${trade.direction} "${trade.entryId}" @ ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
-      this.logDebug(`[TE bar ${barIndex}] FILL netting close ticket ${trade.seqId} "${trade.entryId}" ${trade.direction} ${closeQty} @ ${fillPrice.toFixed(2)}, PnL: ${trade.pnl.toFixed(2)}`);
-      this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
-        kind: 'netting_close',
-        ticket: trade.seqId,
-        orderId: trade.entryId,
-        side: trade.direction,
-        qty: closeQty,
-        price: fillPrice,
-        pnl: trade.pnl,
-        comment: trade.comment ?? null,
-        barIndex,
-      });
+      const closedLeg = this.closeTrade(trade, fillPrice, closeQty, barIndex, closeCommission);
+      if (closedLeg) {
+        // Netting executes one order as N close legs (plus the residual below). Each
+        // leg emits its own trade.filled record, so count them the same way — the
+        // Fills counter is leg-based throughout this report (entries, closes, SL/TP).
+        const legQty = closedLeg.closeQty ?? closedLeg.qty;
+        this.addActivityFill(order.orderType, closedLeg.symbol, legQty, fillPrice);
+        this.emitEvent('exit_filled', barIndex, closedLeg.entryId, closedLeg.direction, fillPrice, legQty,
+          `Netting close ticket ${closedLeg.seqId} ${closedLeg.direction} "${closedLeg.entryId}" @ ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+        this.logDebug(`[TE bar ${barIndex}] FILL netting close ticket ${closedLeg.seqId} "${closedLeg.entryId}" ${closedLeg.direction} ${legQty} @ ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+        this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
+          kind: 'netting_close',
+          ticket: closedLeg.seqId,
+          orderId: closedLeg.entryId,
+          side: closedLeg.direction,
+          qty: legQty,
+          price: fillPrice,
+          pnl: closedLeg.pnl,
+          comment: closedLeg.comment ?? null,
+          barIndex,
+        });
+      }
       remainingQty -= closeQty;
     }
 
@@ -1318,21 +1330,99 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     }
   }
 
-  private closeTrade(trade: Trade, exitPrice: number, qty: number, barIndex: number, exitCommission: number): void {
+  /**
+   * Close all or part of a trade. Returns the closed trade record (the original
+   * trade for a full close, or a newly-created closed-leg record for a partial
+   * close). Returns null for a duplicate close or zero-qty no-op.
+   */
+  private closeTrade(trade: Trade, exitPrice: number, qty: number, barIndex: number, exitCommission: number): Trade | null {
     // Guard: a trade may already be closed this bar (e.g. both bracket legs
     // triggered on the same coarse bar). A second close would double-credit
     // cash, double-push into closedTrades, and overwrite the real exit.
     if (trade.status === 'closed') {
       this.logWarn(`[TE bar ${barIndex}] Duplicate close ignored for ticket ${trade.seqId} "${trade.entryId}" (already closed @ ${trade.exitPrice?.toFixed(2)})`);
-      return;
+      return null;
     }
-    const priceDiff = trade.direction === 'buy' ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
-    const grossPnl = priceDiff * qty;
-    const totalCommission = trade.commission * (qty / trade.qty) + exitCommission;
-    // Realize the accrued swap slice with the close (negative = charged).
-    const swapPortion = (trade.swap ?? 0) * (qty / trade.qty);
-    const netPnl = grossPnl - totalCommission + swapPortion;
+    // Guard: zero-qty close is a no-op.
+    const closeQty = Math.min(qty, trade.qty);
+    if (closeQty <= 0) return null;
 
+    const priceDiff = trade.direction === 'buy' ? exitPrice - trade.entryPrice : trade.entryPrice - exitPrice;
+    const grossPnl = priceDiff * closeQty;
+    const proportion = closeQty / trade.qty;
+    const entryCommissionPortion = trade.commission * proportion;
+    const totalCommission = entryCommissionPortion + exitCommission;
+    // Realize the accrued swap slice with the close (negative = charged).
+    const swapPortion = (trade.swap ?? 0) * proportion;
+    const netPnl = grossPnl - totalCommission + swapPortion;
+    const remainingQty = trade.qty - closeQty;
+    const isPartial = remainingQty > 0;
+
+    // ── Partial close: split closed-leg record, keep remainder open ─────────
+    if (isPartial) {
+      const legSeqId = this.nextSeqId++;
+      const closedLeg: Trade = {
+        ticket: legSeqId,
+        entryId: trade.entryId,
+        symbol: trade.symbol,
+        direction: trade.direction,
+        entryPrice: trade.entryPrice,
+        exitPrice,
+        qty: closeQty,
+        closeQty,
+        entryBar: trade.entryBar,
+        exitBar: barIndex,
+        pnl: netPnl,
+        grossPnl,
+        commission: totalCommission,
+        swap: swapPortion,
+        status: 'closed',
+        comment: trade.comment,
+        seqId: legSeqId,
+      };
+
+      // Reduce the open trade's quantities; same ticket & seqId
+      trade.qty = remainingQty;
+      trade.commission = trade.commission - entryCommissionPortion;
+      trade.swap = (trade.swap ?? 0) - swapPortion;
+
+      this.closedTrades.push(closedLeg);
+      this.updateClosedTradeStats(closedLeg);
+
+      // Reduce attached bracket exits' qty instead of cancelling.
+      for (const exit of this.pendingExits) {
+        const attached = exit.fromTicket != null
+          ? exit.fromTicket === trade.ticket
+          : exit.fromEntryId === trade.entryId;
+        if (attached && exit.status === 'pending') {
+          exit.qty = Math.max(0, exit.qty - closeQty);
+          if (exit.qty <= 0) exit.status = 'cancelled';
+        }
+      }
+      this.pendingExits = this.pendingExits.filter(e => e.status !== 'cancelled');
+
+      // Cash: move only the closed notional
+      if (trade.direction === 'buy') {
+        this.cash += exitPrice * closeQty - exitCommission;
+      } else {
+        this.cash -= exitPrice * closeQty + exitCommission;
+      }
+
+      // Intraday PnL tracking
+      this.intradayRealizedPnl += netPnl;
+      this.currentDayTradeCount++;
+      if (netPnl > 0) this.currentDayWinCount++;
+      else this.currentDayLossCount++;
+
+      const eq = this.equityHistory.length > 0
+        ? this.equityHistory[this.equityHistory.length - 1].equity
+        : this.config.initialCapital;
+      if (eq > this.peakEquity) this.peakEquity = eq;
+
+      return closedLeg;
+    }
+
+    // ── Full close (existing behaviour) ─────────────────────────────────────
     trade.exitPrice = exitPrice;
     trade.exitBar = barIndex;
     trade.grossPnl = grossPnl;
@@ -1340,7 +1430,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     trade.commission = totalCommission;
     trade.swap = swapPortion;
     trade.status = 'closed';
-    trade.closeQty = qty;
+    trade.closeQty = closeQty;
 
     const idx = this.openTrades.indexOf(trade);
     if (idx >= 0) this.openTrades.splice(idx, 1);
@@ -1367,15 +1457,17 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     else this.currentDayLossCount++;
 
     if (trade.direction === 'buy') {
-      this.cash += exitPrice * qty - exitCommission;
+      this.cash += exitPrice * closeQty - exitCommission;
     } else {
-      this.cash -= exitPrice * qty + exitCommission;
+      this.cash -= exitPrice * closeQty + exitCommission;
     }
 
     const equity = this.equityHistory.length > 0
       ? this.equityHistory[this.equityHistory.length - 1].equity
       : this.config.initialCapital;
     if (equity > this.peakEquity) this.peakEquity = equity;
+
+    return trade;
   }
 
   // ── Private: Exit Order Processing ──────────────────────────────────────────────
@@ -1397,24 +1489,27 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       const closeQty = Math.min(result.exit.qty, result.trade.qty);
       const exitCommission = this.feeFor(result.trade.symbol, result.fillPrice, closeQty,
         result.trade.direction === 'buy' ? 'sell' : 'buy');
-      this.closeTrade(result.trade, result.fillPrice, closeQty, barIndex, exitCommission);
-      if (result.exit.id.startsWith('bracket-sl:')) this.activityFills.sl++;
-      else if (result.exit.id.startsWith('bracket-tp:')) this.activityFills.tp++;
-      this.addActivityVolume(result.trade.symbol, closeQty, result.fillPrice);
-      this.emitEvent('exit_filled', barIndex, result.trade.entryId, result.trade.direction, result.fillPrice, closeQty,
-        `Exit "${result.exit.id}" triggered at ${result.fillPrice.toFixed(2)}, PnL: ${result.trade.pnl.toFixed(2)}`);
-      this.logDebug(`[TE bar ${barIndex}] EXIT "${result.exit.id}" for "${result.trade.entryId}" @ ${result.fillPrice.toFixed(2)}, PnL: ${result.trade.pnl.toFixed(2)}`);
-      this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
-        kind: result.exit.id.startsWith('bracket-sl:') ? 'bracket_sl' : 'bracket_tp',
-        ticket: result.trade.seqId,
-        orderId: result.trade.entryId,
-        side: result.trade.direction,
-        qty: closeQty,
-        price: result.fillPrice,
-        pnl: result.trade.pnl,
-        comment: result.trade.comment ?? null,
-        barIndex,
-      });
+      const closedLeg = this.closeTrade(result.trade, result.fillPrice, closeQty, barIndex, exitCommission);
+      if (closedLeg) {
+        const legQty = closedLeg.closeQty ?? closedLeg.qty;
+        if (result.exit.id.startsWith('bracket-sl:')) this.activityFills.sl++;
+        else if (result.exit.id.startsWith('bracket-tp:')) this.activityFills.tp++;
+        this.addActivityVolume(closedLeg.symbol, legQty, result.fillPrice);
+        this.emitEvent('exit_filled', barIndex, closedLeg.entryId, closedLeg.direction, result.fillPrice, legQty,
+          `Exit "${result.exit.id}" triggered at ${result.fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+        this.logDebug(`[TE bar ${barIndex}] EXIT "${result.exit.id}" for "${closedLeg.entryId}" @ ${result.fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+        this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
+          kind: result.exit.id.startsWith('bracket-sl:') ? 'bracket_sl' : 'bracket_tp',
+          ticket: closedLeg.seqId,
+          orderId: closedLeg.entryId,
+          side: closedLeg.direction,
+          qty: legQty,
+          price: result.fillPrice,
+          pnl: closedLeg.pnl,
+          comment: closedLeg.comment ?? null,
+          barIndex,
+        });
+      }
     }
 
     this.pendingExits = this.pendingExits.filter(e => e.status === 'pending');
