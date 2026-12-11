@@ -39,5 +39,10 @@
     "typescript": "^7.0.2",
     "vitest": "^4.1.12"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GilgameshSG/quantscript.git",
+    "directory": "packages/lang"
+  },
   "license": "MIT"
 }
