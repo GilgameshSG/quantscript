@@ -243,6 +243,31 @@ describe('Trade Builtins', () => {
       expect(captured.tags).toEqual(['exit', 'take-profit']);
     });
 
+    it('should reject size in closePosition with INVALID_PARAM and never call the broker', async () => {
+      let called = false;
+      mockBroker.closePosition = async () => {
+        called = true;
+        return { success: true };
+      };
+      const closePosition = builtins().find(b => b.name === 'closePosition')!;
+
+      const result = await closePosition.handler([obj([
+        ['positionId', str('pos-1')],
+        ['size', obj([['lots', num(0.02)]])],
+      ])], {} as any);
+
+      expect(called).toBe(false);
+      expect(result.kind).toBe('object');
+      if (result.kind === 'object') {
+        expect(result.fields.get('success')).toEqual({ kind: 'boolean', value: false });
+        const error = result.fields.get('error');
+        expect(error?.kind).toBe('object');
+        if (error?.kind === 'object') {
+          expect(error.fields.get('code')).toEqual({ kind: 'string', value: 'INVALID_PARAM' });
+        }
+      }
+    });
+
     it('should merge array-form tags into metadata sent to broker.createOrder', async () => {
       let captured: any = null;
       mockBroker.createOrder = async (req: any) => {

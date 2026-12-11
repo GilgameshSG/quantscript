@@ -171,7 +171,9 @@ export class JsonlSink implements RunSink {
   write(event: RunEvent): void {
     const line = JSON.stringify(event, (_key, value) => {
       if (typeof value === 'number' && Number.isFinite(value) && !Number.isInteger(value)) {
-        return Math.round(value * 1e4) / 1e4;
+        // 8 dp: cleans float noise while preserving 5-digit FX prices and
+        // sub-0.0001 quantities (4 dp truncated pipettes and broke fill audits).
+        return Math.round(value * 1e8) / 1e8;
       }
       return value;
     });

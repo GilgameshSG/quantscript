@@ -1206,6 +1206,12 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
       const fields = extractObjectFields(args[0] ?? qsNull());
       const positionId = strVal(fields.positionId);
       if (!positionId) return errorResult('INVALID_PARAM', 'positionId is required');
+      // size is entry-order vocabulary; closePosition takes qty in base units.
+      // Reject loudly rather than silently ignoring it and closing 100%.
+      const sizeVal = fields.size;
+      if (sizeVal != null && sizeVal.kind !== 'null') {
+        return errorResult('INVALID_PARAM', 'closePosition does not support size — use qty (base units)');
+      }
 
       const histRejection = historicalBarRejection(isHistoricalBarRef, `closePosition ${positionId}`, logFn);
       if (histRejection) return histRejection;

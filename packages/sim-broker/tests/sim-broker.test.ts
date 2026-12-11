@@ -372,3 +372,60 @@ describe('SimBroker full round-trip', () => {
     expect(result.metrics.totalTrades).toBe(1);
   });
 });
+
+// ── modifyOrder bracket validation (QS-019) ─────────────────────────────────────
+
+describe('SimBroker modifyOrder bracket validation', () => {
+  it('rejects inverted SL/TP with INVALID_STOP and keeps the original order intact', () => {
+    const broker = createBroker();
+    const placed = broker.trade.buyLimit({ symbol: 'XAUUSD', qty: 4, price: 3800, stopLoss: 3750 });
+    expect(placed.success).toBe(true);
+
+    const mod = broker.trade.modifyOrder({ orderId: placed.orderId!, price: 3905, stopLoss: 3950, takeProfit: 3880 });
+    expect(mod.success).toBe(false);
+    expect(mod.error?.code).toBe('INVALID_STOP');
+
+    const orders = broker.trade.orders();
+    expect(orders.length).toBe(1);
+    expect(orders[0].id).toBe(placed.orderId);
+    expect(orders[0].price).toBe(3800);
+  });
+
+  it('rejects a price-only modify that makes the existing bracket inverted', () => {
+    const broker = createBroker();
+    const placed = broker.trade.buyLimit({ symbol: 'XAUUSD', qty: 4, price: 3800, stopLoss: 3750 });
+    expect(placed.success).toBe(true);
+
+    // SL 3750 was valid below 3800; moving the entry to 3700 puts SL above it.
+    const mod = broker.trade.modifyOrder({ orderId: placed.orderId!, price: 3700 });
+    expect(mod.success).toBe(false);
+    expect(mod.error?.code).toBe('INVALID_STOP');
+    expect(broker.trade.orders()[0].price).toBe(3800);
+  });
+
+  it('accepts a valid modify as cancel-and-replace with a new orderId', () => {
+    const broker = createBroker();
+    const placed = broker.trade.buyLimit({ symbol: 'XAUUSD', qty: 4, price: 3800, stopLoss: 3750 });
+    expect(placed.success).toBe(true);
+
+    const mod = broker.trade.modifyOrder({ orderId: placed.orderId!, price: 3850, stopLoss: 3800, takeProfit: 3950 });
+    expect(mod.success).toBe(true);
+    expect(mod.orderId).not.toBe(placed.orderId);
+
+    const orders = broker.trade.orders();
+    expect(orders.length).toBe(1);
+    expect(orders[0].id).toBe(mod.orderId);
+    expect(orders[0].price).toBe(3850);
+  });
+
+  it('validates stop orders against the merged stopPrice', () => {
+    const broker = createBroker();
+    const placed = broker.trade.buyStop({ symbol: 'XAUUSD', qty: 4, stopPrice: 4000, stopLoss: 3950 });
+    expect(placed.success).toBe(true);
+
+    const mod = broker.trade.modifyOrder({ orderId: placed.orderId!, stopPrice: 3900 });
+    expect(mod.success).toBe(false);
+    expect(mod.error?.code).toBe('INVALID_STOP');
+    expect(broker.trade.orders()[0].stopPrice).toBe(4000);
+  });
+});

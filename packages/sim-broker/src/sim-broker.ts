@@ -480,15 +480,44 @@ export class SimBroker implements CanonicalBroker {
       return { success: false, error: { code: 'NOT_FOUND', message: `Order ${params.orderId} not found or not pending` } };
     }
 
-    this.engine.cancel(existing.id);
-
-    const id = String(this.nextOrderId++);
     const qty = params.qty ?? existing.qty;
     const limit = params.price ?? existing.limitPrice;
     const stop = params.stopPrice ?? existing.stopPrice;
     const stopLoss = params.stopLoss ?? existing.stopLoss;
     const takeProfit = params.takeProfit ?? existing.takeProfit;
 
+    // Validate the merged brackets BEFORE cancelling so a rejected modify
+    // leaves the original order intact (same INVALID_STOP contract as placement).
+    if (stopLoss != null || takeProfit != null) {
+      const type = this.engineOrderType({ ...existing, limitPrice: limit, stopPrice: stop });
+      const merged: QSOrderRequest = {
+        symbol: existing.symbol ?? this.defaultSymbol,
+        side: existing.direction,
+        type,
+        qty,
+        price: limit,
+        stopPrice: stop,
+        stopLoss,
+        takeProfit,
+      };
+      const bracketError = this.validateBracketPlacement(existing.direction, type, merged);
+      if (bracketError) {
+        const msg = `${bracketError} (MT5 retcode 10016: Invalid stops)`;
+        this.engine.emitBrokerWarning(`Bracket rejected for modifyOrder ${params.orderId} (${existing.direction} ${type} ${merged.symbol}): ${msg}`, {
+          code: 'INVALID_STOP',
+          side: existing.direction,
+          type,
+          symbol: merged.symbol,
+          stopLoss: stopLoss ?? null,
+          takeProfit: takeProfit ?? null,
+        });
+        return { success: false, error: { code: 'INVALID_STOP', message: msg } };
+      }
+    }
+
+    this.engine.cancel(existing.id);
+
+    const id = String(this.nextOrderId++);
     this.engine.order(
       id, existing.direction, qty, 'fixed',
       limit, stop,
