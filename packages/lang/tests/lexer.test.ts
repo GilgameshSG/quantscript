@@ -103,6 +103,13 @@ describe('QuantScript Lexer', () => {
     expect(tokens[0].tokenType).toBe(T.ConstKw);
   });
 
+  it('strips a UTF-8 BOM before tokenizing', () => {
+    const { tokens, errors } = tokenize('\uFEFFconst x = 1;');
+    expect(errors).toHaveLength(0);
+    expect(tokens[0].tokenType).toBe(T.ConstKw);
+    expect(tokens[0].startOffset).toBe(0);
+  });
+
   it('does NOT have na or state keywords', () => {
     const { tokens } = tokenize('na state');
     // na and state should be identifiers, not keywords

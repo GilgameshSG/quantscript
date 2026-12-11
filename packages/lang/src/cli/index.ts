@@ -883,7 +883,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
         barCount: seriesBars.length,
         startTime: seriesBars.length > 0 ? new Date(seriesBars[0].time * 1000).toISOString() : null,
         endTime: seriesBars.length > 0 ? new Date(seriesBars[seriesBars.length - 1].time * 1000).toISOString() : null,
-        inputs: Object.fromEntries((model.outputs.inputs ?? []).map(inp => [inp.id, inp.defval])),
+        inputs: Object.fromEntries((model.outputs.inputs ?? []).map(inp => [inp.title ?? inp.id, inp.defval])),
       };
       console.log('=== SUMMARY JSON ===');
       console.log(JSON.stringify(summary));
@@ -1072,20 +1072,33 @@ if (fillFileIdx !== -1 && fillFileIdx + 1 < args.length) {
   fillFileValue = args[fillFileIdx + 1];
 }
 
+// Parse a --from/--to value as integer Unix seconds. parseInt would silently
+// turn "2026-06-01" into 2026, so reject anything that isn't all digits.
+function parseWindowSeconds(flag: string, raw: string): number {
+  if (!/^\d+$/.test(raw)) {
+    let hint = '';
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+      const ms = Date.parse(`${raw.slice(0, 10)}T00:00:00Z`);
+      if (!isNaN(ms)) hint = ` (did you mean ${Math.floor(ms / 1000)}?)`;
+    }
+    console.error(`Invalid ${flag} value "${raw}": expected integer Unix seconds${hint}`);
+    process.exit(2);
+  }
+  return parseInt(raw, 10);
+}
+
 // Extract --from flag (window start, unix seconds)
 const fromIdx = args.indexOf('--from');
 let fromValue: number | undefined;
 if (fromIdx !== -1 && fromIdx + 1 < args.length) {
-  fromValue = parseInt(args[fromIdx + 1], 10);
-  if (isNaN(fromValue)) fromValue = undefined;
+  fromValue = parseWindowSeconds('--from', args[fromIdx + 1]);
 }
 
 // Extract --to flag (window end, unix seconds)
 const toIdx = args.indexOf('--to');
 let toValue: number | undefined;
 if (toIdx !== -1 && toIdx + 1 < args.length) {
-  toValue = parseInt(args[toIdx + 1], 10);
-  if (isNaN(toValue)) toValue = undefined;
+  toValue = parseWindowSeconds('--to', args[toIdx + 1]);
 }
 
 // ── Poll flags ────────────────────────────────────────────────────────────────
@@ -1196,8 +1209,8 @@ run1 options:
   --adapter <name>        Override data provider
   --file <path>           Override data file (auto-detects csv/parquet from extension), cwd-relative
   --fill-file <path>      Override CSV/Parquet intrabar fill file, cwd-relative
-  --from <unix-secs>      Override window start (from_timestamp)
-  --to <unix-secs>        Override window end (to_timestamp)
+  --from <unix-secs>      Override window start (from_timestamp); YYYY-MM-DD is rejected
+  --to <unix-secs>        Override window end (to_timestamp); YYYY-MM-DD is rejected
   --renderer <name>       Use a specific renderer (e.g., json)
   --poll <seconds>        Polling interval in seconds
   --max-polls <count>     Max polling iterations (0 = unlimited)

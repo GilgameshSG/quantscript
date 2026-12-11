@@ -1540,31 +1540,112 @@ export function getTaBuiltins(): BuiltinDef[] {
     }, ['source', 'length', 'mult']),
 
     fn('kc', (args, ctx) => {
-      const src = args[0];
-      const len = Math.max(1, Math.round(num(args[1])));
-      const mult = args[2] ? toNumber(args[2]) : 2;
-      const series = getSeries(src);
-      if (!series) return { kind: 'array' as const, values: [qsNull(), qsNull(), qsNull()] };
-      const compute = (o: number) => {
-        const e = toNumber(computeEMAFromSeries(series, len, o));
-        if (isNaN(e)) return [NaN, NaN, NaN] as [number, number, number];
-        const s = toNumber(computeStdevAtOffset(series, len, o));
-        if (isNaN(s)) return [NaN, NaN, NaN] as [number, number, number];
-        return [e - mult * s, e, e + mult * s] as [number, number, number];
+      const highSeries = getSeries(args[0]);
+      const lowSeries = getSeries(args[1]);
+      const closeSeries = getSeries(args[2]);
+      const len = Math.max(1, Math.round(num(args[3])));
+      const mult = args[4] ? toNumber(args[4]) : 2;
+      if (!highSeries || !lowSeries || !closeSeries) {
+        return { kind: 'array' as const, values: [qsNull(), qsNull(), qsNull()] };
+      }
+      const compute = (o: number): [number, number, number] => {
+        const m = toNumber(computeEMAFromSeries(closeSeries, len, o));
+        const a = toNumber(computeATRAtOffset(highSeries, lowSeries, closeSeries, len, o));
+        if (isNaN(m) || isNaN(a)) return [NaN, NaN, NaN];
+        return [m - mult * a, m, m + mult * a];
       };
       const fallback = (o: number) => { const [l] = compute(o); return isNaN(l) ? qsNull() : qsNumber(l); };
-      const stateful = statefulIndicator(ctx, 'kc', series, {
-        extraKey: `${len}:${mult}`,
-        seed: (state) => { const [l, m, u] = compute(0); if (isNaN(l)) return null; (state as any)._l = l; (state as any)._m = m; (state as any)._u = u; return m; },
-        step: (state) => { const [l, m, u] = compute(0); if (isNaN(l)) return null; (state as any)._l = l; (state as any)._m = m; (state as any)._u = u; return m; },
-      }, fallback);
-      if (isNull(stateful)) return { kind: 'array', values: [qsNull(), qsNull(), qsNull()] };
-      return { kind: 'array', values: [
-        withLazySeries(qsNumber((stateful as any)._l ?? toNumber(stateful)), (o) => { const [l] = compute(o); return isNaN(l) ? qsNull() : qsNumber(l); }),
-        stateful,
-        withLazySeries(qsNumber((stateful as any)._u ?? toNumber(stateful)), (o) => { const [,,u] = compute(o); return isNaN(u) ? qsNull() : qsNumber(u); }),
-      ]};
-    }, ['source', 'length', 'mult']),
+
+      if (!_runtimeCtx) {
+        const [l, m, u] = compute(0);
+        return {
+          kind: 'array' as const,
+          values: [
+            isNaN(l) ? qsNull() : withLazySeries(qsNumber(l), (offset) => { const [lv] = compute(offset); return isNaN(lv) ? qsNull() : qsNumber(lv); }),
+            isNaN(m) ? qsNull() : withLazySeries(qsNumber(m), (offset) => { const [, mv] = compute(offset); return isNaN(mv) ? qsNull() : qsNumber(mv); }),
+            isNaN(u) ? qsNull() : withLazySeries(qsNumber(u), (offset) => { const [,, uv] = compute(offset); return isNaN(uv) ? qsNull() : qsNumber(uv); }),
+          ],
+        };
+      }
+
+      const barIdx = ctx.frameIndex;
+      if (barIdx < 0) {
+        const [l, m, u] = compute(0);
+        return { kind: 'array' as const, values: [isNaN(l) ? qsNull() : qsNumber(l), isNaN(m) ? qsNull() : qsNumber(m), isNaN(u) ? qsNull() : qsNumber(u)] };
+      }
+
+      const key = `kc:${len}:${mult}:${seriesId(highSeries)}:${seriesId(lowSeries)}:${seriesId(closeSeries)}`;
+      let state = _runtimeCtx.getIndicatorState(key);
+
+      if (!state) {
+        state = createState(barIdx, DEFAULT_HISTORY_DEPTH, 'kc');
+        const instance = new KC(len, mult);
+        (state as any).instance = instance;
+        let lastResult: [number, number, number] | null = null;
+        // Replay seed: feed all loaded bars oldest -> current (see replaySeed).
+        for (let i = barIdx; i >= 0; i--) {
+          const h = highSeries.get(i), l = lowSeries.get(i), c = closeSeries.get(i);
+          if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) continue;
+          const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
+          if (!isNaN(result[0])) lastResult = result;
+        }
+        const lowerVal = lastResult && !isNaN(lastResult[0]) ? lastResult[0] : null;
+        const middleVal = lastResult && !isNaN(lastResult[1]) ? lastResult[1] : null;
+        const upperVal = lastResult && !isNaN(lastResult[2]) ? lastResult[2] : null;
+        pushHistory(state, middleVal);
+        (state as any).lastLower = lowerVal;
+        (state as any).lastUpper = upperVal;
+        _runtimeCtx.setIndicatorState(key, state);
+        return {
+          kind: 'array' as const,
+          values: [
+            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = compute(o); return qsNumber(l); }),
+            withLazySeriesFromState(middleVal !== null ? qsNumber(middleVal) : qsNumber(NaN), state, (o) => { const [, m] = compute(o); return qsNumber(m); }),
+            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = compute(o); return qsNumber(u); }),
+          ],
+        };
+      }
+
+      if (state.lastBarIndex === barIdx) {
+        const middleVal = readHistory(state, 0);
+        const lowerVal = (state as any).lastLower as number | null;
+        const upperVal = (state as any).lastUpper as number | null;
+        return {
+          kind: 'array' as const,
+          values: [
+            withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNumber(NaN), state, (o) => { const [l] = compute(o); return qsNumber(l); }),
+            withLazySeriesFromState(historyToQS(middleVal), state, (o) => { const [, m] = compute(o); return qsNumber(m); }),
+            withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNumber(NaN), state, (o) => { const [,, u] = compute(o); return qsNumber(u); }),
+          ],
+        };
+      }
+
+      const steps = barIdx - (state.lastBarIndex as number);
+      const instance = (state as any).instance as KC;
+      for (let s = 0; s < steps; s++) {
+        (state as any).lastBarIndex = (state as any).lastBarIndex + 1;
+        const intermediateBarIdx = (state as any).lastBarIndex;
+        const offsetFromCurrent = barIdx - intermediateBarIdx;
+        const h = highSeries.get(offsetFromCurrent), l = lowSeries.get(offsetFromCurrent), c = closeSeries.get(offsetFromCurrent);
+        if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) { pushHistory(state, null); continue; }
+        const result = instance.update(toNumber(h), toNumber(l), toNumber(c));
+        pushHistory(state, !isNaN(result[1]) ? result[1] : null);
+        (state as any).lastLower = !isNaN(result[0]) ? result[0] : null;
+        (state as any).lastUpper = !isNaN(result[2]) ? result[2] : null;
+      }
+
+      const middleVal = readHistory(state, 0);
+      const lowerVal = (state as any).lastLower as number | null;
+      const upperVal = (state as any).lastUpper as number | null;
+      return {
+        kind: 'array' as const,
+        values: [
+          withLazySeriesFromState(lowerVal !== null ? qsNumber(lowerVal) : qsNull(), state, (o) => { const [l] = compute(o); return isNaN(l) ? qsNull() : qsNumber(l); }),
+          withLazySeriesFromState(historyToQS(middleVal), state, (o) => { const [, m] = compute(o); return isNaN(m) ? qsNull() : qsNumber(m); }),
+          withLazySeriesFromState(upperVal !== null ? qsNumber(upperVal) : qsNull(), state, (o) => { const [,, u] = compute(o); return isNaN(u) ? qsNull() : qsNumber(u); }),
+        ],
+      };
+    }, ['high', 'low', 'close', 'length', 'mult']),
 
     // ── True Range & ATR ──────────────────────────────────────────────────────
 

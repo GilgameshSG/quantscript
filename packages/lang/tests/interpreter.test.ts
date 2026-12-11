@@ -5,6 +5,7 @@ import { DataFrame } from '../src/dataframe.ts';
 import type { Candle, CandleSeries } from '../src/types.ts';
 import type { FeedAlignOptions } from '../src/feed-accessor.ts';
 import { LogLevel, type LogTag } from '../src/logger.ts';
+import { KC } from '@quantscript/ta';
 
 function generateBars(count: number): Candle[] {
   const bars: Candle[] = [];
@@ -749,6 +750,33 @@ describe('QuantScript Interpreter', async () => {
     for (const d of dirValues) {
       expect(d === -1 || d === 1).toBe(true);
     }
+  });
+
+  // ── ta.kc ──────────────────────────────────────────────────────────────
+
+  it('ta.kc returns lower/middle/upper bands (EMA ± mult * ATR)', async () => {
+    const bars = generateBars(40);
+    const { result, interpreter } = await runScript(`
+      event.onCandle((frame) => {
+        let [lo, mid, up] = ta.kc(frame.high, frame.low, frame.close, 10, 2);
+        chart.plot(lo, "KC_LO");
+        chart.plot(mid, "KC_MID");
+        chart.plot(up, "KC_UP");
+      });
+    `, 40);
+    expect(result.errors).toBe(0);
+    const plots = interpreter.getChartData().plots;
+    const values = (title: string) => plots.find(p => p.title === title)!.values;
+
+    const ref = new KC(10, 2);
+    const expected = bars.map(b => ref.update(b.high, b.low, b.close));
+    const last = 39;
+    expect(values('KC_LO')[last] as number).toBeCloseTo(expected[last][0], 6);
+    expect(values('KC_MID')[last] as number).toBeCloseTo(expected[last][1], 6);
+    expect(values('KC_UP')[last] as number).toBeCloseTo(expected[last][2], 6);
+    // Bands must actually be bands, not three copies of the middle
+    expect(values('KC_UP')[last] as number).toBeGreaterThan(values('KC_MID')[last] as number);
+    expect(values('KC_LO')[last] as number).toBeLessThan(values('KC_MID')[last] as number);
   });
 
   // ── input.* ────────────────────────────────────────────────────────────

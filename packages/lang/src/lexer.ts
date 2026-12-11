@@ -168,6 +168,9 @@ export interface TokenizeResult {
 }
 
 export function tokenize(source: string): TokenizeResult {
+  // Strip a UTF-8 BOM — Windows editors (Notepad, PowerShell 5.1) write one by
+  // default and Chevrotain has no token for U+FEFF.
+  if (source.charCodeAt(0) === 0xFEFF) source = source.slice(1);
   const result = QuantScriptLexer.tokenize(source);
   return { tokens: result.tokens, errors: result.errors };
 }

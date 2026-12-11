@@ -31,7 +31,7 @@ if (journalPathArg) {
   journalPath = journals[0].path;
 }
 
-console.log('Journal:', journalPath.split('/').pop());
+console.log('Journal:', basename(journalPath));
 const lines = readFileSync(journalPath, 'utf8').split('\n').filter(l => l.trim());
 
 // ── Output collector (console + markdown) ───────────────────────────────────
@@ -241,17 +241,21 @@ if (!summary && report?.lines) {
     const calmar = cell('Calmar');
     const vol = cell('Volatility');
     const periods = cell('Periods');
+    // The report prints volatility as a percentage (e.g. "14.2%"); the journal
+    // stores it as a fraction (0.142), which the renderers scale by 100.
+    const volDaily = vol?.daily != null ? vol.daily / 100 : 0;
+    const volMonthly = vol?.monthly != null ? vol.monthly / 100 : 0;
     if (dd) {
       summary.metrics.daily = {
         maxDrawdown: dd.daily, maxDrawdownPercent: dd.daily,
         sharpeRatio: sharpe?.daily ?? 0, sortinoRatio: sortino?.daily ?? 0,
-        calmarRatio: calmar?.daily ?? 0, volatility: vol?.daily ?? 0,
+        calmarRatio: calmar?.daily ?? 0, volatility: volDaily,
         periodsCount: periods?.daily ?? 0,
       };
       summary.metrics.monthly = {
         maxDrawdown: dd.monthly, maxDrawdownPercent: dd.monthly,
         sharpeRatio: sharpe?.monthly ?? 0, sortinoRatio: sortino?.monthly ?? 0,
-        calmarRatio: calmar?.monthly ?? 0, volatility: vol?.monthly ?? 0,
+        calmarRatio: calmar?.monthly ?? 0, volatility: volMonthly,
         periodsCount: periods?.monthly ?? 0,
       };
     }
@@ -264,7 +268,8 @@ if (!summary && report?.lines) {
 function formatDate(isoStr) {
   const d = new Date(isoStr);
   const day = d.getUTCDate();
-  const suffix = ['th', 'st', 'nd', 'rd'][day % 10] || 'th';
+  // 11th/12th/13th, not 11st/12nd/13rd
+  const suffix = (day >= 11 && day <= 13) ? 'th' : (['th', 'st', 'nd', 'rd'][day % 10] || 'th');
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${day}${suffix} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
@@ -352,9 +357,15 @@ for (const f of tradeFills) {
 
 const months = Object.keys(byMonth).sort();
 if (months.length) {
+  // Regime maps are BTCUSD-specific — never apply them to other symbols.
+  const showRegime = (manifest?.symbol || '').toUpperCase().startsWith('BTC');
+  // Summary-level journals carry no trade.filled events; report "—", not "0".
+  const hasFills = tradeFills.length > 0;
   out('\n═══ MONTHLY SUMMARY TABLE ═══');
-  out('| Month | End Equity | Net P&L | Max DD% | Trades closed | Lots | OHLC Regime | Labeler |');
-  out('|-------|-----------|---------|---------|-------|------|-------------|---------|');
+  const head = '| Month | End Equity | Net P&L | Max DD% | Trades closed | Units |';
+  const sep = '|-------|-----------|---------|---------|-------|-------|';
+  out(showRegime ? head + ' OHLC Regime | Labeler |' : head);
+  out(showRegime ? sep + '-------------|---------|' : sep);
 
   let prevEquity = summary ? summary.initialCapital : 100000;
   for (const month of months) {
@@ -370,10 +381,14 @@ if (months.length) {
       const dd = monthPeak > 0 ? (monthPeak - s.equity) / monthPeak * 100 : 0;
       if (dd > worstIntraMonthDD) worstIntraMonthDD = dd;
     }
-    const ohlc = OHLC_REGIME[month] || '';
-    const lab = LABELER_REGIME[month] || '';
-    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fills} | ${lots.toFixed(2)} | ${ohlc} | ${lab} |`);
+    const fillCell = hasFills ? String(fills) : '—';
+    const unitsCell = hasFills ? lots.toFixed(2) : '—';
+    const regimeCells = showRegime ? ` ${OHLC_REGIME[month] || ''} | ${LABELER_REGIME[month] || ''} |` : '';
+    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fillCell} | ${unitsCell} |${regimeCells}`);
     prevEquity = last.equity;
+  }
+  if (!hasFills) {
+    out('Note: no trade.filled events in this journal (summary-level) — per-month trade counts unavailable. Rerun with --jsonl-trades.');
   }
 }
 
@@ -472,7 +487,7 @@ if (tradeFills.length) {
   const costPerLot = 27; // spread ($25) + 2 × fee ($1) — must match strategy config
 
   if (bracketTpFills.length) {
-    out('\n═══ BRACKET TP FILLS BY LOT SIZE ═══');
+    out('\n═══ BRACKET TP FILLS BY SIZE (UNITS) ═══');
     const byLot = {};
     for (const f of bracketTpFills) {
       const lot = f.qty ?? 0;
@@ -480,7 +495,7 @@ if (tradeFills.length) {
       byLot[lot].n++;
       byLot[lot].pnl += f.pnl ?? 0;
     }
-    out('| Lots | Count | Sum P&L | Avg P&L | Eff% |');
+    out('| Units | Count | Sum P&L | Avg P&L | Eff% |');
     out('|------|-------|---------|---------|------|');
     for (const lot of Object.keys(byLot).map(Number).sort((a, b) => a - b)) {
       const g = byLot[lot];
@@ -493,7 +508,7 @@ if (tradeFills.length) {
   }
 
   if (bracketSlFills.length) {
-    out('\n═══ BRACKET SL FILLS BY LOT SIZE ═══');
+    out('\n═══ BRACKET SL FILLS BY SIZE (UNITS) ═══');
     const byLot = {};
     for (const f of bracketSlFills) {
       const lot = f.qty ?? 0;
@@ -501,7 +516,7 @@ if (tradeFills.length) {
       byLot[lot].n++;
       byLot[lot].pnl += f.pnl ?? 0;
     }
-    out('| Lots | Count | Sum P&L | Avg P&L | Eff% |');
+    out('| Units | Count | Sum P&L | Avg P&L | Eff% |');
     out('|------|-------|---------|---------|------|');
     for (const lot of Object.keys(byLot).map(Number).sort((a, b) => a - b)) {
       const g = byLot[lot];
@@ -614,8 +629,8 @@ function generateInterpretation() {
   const calmarDesc = calmar > 1.5 ? 'strong' : calmar > 0.7 ? 'acceptable' : calmar > 0 ? 'poor' : 'negative';
   interp.push(`The strategy is **${verdict}** over the backtest period, generating **$${netPnl.toFixed(0)} (${netPnlPct.toFixed(1)}%)** on $${summary.initialCapital.toFixed(0)} initial capital.`);
   interp.push('');
-  interp.push(`- **Risk-adjusted return**: Calmar ratio of **${calmar.toFixed(2)}** (${calmarDesc}), P&L/MaxDD ratio of **${Math.abs(pnlPerDD).toFixed(2)}** — the strategy earns $${Math.abs(pnlPerDD).toFixed(2)} of cumulative P&L per dollar of peak drawdown risk.`);
-  interp.push(`- **Consistency**: Profit factor of **${pf.toFixed(2)}** with **${wr.toFixed(1)}%** win rate across ${totalTr} trades.`);
+  interp.push(`- **Risk-adjusted return**: Calmar ratio of **${calmar.toFixed(2)}** (${calmarDesc}), P&L/MaxDD ratio of **${Math.abs(pnlPerDD).toFixed(2)}** — the strategy ${netPnl >= 0 ? 'earns' : 'loses'} $${Math.abs(pnlPerDD).toFixed(2)} of cumulative P&L per dollar of peak drawdown risk.`);
+  interp.push(`- **Consistency**: Profit factor of **${pf == null ? 'inf' : pf.toFixed(2)}** with **${wr.toFixed(1)}%** win rate across ${totalTr} trades.`);
   interp.push(`- **Drawdown severity**: Max Drawdown of **${maxDd.toFixed(1)}%** (daily granularity). ${maxDd > 50 ? 'Severe drawdown — the strategy spends extended periods underwater, increasing margin pressure and stop-out risk.' : maxDd > 30 ? 'Significant drawdown — realistic for grid/martingale strategies but requires adequate capitalisation.' : 'Drawdown is within acceptable bounds for the strategy type.'}`);
   interp.push('');
 
@@ -814,12 +829,12 @@ for (const raw of mdLines) {
     mdOut += '\n## Trade Fill Analysis by Side\n\n';
     continue;
   }
-  if (l === '═══ BRACKET TP FILLS BY LOT SIZE ═══') {
-    mdOut += '\n## Bracket TP Fills by Lot Size\n\n';
+  if (l === '═══ BRACKET TP FILLS BY SIZE (UNITS) ═══') {
+    mdOut += '\n## Bracket TP Fills by Size (Units)\n\n';
     continue;
   }
-  if (l === '═══ BRACKET SL FILLS BY LOT SIZE ═══') {
-    mdOut += '\n## Bracket SL Fills by Lot Size\n\n';
+  if (l === '═══ BRACKET SL FILLS BY SIZE (UNITS) ═══') {
+    mdOut += '\n## Bracket SL Fills by Size (Units)\n\n';
     continue;
   }
   if (l === '═══ FILL P&L RECONCILIATION ═══') {

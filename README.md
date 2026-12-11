@@ -81,6 +81,7 @@ candles({ adapter: "parquet", symbol: "XAUUSD", resolution: "15m" });
 const sym = "XAUUSD";
 
 event.onCandle((candle) => {
+  let close = candle.close;
   let rsi = ta.rsi(close, 14);
   if (rsi < 30) { trade.buy({ symbol: sym, size: { lots: 0.1 }, reason: "oversold" }); }
   if (rsi > 70) { trade.sell({ symbol: sym, size: { lots: 0.1 }, reason: "overbought" }); }
@@ -131,7 +132,7 @@ node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
 | `run1` | Backtest command — plain `run` is live mode only |
 | `--file <dir>` / `--fill-file <dir>` | OHLC data dir; auto-discovers `{SYMBOL}_{TF}_{YYYY-MM}.parquet` chunks |
 | `--symbol` / `--timeframe` | Select the data file prefix / segment (overrides the script declaration) |
-| `--from` / `--to` | Window as **integer Unix seconds** — `YYYY-MM-DD` strings fail silently |
+| `--from` / `--to` | Window as **integer Unix seconds** — `YYYY-MM-DD` strings are rejected with an error |
 | `--snapshot-freq` | `daily` (default) or `monthly` account snapshots |
 | `--journal-dir` / `--journal-name` | JSONL journal output (default dir: `.qs/runs`) |
 
@@ -146,7 +147,7 @@ the same `@quantscript/*` packages:
 ```powershell
 node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
 # qs2mjs: Converting mybacktests/qs/simple-example.qs...
-#   Output: mybacktests/qs/simple-example.mjs (327 lines)
+#   Output: mybacktests/qs/simple-example.mjs (325 lines)
 ```
 
 Usage: `node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <dir>]`.
@@ -163,11 +164,11 @@ node mybacktests/qs/simple-example.mjs `
 
 ```
 Period: 2020-05-01 → 2026-07-31 (143773 bars)
-Net Profit: 414.02 (4.14%)
-Total Trades: 853
+Net Profit: 326.76 (3.27%)
+Total Trades: 859
 ...
-Minimum Balance: 8447.20
-Total Swap: -1406.40 (negative = charged, positive = credited)
+Minimum Balance: 8359.94
+Total Swap: -1412.40 (negative = charged, positive = credited)
 ```
 
 | Flag | Purpose |

@@ -28,6 +28,7 @@ function getArg(name, defaultVal) {
 }
 const hasFlag = (name) => args.includes(`--${name}`);
 const SYMBOL     = getArg('symbol', 'XAUUSD');
+const TIMEFRAME  = getArg('timeframe', '15m');
 const FROM_MONTH = getArg('from', null);
 const TO_MONTH   = getArg('to', null);
 const DATA_DIR   = getArg('data-dir', join(ROOT, 'mybacktests/ohlc'));
@@ -49,7 +50,7 @@ function monthToUnix(ym) {
 const STRATEGY_NAME = 'Simple Example';
 const SOURCE_STRATEGY = 'mybacktests/qs/simple-example.qs';
 const PORT_FILE = 'mybacktests/qs/simple-example.mjs';
-const JOURNAL_NAME = getArg('journal-name', 'simple-example_c775db.jsonl');
+const JOURNAL_NAME = getArg('journal-name', 'simple-example_faa641.jsonl');
 // ─────────────────────────────────────────────────────────────────────────────
 // Simple Example — XAUUSD M15 Moving-Average Crossover (bar-close fills)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -91,14 +92,14 @@ let prevSlow = 0;
 // ── Main Candle Loop ─────────────────────────────────────────────────────────
 
 // ── Journal ─────────────────────────────────────────────────────────────────
-const logger = new RunLogger({ level: 'INFO', snapshotFrequency: SNAPSHOT_FREQ }, 'backtest', SYMBOL, '15m');
+const logger = new RunLogger({ level: 'INFO', snapshotFrequency: SNAPSHOT_FREQ }, 'backtest', SYMBOL, TIMEFRAME);
 if (WRITE_JSONL) {
   logger.addSink(new JsonlSink({
     mode: 'file',
     runDir: RUNS_DIR,
     filename: JOURNAL_NAME,
     symbol: SYMBOL,
-    timeframe: '15m',
+    timeframe: TIMEFRAME,
   }));
 }
 // Override console.log: journal only at 'full' level, conditionally print to stdout.
@@ -124,7 +125,7 @@ async function main() {
   const toTime = TO_MONTH ? monthToUnix(TO_MONTH) : Math.floor(Date.now() / 1000);
 
   const series = await fetchCandlesFromParquet({
-    filePath: DATA_DIR, symbol: SYMBOL, timeframe: '15m', from: fromTime, to: toTime,
+    filePath: DATA_DIR, symbol: SYMBOL, timeframe: TIMEFRAME, from: fromTime, to: toTime,
   });
   const candles = series.candles;
 
@@ -135,7 +136,7 @@ async function main() {
 
   // ── SimBroker Setup ─────────────────────────────────────────────────────
   const simBroker = new SimBroker({
-    symbol: sym,
+    symbol: SYMBOL,
     initialCapital: 10000,
     spread: 0.5,
     candlePrice: 'mid',
@@ -211,13 +212,10 @@ async function main() {
     syncStrategyProps(candle);
 
 
-      // Warmup: recursive indicators need ~3x their period to converge
-      if (i < slowLen * 3) { continue; }
-
       let close = candle.close;
 
-      let fastMA = ta.ema(close, fastLen);
-      let slowMA = ta.ema(close, slowLen);
+      let fastMA = ta.ema(close, fastLen, "__qs0");
+      let slowMA = ta.ema(close, slowLen, "__qs1");
 
       // Skip until both MAs have finite values (period not yet satisfied)
       if (isNaN(fastMA) || isNaN(slowMA)) {
@@ -282,7 +280,7 @@ async function main() {
   // Build input labels from resolved runtime values (after CLI overrides)
   const __inputLabels__ = [{"name":"fastLen","defval":"50","label":"Fast MA Length","type":"int"},{"name":"slowLen","defval":"200","label":"Slow MA Length","type":"int"},{"name":"lotSize","defval":"0.02","label":"Position Lots","type":"float"}].map(inp => inp.label + '=' + String(eval(inp.name)));
   const report = buildReport(result, {
-    symbol: SYMBOL, timeframe: '15m', barCount: candles.length,
+    symbol: SYMBOL, timeframe: TIMEFRAME, barCount: candles.length,
     startDate: candles[0].time, endDate: candles[candles.length - 1].time,
     scriptName: STRATEGY_NAME, mode: 'strategy',
     chartSummary: candles.length + ' bars (' + elapsed.toFixed(0) + 'ms)',
@@ -305,7 +303,7 @@ async function main() {
     portFile: PORT_FILE,
     scriptName: STRATEGY_NAME,
     symbol: SYMBOL,
-    timeframe: '15m',
+    timeframe: TIMEFRAME,
     broker: {"spread":0.5,"perLotFee":1,"capital":10000,"fillTimeframe":null,"candlePrice":"mid","swapLong":-30,"swapShort":-30},
     inputs: __manifestInputs__,
   });

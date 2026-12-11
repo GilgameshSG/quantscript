@@ -51,9 +51,6 @@ let prevSlow = 0;
 
 // ── Main Candle Loop ─────────────────────────────────────────────────────────
 event.onCandle((candle) => {
-  // Warmup: recursive indicators need ~3x their period to converge
-  if (candleIndex < slowLen * 3) { return; }
-
   let close = candle.close;
 
   let fastMA = ta.ema(close, fastLen);

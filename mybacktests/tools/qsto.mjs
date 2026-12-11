@@ -15,7 +15,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
-import { join, dirname, extname } from 'path';
+import { join, dirname, extname, resolve, relative } from 'path';
 
 // ── MT5 EnSwapMode normalization ────────────────────────────────────────────────
 // Numeric symbol-config values (0-6) map to the mode names SimBroker accepts.
@@ -191,7 +191,7 @@ function parseQs(source) {
     };
     // swap_rates: [1,1,1,3,1,1,1] (Sun..Sat) — MT5 SwapRate{Sunday..Saturday}.
     const extractArray = (key) => {
-      const m = config.match(new RegExp(key + '\\s*\\[([^\\]]*)\\]'));
+      const m = config.match(new RegExp(key + '\\s*:\\s*\\[([^\\]]*)\\]'));
       if (!m) return undefined;
       const nums = m[1].split(',').map(x => parseFloat(x.trim())).filter(n => !Number.isNaN(n));
       return nums.length === 7 ? nums : undefined;
@@ -295,6 +295,101 @@ function parseQs(source) {
 // PHASE 2: TRANSFORM — minimal mechanical transforms on loop body
 // ═════════════════════════════════════════════════════════════════════════════
 
+// Mark positions that are executable code (not string/comment/template text).
+// Template-literal `${...}` expressions are scanned as code, so ta.* calls inside
+// them (rare) still get slots.
+function markCode(src) {
+  const mask = new Uint8Array(src.length);
+  function scan(pos, inTemplateExpr) {
+    let braceDepth = 0;
+    while (pos < src.length) {
+      const ch = src[pos];
+      const two = src.slice(pos, pos + 2);
+      if (two === '//') {
+        pos += 2;
+        while (pos < src.length && src[pos] !== '\n') pos++;
+        continue;
+      }
+      if (two === '/*') {
+        pos += 2;
+        while (pos < src.length && src.slice(pos, pos + 2) !== '*/') pos++;
+        if (pos < src.length) pos += 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        pos++;
+        while (pos < src.length && src[pos] !== ch) {
+          if (src[pos] === '\\') pos++;
+          pos++;
+        }
+        if (pos < src.length) pos++;
+        continue;
+      }
+      if (ch === '`') {
+        pos++;
+        while (pos < src.length) {
+          if (src[pos] === '\\') { pos += 2; continue; }
+          if (src[pos] === '`') { pos++; break; }
+          if (src[pos] === '$' && src[pos + 1] === '{') {
+            pos = scan(pos + 2, true);
+            continue;
+          }
+          pos++;
+        }
+        continue;
+      }
+      if (inTemplateExpr) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}') {
+          if (braceDepth === 0) return pos + 1;
+          braceDepth--;
+        }
+      }
+      mask[pos] = 1;
+      pos++;
+    }
+    return pos;
+  }
+  scan(0, false);
+  return mask;
+}
+
+// Append a unique slot string to every ta.* call in the loop body, e.g.
+//   ta.sma(close, 14)  →  ta.sma(close, 14, "__qs0")
+// createStreamingTA keys indicator state per call site; the explicit slot keeps
+// two same-parameter calls independent without paying caller-stack inspection.
+function injectTaSlots(code) {
+  const mask = markCode(code);
+  const insertions = [];
+  let n = 0;
+  for (let i = 0; i < code.length; i++) {
+    if (!mask[i] || code[i] !== 't') continue;
+    if (i > 0 && /[\w$.]/.test(code[i - 1])) continue;
+    const m = /^ta\.[A-Za-z_$][\w$]*\s*\(/.exec(code.slice(i, i + 200));
+    if (!m) continue;
+    let pos = i + m[0].length;
+    let depth = 1;
+    while (pos < code.length && depth > 0) {
+      if (mask[pos]) {
+        if (code[pos] === '(') depth++;
+        else if (code[pos] === ')') depth--;
+      }
+      if (depth > 0) pos++;
+    }
+    if (depth !== 0) break; // unbalanced parens — leave the remainder untouched
+    insertions.push({ at: pos, text: `, "__qs${n++}"` });
+    // Keep scanning so ta.* calls nested in arguments also get a slot.
+  }
+  insertions.sort((a, b) => a.at - b.at);
+  let out = '';
+  let last = 0;
+  for (const ins of insertions) {
+    out += code.slice(last, ins.at) + ins.text;
+    last = ins.at;
+  }
+  return out + code.slice(last);
+}
+
 function transformLoopBody(body) {
   let out = body.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
@@ -302,9 +397,11 @@ function transformLoopBody(body) {
   out = out.replace(/\bcandleIndex\b/g, 'i');           // loop variable
   out = out.replace(/\breturn\s*;/g, 'continue;');       // for-loop semantics
 
-  // ── ta.* calls pass through UNCHANGED ───────────────────────────────────
+  // ── ta.* calls: keep signatures, add per-call-site slot ────────────────
   // The streaming TA wrapper (createStreamingTA) mirrors the QuantScript
-  // interpreter's ta.* API, so no transformation is needed.
+  // interpreter's ta.* API. An explicit trailing slot string keys each call
+  // site's indicator state, matching the interpreter's per-series state.
+  out = injectTaSlots(out);
 
   // ── chart.* → drop silently (no chart in standalone) ────────────────────
   out = out.replace(/^\s*chart\.\w+\(.+\)\s*;\s*$/gm, '');
@@ -480,6 +577,7 @@ function generateMjs(parsed, runsDir) {
   // 3. CLI Args
   parts.push(CLI_ARGS_TEMPLATE
     .replace(/__SYMBOL__/g, symbol)
+    .replace(/__TF__/g, timeframe)
     .replace(/__RUNS_DIR__/g, () => runsDir || defaultRunsDir));
   parts.push(``);
 
@@ -535,7 +633,7 @@ function generateMjs(parsed, runsDir) {
   // 11. SimBroker setup (replaces BrokerView + SimEngine + spread model)
   parts.push(`  // ── SimBroker Setup ─────────────────────────────────────────────────────`);
   parts.push(`  const simBroker = new SimBroker({`);
-  parts.push(`    symbol: sym,`);
+  parts.push(`    symbol: SYMBOL,`);
   parts.push(`    initialCapital: ${broker.initial_capital},`);
   parts.push(`    spread: ${broker.spread},`);
   parts.push(`    candlePrice: '${broker.candle_price}',`);
@@ -618,6 +716,7 @@ function getArg(name, defaultVal) {
 }
 const hasFlag = (name) => args.includes(\`--\${name}\`);
 const SYMBOL     = getArg('symbol', '__SYMBOL__');
+const TIMEFRAME  = getArg('timeframe', '__TF__');
 const FROM_MONTH = getArg('from', null);
 const TO_MONTH   = getArg('to', null);
 const DATA_DIR   = getArg('data-dir', join(ROOT, 'mybacktests/ohlc'));
@@ -636,14 +735,14 @@ function monthToUnix(ym) {
 }`;
 
 const JOURNAL_TEMPLATE = `// ── Journal ─────────────────────────────────────────────────────────────────
-const logger = new RunLogger({ level: 'INFO', snapshotFrequency: SNAPSHOT_FREQ }, 'backtest', SYMBOL, '__TF__');
+const logger = new RunLogger({ level: 'INFO', snapshotFrequency: SNAPSHOT_FREQ }, 'backtest', SYMBOL, TIMEFRAME);
 if (WRITE_JSONL) {
   logger.addSink(new JsonlSink({
     mode: 'file',
     runDir: RUNS_DIR,
     filename: JOURNAL_NAME,
     symbol: SYMBOL,
-    timeframe: '__TF__',
+    timeframe: TIMEFRAME,
   }));
 }
 // Override console.log: journal only at 'full' level, conditionally print to stdout.
@@ -661,7 +760,7 @@ const DATA_LOAD_TEMPLATE = `  // ── Data Loading ─────────
   const toTime = TO_MONTH ? monthToUnix(TO_MONTH) : Math.floor(Date.now() / 1000);
 
   const series = await __LOADER__({
-    filePath: DATA_DIR, symbol: SYMBOL, timeframe: '__TF__', from: fromTime, to: toTime,
+    filePath: DATA_DIR, symbol: SYMBOL, timeframe: TIMEFRAME, from: fromTime, to: toTime,
   });
   const candles = series.candles;
 
@@ -687,7 +786,7 @@ const DATA_LOAD_INTRABAR_TEMPLATE = `  // ── Data Loading (dual-timeframe: _
 
   // Aggregate fill bars into main-timeframe bars
   const TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400 };
-  const MAIN_BAR_SECONDS = TF_SECONDS['__TF__'] || 300;
+  const MAIN_BAR_SECONDS = TF_SECONDS[TIMEFRAME] || 300;
   const FILL_BAR_SECONDS = TF_SECONDS['__FILL_TF__'] || 60;
   const candles = [];
   let aggBar = null;
@@ -726,7 +825,7 @@ const OUTPUT_TEMPLATE = `  // ── Output ────────────
   // Build input labels from resolved runtime values (after CLI overrides)
   const __inputLabels__ = __INPUTS_META__.map(inp => inp.label + '=' + String(eval(inp.name)));
   const report = buildReport(result, {
-    symbol: SYMBOL, timeframe: '__TF__', barCount: candles.length,
+    symbol: SYMBOL, timeframe: TIMEFRAME, barCount: candles.length,
     startDate: candles[0].time, endDate: candles[candles.length - 1].time,
     scriptName: STRATEGY_NAME, mode: 'strategy',
     chartSummary: candles.length + ' bars (' + elapsed.toFixed(0) + 'ms)',
@@ -749,7 +848,7 @@ const JSONL_TEMPLATE = `  // ── JSONL Output ──────────�
     portFile: PORT_FILE,
     scriptName: STRATEGY_NAME,
     symbol: SYMBOL,
-    timeframe: '__TF__',
+    timeframe: TIMEFRAME,
     broker: __BROKER_MANIFEST__,
     inputs: __manifestInputs__,
   });
@@ -780,6 +879,30 @@ const mjs = generateMjs(parsed, runsDir);
 
 // Determine output path
 const resolvedOutput = outputPath || inputPath.replace(extname(inputPath), '.mjs');
+
+// The generated port imports @quantscript/* as bare specifiers, so it must sit
+// inside a project tree that resolves those packages (nearest package.json
+// ancestor of the input). A port written outside the repo fails at run time
+// with ERR_MODULE_NOT_FOUND — reject that here instead.
+function findProjectRoot(start) {
+  let d = resolve(start);
+  for (;;) {
+    if (existsSync(join(d, 'package.json'))) return d;
+    const parent = dirname(d);
+    if (parent === d) return null;
+    d = parent;
+  }
+}
+const projectRoot = findProjectRoot(dirname(inputPath));
+if (projectRoot) {
+  const rel = relative(projectRoot, resolve(resolvedOutput));
+  if (rel.startsWith('..') || (rel !== '' && /^[A-Za-z]:/.test(rel))) {
+    console.error(`ERROR: --output ${resolvedOutput} is outside the project root (${projectRoot}).`);
+    console.error('The generated port imports @quantscript/* packages and would fail to resolve them from there.');
+    process.exit(1);
+  }
+}
+
 writeFileSync(resolvedOutput, mjs);
 console.log(`  Output: ${resolvedOutput} (${mjs.split('\n').length} lines)`);
 console.log(`qs2mjs: Done.`);

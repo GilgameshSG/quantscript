@@ -9,6 +9,13 @@
 //
 // Each ta.* call maintains internal state per unique (function, params) combo.
 // Call update() per bar with source data to get the current indicator value.
+//
+// State is keyed per call site, not just per (function, params), so two calls
+// with the same arguments on different series stay independent:
+//   ta.sma(high, 3)  and  ta.sma(low, 3)   → two instances
+// Generated .mjs ports pass an explicit trailing slot string (e.g.
+// `ta.sma(close, 14, "__qs3")`); hand-written code falls back to deriving the
+// slot from the caller's stack frame (file:line:column).
 
 import {
   // Moving averages
@@ -47,12 +54,12 @@ export interface StreamingTA {
   // Momentum
   rsi(source: number, length: number): number;
   macd(source: number, fastLen: number, slowLen: number, signalLen: number): [number, number, number];
-  stoch(high: number, low: number, close: number, length: number): number;
+  stoch(source: number, high: number, low: number, length: number): number;
   roc(source: number, length: number): number;
   mom(source: number, length: number): number;
   cmo(source: number, length: number): number;
-  willr(high: number, low: number, close: number, length: number): number;
-  fisher(high: number, low: number, length: number): number;
+  willr(source: number, high: number, low: number, length: number): number;
+  fisher(source: number, length: number): number;
 
   // Volatility
   atr(high: number, low: number, close: number, length: number): number;
@@ -67,12 +74,12 @@ export interface StreamingTA {
   adx(high: number, low: number, close: number, length: number): [number, number, number];
   dmi(high: number, low: number, close: number, length: number): [number, number];
   tr(high: number, low: number, close: number): number;
-  sar(high: number, low: number, start?: number, inc?: number): number;
-  supertrend(high: number, low: number, close: number, factor: number, period: number): [number, number];
+  sar(high: number, low: number, start?: number, inc?: number, max?: number): number;
+  supertrend(factor: number, length: number, high: number, low: number, close: number): [number, number];
   cci(high: number, low: number, close: number, length: number): number;
 
   // Volume
-  vwma(source: number, volume: number, length: number): number;
+  vwma(source: number, length: number, volume: number): number;
   vwap(source: number, volume: number): number;
   obv(source: number, volume: number): number;
   mfi(high: number, low: number, close: number, volume: number, length: number): number;
@@ -106,15 +113,35 @@ export interface StreamingTA {
  */
 export function createStreamingTA(): StreamingTA {
   const state = new Map<string, any>();
+  // Slot = stable call-site identity appended to every state key.
+  let currentSlot = '';
+  // Cache stack-derived slots per caller frame, and wrapper fns per method.
+  const slotByFrame = new Map<string, string>();
 
   function getInstance<T>(key: string, create: () => T): T {
-    if (!state.has(key)) {
-      state.set(key, create());
+    const k = currentSlot ? `${key}@${currentSlot}` : key;
+    if (!state.has(k)) {
+      state.set(k, create());
     }
-    return state.get(key)!;
+    return state.get(k)!;
   }
 
-  return {
+  function callsiteSlot(caller: (...args: any[]) => unknown): string {
+    const holder: { stack?: string } = {};
+    const capture = (Error as any).captureStackTrace;
+    if (typeof capture === 'function') capture(holder, caller);
+    else holder.stack = new Error().stack;
+    // First frame is "Error"; the next is the caller of the wrapper.
+    const frame = (holder.stack ?? '').split('\n')[1]?.trim() || 'unknown';
+    let slot = slotByFrame.get(frame);
+    if (slot === undefined) {
+      slot = `cs${slotByFrame.size}`;
+      slotByFrame.set(frame, slot);
+    }
+    return slot;
+  }
+
+  const api = {
     // ── Moving Averages ───────────────────────────────────────────────────
     sma(source, length) {
       return getInstance(`sma:${length}`, () => new SMA(length)).update(source);
@@ -155,8 +182,8 @@ export function createStreamingTA(): StreamingTA {
       const result: MACDResult = getInstance(`macd:${fastLen}:${slowLen}:${signalLen}`, () => new MACD(fastLen, slowLen, signalLen)).update(source);
       return [result.macd, result.signal, result.histogram];
     },
-    stoch(high, low, close, length) {
-      return getInstance(`stoch:${length}`, () => new Stoch(length)).update(high, low, close);
+    stoch(source, high, low, length) {
+      return getInstance(`stoch:${length}`, () => new Stoch(length)).update(high, low, source);
     },
     roc(source, length) {
       return getInstance(`roc:${length}`, () => new ROC(length)).update(source);
@@ -167,13 +194,11 @@ export function createStreamingTA(): StreamingTA {
     cmo(source, length) {
       return getInstance(`cmo:${length}`, () => new CMO(length)).update(source);
     },
-    willr(high, low, close, length) {
-      return getInstance(`willr:${length}`, () => new WillR(length)).update(high, low, close);
+    willr(source, high, low, length) {
+      return getInstance(`willr:${length}`, () => new WillR(length)).update(high, low, source);
     },
-    fisher(high, low, length) {
-      // Fisher takes hl2 = (high + low) / 2 as source
-      const hl2 = (high + low) / 2;
-      return getInstance(`fisher:${length}`, () => new Fisher(length)).update(hl2);
+    fisher(source, length) {
+      return getInstance(`fisher:${length}`, () => new Fisher(length)).update(source);
     },
 
     // ── Volatility ────────────────────────────────────────────────────────
@@ -210,18 +235,18 @@ export function createStreamingTA(): StreamingTA {
     tr(high, low, close) {
       return getInstance('tr', () => new TR()).update(high, low, close);
     },
-    sar(high, low, start = 0.02, inc = 0.02) {
-      return getInstance(`sar:${start}:${inc}`, () => new SAR(start, inc)).update(high, low);
+    sar(high, low, start = 0.02, inc = 0.02, max = 0.2) {
+      return getInstance(`sar:${start}:${inc}:${max}`, () => new SAR(start, inc, max)).update(high, low);
     },
-    supertrend(high, low, close, factor, period) {
-      return getInstance(`supertrend:${factor}:${period}`, () => new Supertrend(factor, period)).update(high, low, close);
+    supertrend(factor, length, high, low, close) {
+      return getInstance(`supertrend:${factor}:${length}`, () => new Supertrend(factor, length)).update(high, low, close);
     },
     cci(high, low, close, length) {
       return getInstance(`cci:${length}`, () => new CCI(length)).update(high, low, close);
     },
 
     // ── Volume ────────────────────────────────────────────────────────────
-    vwma(source, volume, length) {
+    vwma(source, length, volume) {
       return getInstance(`vwma:${length}`, () => new VWMA(length)).update(source, volume);
     },
     vwap(source, volume) {
@@ -290,6 +315,35 @@ export function createStreamingTA(): StreamingTA {
     /** Reset all internal state */
     reset() {
       state.clear();
+      slotByFrame.clear();
     },
-  };
+  } as StreamingTA;
+
+  const wrappers = new Map<PropertyKey, (...args: any[]) => unknown>();
+  return new Proxy(api as StreamingTA, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== 'function' || prop === 'reset') return value;
+
+      let wrapper = wrappers.get(prop);
+      if (!wrapper) {
+        wrapper = function (this: unknown, ...args: any[]) {
+          let slot: string | undefined;
+          const last = args[args.length - 1];
+          if (typeof last === 'string') slot = args.pop();
+          if (slot === undefined) slot = callsiteSlot(wrapper!);
+
+          const prev = currentSlot;
+          currentSlot = slot;
+          try {
+            return (value as (...a: any[]) => unknown).apply(target, args);
+          } finally {
+            currentSlot = prev;
+          }
+        };
+        wrappers.set(prop, wrapper);
+      }
+      return wrapper;
+    },
+  });
 }
