@@ -209,13 +209,22 @@ export function valuewhen(condition: boolean[], source: number[], occurrence = 1
 // ── Cum / NZ ────────────────────────────────────────────────────────────────
 
 /**
+ * Null/undefined → NaN. Missing volume (CFD parquet files store `null`) must
+ * poison arithmetic instead of coercing to 0, matching the interpreter, whose
+ * DataFrame maps a missing volume to NaN.
+ */
+export function nullToNaN(value: number | null | undefined): number {
+  return value === null || value === undefined ? NaN : value;
+}
+
+/**
  * Cumulative sum of the series.
  */
 export function cum(data: number[]): number[] {
   const result: number[] = new Array(data.length);
   let sum = 0;
   for (let i = 0; i < data.length; i++) {
-    sum += data[i];
+    sum += nullToNaN(data[i]);
     result[i] = sum;
   }
   return result;
@@ -591,8 +600,8 @@ export class Valuewhen {
  */
 export class Cum {
   private sum = 0;
-  update(value: number): number {
-    this.sum += value;
+  update(value: number | null): number {
+    this.sum += nullToNaN(value);
     return this.sum;
   }
   reset(): void { this.sum = 0; }
@@ -696,7 +705,9 @@ export class PercentRank {
 
 /**
  * Stateful pivot high detector.
- * Returns the pivot value `rightBars` bars after the pivot occurs, NaN otherwise.
+ * Emits the pivot value `rightBars` bars after the pivot occurs; returns null
+ * until the full `leftBars + rightBars + 1` window exists and on non-pivot bars,
+ * matching the interpreter's qsNull() sentinel.
  */
 export class PivotHigh {
   private leftBars: number;
@@ -709,21 +720,21 @@ export class PivotHigh {
     const total = leftBars + rightBars + 1;
     this.buf = new Array(total).fill(NaN);
   }
-  update(value: number): number {
+  update(value: number): number | null {
     const total = this.leftBars + this.rightBars + 1;
     this.buf[this.count % total] = value;
     this.count++;
-    if (this.count < total) return NaN;
+    if (this.count < total) return null;
     // Check if the bar at position (count - rightBars - 1) is a pivot high
     const pivotPos = (this.count - this.rightBars - 1 + total * 100) % total;
     const pivotVal = this.buf[pivotPos];
     for (let j = 1; j <= this.leftBars; j++) {
       const leftPos = (pivotPos - j + total) % total;
-      if (this.buf[leftPos] >= pivotVal) return NaN;
+      if (this.buf[leftPos] >= pivotVal) return null;
     }
     for (let j = 1; j <= this.rightBars; j++) {
       const rightPos = (pivotPos + j) % total;
-      if (this.buf[rightPos] >= pivotVal) return NaN;
+      if (this.buf[rightPos] >= pivotVal) return null;
     }
     return pivotVal;
   }
@@ -732,6 +743,8 @@ export class PivotHigh {
 
 /**
  * Stateful pivot low detector.
+ * Emits the pivot value `rightBars` bars after the pivot occurs; returns null
+ * until the full `leftBars + rightBars + 1` window exists and on non-pivot bars.
  */
 export class PivotLow {
   private leftBars: number;
@@ -744,20 +757,20 @@ export class PivotLow {
     const total = leftBars + rightBars + 1;
     this.buf = new Array(total).fill(NaN);
   }
-  update(value: number): number {
+  update(value: number): number | null {
     const total = this.leftBars + this.rightBars + 1;
     this.buf[this.count % total] = value;
     this.count++;
-    if (this.count < total) return NaN;
+    if (this.count < total) return null;
     const pivotPos = (this.count - this.rightBars - 1 + total * 100) % total;
     const pivotVal = this.buf[pivotPos];
     for (let j = 1; j <= this.leftBars; j++) {
       const leftPos = (pivotPos - j + total) % total;
-      if (this.buf[leftPos] <= pivotVal) return NaN;
+      if (this.buf[leftPos] <= pivotVal) return null;
     }
     for (let j = 1; j <= this.rightBars; j++) {
       const rightPos = (pivotPos + j) % total;
-      if (this.buf[rightPos] <= pivotVal) return NaN;
+      if (this.buf[rightPos] <= pivotVal) return null;
     }
     return pivotVal;
   }

@@ -2177,7 +2177,10 @@ export function getTaBuiltins(): BuiltinDef[] {
       for (let i = 0; i < leftBars + rightBars + 1; i++) {
         if (i === rightBars) continue;
         const v = series.get(i);
-        if (v && !isNull(v) && toNumber(v) >= pv) return qsNull();
+        // Require the full window: a missing bar (warmup) is not "lower/higher",
+        // it means the pivot can't be confirmed yet.
+        if (!v || isNull(v)) return qsNull();
+        if (toNumber(v) >= pv) return qsNull();
       }
       return qsNumber(pv);
     }, ['source', 'leftBars', 'rightBars']),
@@ -2194,7 +2197,8 @@ export function getTaBuiltins(): BuiltinDef[] {
       for (let i = 0; i < leftBars + rightBars + 1; i++) {
         if (i === rightBars) continue;
         const v = series.get(i);
-        if (v && !isNull(v) && toNumber(v) <= pv) return qsNull();
+        if (!v || isNull(v)) return qsNull();
+        if (toNumber(v) <= pv) return qsNull();
       }
       return qsNumber(pv);
     }, ['source', 'leftBars', 'rightBars']),

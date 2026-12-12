@@ -82,8 +82,8 @@ export interface StreamingTA {
   // Volume
   vwma(source: number, length: number, volume: number): number;
   vwap(source: number, volume: number): number;
-  obv(source: number, volume: number): number;
-  mfi(high: number, low: number, close: number, volume: number, length: number): number;
+  obv(source: number, volume: number | null): number;
+  mfi(high: number, low: number, close: number, volume: number | null, length: number): number;
 
   // Utility
   crossover(a: number, b: number): boolean;
@@ -97,12 +97,12 @@ export interface StreamingTA {
   rising(source: number, period?: number): boolean;
   barssince(condition: boolean): number;
   valuewhen(condition: boolean, value: number, occurrence?: number): number;
-  cum(source: number): number;
+  cum(source: number | null): number;
   correlation(a: number, b: number, length: number): number;
   median(source: number, length: number): number;
   percentrank(source: number, length: number): number;
-  pivothigh(source: number, leftBars: number, rightBars: number): number;
-  pivotlow(source: number, leftBars: number, rightBars: number): number;
+  pivothigh(source: number, leftBars: number, rightBars: number): number | null;
+  pivotlow(source: number, leftBars: number, rightBars: number): number | null;
   nz(source: number | null | undefined, replacement?: number): number;
 
   /** Reset all internal state (call at start of new backtest) */

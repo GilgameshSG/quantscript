@@ -2,6 +2,8 @@
 // MFI uses typical price * volume to measure buying/selling pressure.
 // Range: 0-100. Similar to RSI but volume-weighted.
 
+import { nullToNaN } from './utils.ts';
+
 /**
  * Compute MFI over full OHLCV arrays.
  * Returns NaN for indices where the window hasn't filled yet.
@@ -30,7 +32,7 @@ export function mfi(
   for (let i = period; i < len; i++) {
     let posMF = 0, negMF = 0;
     for (let j = i - period + 1; j <= i; j++) {
-      const rawMF = tp[j] * volumes[j];
+      const rawMF = tp[j] * nullToNaN(volumes[j]);
       if (tp[j] > tp[j - 1]) posMF += rawMF;
       else if (tp[j] < tp[j - 1]) negMF += rawMF;
     }
@@ -60,10 +62,10 @@ export class MFI {
   }
 
   /** Feed the next bar and return the current MFI (or NaN if not yet ready). */
-  update(high: number, low: number, close: number, volume: number): number {
+  update(high: number, low: number, close: number, volume: number | null): number {
     const idx = this.count % (this.period + 1);
     this.tpBuf[idx] = (high + low + close) / 3;
-    this.volBuf[idx] = volume;
+    this.volBuf[idx] = nullToNaN(volume);
     this.count++;
 
     if (this.count <= this.period) return NaN;
