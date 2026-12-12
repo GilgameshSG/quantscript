@@ -8,7 +8,9 @@ requests easy to act on.
 Use the bug report form (New issue -> Bug report). The short version:
 
 - **One defect per issue.** If you found five problems, file five issues.
-  Each can then be fixed and closed on its own.
+  Each can then be fixed and closed on its own. If one root cause shows
+  several symptoms, list each symptom as its own sub-item line so a re-test
+  can confirm them one by one.
 - **Keep it short.** A minimal repro and the actual numbers are worth more
   than a long write-up. A few lines that show the bug beat pages of context.
 - **Pull latest `main` first**, and search open and closed issues. It may
@@ -16,8 +18,23 @@ Use the bug report form (New issue -> Bug report). The short version:
 - **Include the commit you tested** (`git rev-parse --short HEAD`), the exact
   commands or `.qs` snippet (with `--from/--to` if a backtest), and expected
   vs actual results with numbers.
+- **State the expected correct result as exact numbers or strings**, so a fix
+  can be verified by diffing expected against actual - not just "it should
+  work".
+- **Make the repro deterministic.** Write commands exactly as they should be
+  run. For hosted platform problems, paste the API response or the exact
+  on-screen numbers as well, so the report can be re-tested without a human
+  clicking through the UI.
+- **Rate severity by impact**: wrong money numbers or data loss are Critical;
+  a broken feature with no workaround is High; wrong behavior with a
+  workaround is Medium; cosmetic or rare edge cases are Low.
 - **Never include secrets**: no credentials, API keys, or live account
   numbers.
+
+Reports that follow these rules are machine-actionable: our triage and fix
+tooling can route them, reproduce them, and verify a fix without follow-up
+questions. That is the quality bar - the bug report form asks for these
+fields directly.
 
 Scope: this repo covers the SDK packages (lang, ta, sim-broker, data,
 analytics, journal), the backtest tooling, and the docs/examples. Problems

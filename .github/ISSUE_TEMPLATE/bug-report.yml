@@ -8,6 +8,7 @@ body:
       value: |
         Before filing: pull latest `main`, and search open and closed issues - it may already be fixed.
         Keep it concise. One defect per issue. Never paste credentials, API keys, or live account numbers.
+        Aim for a machine-actionable report: exact commands that reproduce the bug, expected values an automated check can diff, and a severity that matches the rubric. Our triage and fix tooling reads these fields directly.
   - type: input
     id: summary
     attributes:
@@ -41,11 +42,23 @@ body:
         - other
     validations:
       required: true
+  - type: dropdown
+    id: repro-type
+    attributes:
+      label: Repro type
+      description: How the bug is reproduced. For "platform UI", also paste the API response or exact on-screen numbers under Repro where possible - it makes automated re-testing possible.
+      options:
+        - local command (.qs / qsto.mjs / npm script)
+        - platform UI (quantscript.com)
+        - data feed (candle / broker API)
+        - docs page
+    validations:
+      required: true
   - type: textarea
     id: repro
     attributes:
       label: Repro
-      description: Minimal .qs snippet or exact commands, including --from/--to. Smallest input that shows the bug.
+      description: Minimal .qs snippet or exact commands, including --from/--to. Smallest input that shows the bug. Write commands exactly as they should be run - an automated re-test runs them as written, with no missing setup.
       placeholder: |
         broker({ adapter: "sim", config: { fee_model: "percent", fee_percent: 0.1 } });
         ...
@@ -57,14 +70,23 @@ body:
     id: expected-actual
     attributes:
       label: Expected vs actual
-      description: Give the numbers, not just a verdict.
+      description: Give the exact expected numbers or strings, not just a verdict - the fix is verified by diffing expected against actual.
       placeholder: "Expected commission $40.43 (matches CLI), got $0.00."
     validations:
       required: true
+  - type: textarea
+    id: sub-items
+    attributes:
+      label: Sub-items (optional)
+      description: If one root cause shows several symptoms, list each symptom as its own line so a re-test can confirm them one by one. If the root causes differ, file separate issues instead.
+      placeholder: |
+        - Win Rate shows 100% next to negative Net P&L
+        - Used Margin shows $0 vs broker $149.26
   - type: dropdown
     id: severity
     attributes:
       label: Severity
+      description: Wrong money numbers, corrupted positions/equity, or wrong return shapes on trade calls are at least Medium. Cosmetic text and rare edge cases are Low.
       options:
         - Critical - wrong money numbers or data loss
         - High - feature broken, no workaround
