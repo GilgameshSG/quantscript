@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { createStreamingTA } from '../src/streaming-ta.ts';
 import {
-  SMA, Stoch, VWMA, WillR, Fisher, SAR, Supertrend, MACD, KC,
+  SMA, EMA, Stoch, VWMA, WillR, Fisher, SAR, Supertrend, MACD, KC,
 } from '../src/index.ts';
 
 const N = 30;
@@ -108,6 +108,22 @@ describe('createStreamingTA', () => {
       expectClose(mid, expected[1]);
       expectClose(up, expected[2]);
     }
+  });
+
+  it('exposes nz() and ewma() with interpreter parity (QS-029)', () => {
+    const ta = createStreamingTA();
+    const refEma = new EMA(14);
+    for (let i = 0; i < N; i++) {
+      expectClose(ta.ewma(closes[i], 14, 'ewma'), refEma.update(closes[i]));
+    }
+    // Null, undefined and NaN fall back to the replacement (default 0); a real
+    // 0 passes through untouched, matching the interpreter's nz().
+    expect(ta.nz(NaN)).toBe(0);
+    expect(ta.nz(NaN, 7)).toBe(7);
+    expect(ta.nz(null, 7)).toBe(7);
+    expect(ta.nz(undefined, 7)).toBe(7);
+    expect(ta.nz(0, 7)).toBe(0);
+    expect(ta.nz(4042.7, 0)).toBe(4042.7);
   });
 
   it('reset() clears all indicator and slot state', () => {

@@ -54,6 +54,8 @@
 //
 // Usage: node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <journal-dir>]
 // Journals default to a `runs/` subfolder next to the input .qs; --runs-dir overrides.
+// Ports import @quantscript/* as bare specifiers, so --output must resolve inside a
+// tree where those packages are installed (the repo, by default) or conversion refuses.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync, statSync } from 'fs';
@@ -74,6 +76,7 @@ const runsDir = runsDirIdx >= 0 ? args[runsDirIdx + 1] : null;
 
 if (!inputPath) {
   console.error('Usage: node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <dir>]');
+  console.error('  --output must resolve inside the workspace so @quantscript/* imports resolve.');
   process.exit(1);
 }
 
@@ -2076,6 +2079,30 @@ const mjs = generateMjs(parsed, runsDir);
 
 // Determine output path
 const resolvedOutput = outputPath || inputPath.replace(extname(inputPath), '.mjs');
+// A port imports @quantscript/* as bare specifiers, so Node resolves them from
+// the port file's own folder upward. An --output outside every node_modules
+// tree that provides them converts fine and then dies at runtime with
+// ERR_MODULE_NOT_FOUND, so refuse here — before anything is written.
+const portPackages = ['data', 'lang', 'sim-broker', 'journal', 'ta'];
+const resolvedOutputAbs = resolve(resolvedOutput);
+const unresolvedPackages = portPackages.filter(name => {
+  let d = dirname(resolvedOutputAbs);
+  for (;;) {
+    if (existsSync(join(d, 'node_modules', '@quantscript', name))) return false;
+    const parent = dirname(d);
+    if (parent === d) return true;
+    d = parent;
+  }
+});
+if (unresolvedPackages.length > 0) {
+  console.error('ERROR: the --output path is outside any workspace that provides ' +
+    unresolvedPackages.map(n => `@quantscript/${n}`).join(', ') + ' — conversion stopped.');
+  console.error(`  Target: ${resolvedOutputAbs}`);
+  console.error('  A port imports @quantscript/* as bare ESM specifiers, which Node resolves');
+  console.error('  from the port file\'s own folder. Write it inside the repo (e.g.');
+  console.error('  mybacktests/qs/), or place it where those packages are installed.');
+  process.exit(1);
+}
 // A strategy that declares a name the harness already owns (TIMEFRAME, ADAPTER,
 // DATA_DIR, ta, chart, trade, strategy, main, ...) is a duplicate declaration —
 // a SyntaxError. Until now it only surfaced when someone ran the port, inside

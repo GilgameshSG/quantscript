@@ -42,6 +42,7 @@ export interface StreamingTA {
   // Moving averages
   sma(source: number, length: number): number;
   ema(source: number, length: number): number;
+  ewma(source: number, length: number): number;
   rma(source: number, length: number): number;
   wma(source: number, length: number): number;
   swma(source: number, length: number): number;
@@ -102,6 +103,7 @@ export interface StreamingTA {
   percentrank(source: number, length: number): number;
   pivothigh(source: number, leftBars: number, rightBars: number): number;
   pivotlow(source: number, leftBars: number, rightBars: number): number;
+  nz(source: number | null | undefined, replacement?: number): number;
 
   /** Reset all internal state (call at start of new backtest) */
   reset(): void;
@@ -148,6 +150,10 @@ export function createStreamingTA(): StreamingTA {
     },
     ema(source, length) {
       return getInstance(`ema:${length}`, () => new EMA(length)).update(source);
+    },
+    ewma(source, length) {
+      // Interpreter alias: ta.ewma is class-based EMA (packages/lang/src/builtins/ta.ts).
+      return getInstance(`ewma:${length}`, () => new EMA(length)).update(source);
     },
     rma(source, length) {
       return getInstance(`rma:${length}`, () => new RMA(length)).update(source);
@@ -310,6 +316,14 @@ export function createStreamingTA(): StreamingTA {
     },
     pivotlow(source, leftBars, rightBars) {
       return getInstance(`pivotlow:${leftBars}:${rightBars}`, () => new PivotLow(leftBars, rightBars)).update(source);
+    },
+    nz(source, replacement = 0) {
+      // Interpreter parity: null, undefined and NaN all fall back to the
+      // replacement; 0 and other finite numbers pass through unchanged.
+      if (source === null || source === undefined || (typeof source === 'number' && Number.isNaN(source))) {
+        return replacement;
+      }
+      return source;
     },
 
     /** Reset all internal state */
