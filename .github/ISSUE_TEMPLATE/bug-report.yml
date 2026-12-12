@@ -1,0 +1,89 @@
+name: Bug report
+description: One defect per issue. Keep it short - a minimal repro and the numbers beat a long write-up.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: pull latest `main`, and search open and closed issues - it may already be fixed.
+        Keep it concise. One defect per issue. Never paste credentials, API keys, or live account numbers.
+  - type: input
+    id: summary
+    attributes:
+      label: What is wrong
+      description: One or two sentences.
+      placeholder: "qsto.mjs port ignores fee_model: percent and runs with no fees."
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit tested
+      description: Output of `git rev-parse --short HEAD` in your checkout.
+      placeholder: "b3d2097"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - lang (interpreter / CLI)
+        - ta (indicators)
+        - sim-broker
+        - data (candles / adapters)
+        - analytics
+        - journal
+        - qsto / backtest tooling
+        - docs / examples
+        - platform (quantscript.com)
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Repro
+      description: Minimal .qs snippet or exact commands, including --from/--to. Smallest input that shows the bug.
+      placeholder: |
+        broker({ adapter: "sim", config: { fee_model: "percent", fee_percent: 0.1 } });
+        ...
+        node mybacktests/tools/qsto.mjs strategy.qs
+        node strategy.mjs --from 2026-08 --to 2026-11
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected vs actual
+      description: Give the numbers, not just a verdict.
+      placeholder: "Expected commission $40.43 (matches CLI), got $0.00."
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - Critical - wrong money numbers or data loss
+        - High - feature broken, no workaround
+        - Medium - wrong behavior, workaround exists
+        - Low - cosmetic or rare edge case
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant output (optional)
+      description: Paste only the lines that matter, not the whole log.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I pulled latest main and searched existing issues (open and closed).
+          required: true
+        - label: This report contains no credentials, API keys, or live account numbers.
+          required: true
