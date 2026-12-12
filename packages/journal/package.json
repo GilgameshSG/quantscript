@@ -22,7 +22,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@quantscript/data": "*"
+    "@quantscript/data": "^0.2.0"
   },
   "devDependencies": {
     "@types/node": "^25.9.3",

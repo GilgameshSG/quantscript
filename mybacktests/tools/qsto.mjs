@@ -5,29 +5,64 @@
 // Converts a QuantScript .qs strategy file into a standalone .mjs backtest
 // using SimBroker (the same trading facade the CLI interpreter uses).
 //
-// The .qs body passes through almost unchanged. Only the QS-native builtin
-// declarations (mode/broker/candles/ticks) are stripped. The onCandle parameter
+// The .qs body passes through unchanged apart from a few mechanical rewrites:
+// candleIndex becomes __bar (the generated bar-loop index), a bar-level
+// `return;` becomes `continue __barLoop;` (returns inside nested functions are
+// left alone), and console.journal becomes emitJournal. The onCandle parameter
 // may be named anything ((candle), (c), ...): the generated loop binds the bar
 // to `candle` and aliases the handler's own parameter name to it per iteration.
 // Everything else —
-// ta.*, trade.*, strategy.* (introspection + per-bar properties), const/let,
-// functions, console.log — passes through as-is.
+// ta.*, trade.*, chart.*, strategy.setStatus(), const/let, functions,
+// console.log — passes through as-is and is served by a stub the generated file
+// defines. The onCandle handler is located on a comment/string-masked copy of
+// the source and its body is brace-matched, so neither can shift the extraction.
+//
+// mode(), broker() and candles() must each be called with a SINGLE OBJECT LITERAL.
+// Named-arg and positional spellings are refused outright rather than rewritten:
+// QuantScript's parser rejects them the same way (packages/lang/src/parser.ts),
+// and they are not valid JavaScript either, so porting one would mean editing
+// strategy source, which this converter does not do.
+//
+// The interpreter's implicit per-frame candle predicates (candle.isLive,
+// .isFirst, .isLast, .isHistory, .isConfirmed, .isForming, .isNew) are rebuilt
+// on each bar of the generated loop from @quantscript/data's confirmedCandleCount
+// — the same function the interpreter itself uses — because `candle` is a plain
+// data object in a port and a missing flag reads as undefined rather than
+// failing. chart.* calls and strategy.setStatus() are likewise no longer
+// textually dropped: chart is a catch-all no-op stub and setStatus routes its
+// text to the journal at full level.
+//
+// mode(), broker() and candles() pass through too: each is a plain JavaScript
+// object literal, so the generated file defines a shim for it and runs the
+// source's own statement. Script identity, the "this is a backtest"
+// precondition, the sim config and the data window therefore come from the
+// declaration itself, never from a copy of it. ticks() and risk() have no .mjs
+// equivalent and refuse to convert.
+//
+// data.loadCandles({...}) declarations are ported, not stripped: the generated
+// file re-reads the secondary feed with the same @quantscript/data loader and
+// aligns it with the interpreter's own closed-bar visibility rule, so a ported
+// HTF feed goes stale at exactly the bar the .qs does. Its symbol and resolution
+// are optional in the .qs, as they are to the loader: when omitted they are read
+// back from the {SYMBOL}_{TF}_{YYYY-MM}.parquet names the feed points at, and the
+// conversion still refuses when that path resolves to more than one instrument.
+//
+// A name the generated file already owns is never allowed to collide silently:
+// the port's own bindings are harvested from the assembled text (not a hand-
+// kept list) to reject a clashing top-level or feed declaration up front, and the
+// rest goes through `node --check` before anything is written to the output path.
 //
 // Usage: node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <journal-dir>]
 // Journals default to a `runs/` subfolder next to the input .qs; --runs-dir overrides.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
-import { join, dirname, extname, resolve, relative } from 'path';
-
-// ── MT5 EnSwapMode normalization ────────────────────────────────────────────────
-// Numeric symbol-config values (0-6) map to the mode names SimBroker accepts.
-const SWAP_MODE_NAMES = ['disabled', 'points', 'money', 'interest', 'interest', 'interest', 'interest'];
-function normalizeSwapMode(v) {
-  if (v == null) return null;
-  if (typeof v === 'number') return SWAP_MODE_NAMES[v] ?? 'points';
-  return v;
-}
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync, statSync } from 'fs';
+import { join, dirname, basename, extname, resolve, isAbsolute } from 'path';
+import { execFileSync } from 'child_process';
+// The converter borrows the platform's own filename parser rather than writing a
+// second one, so the {SYMBOL}_{TF}_{YYYY-MM}.parquet discovery convention is read
+// by exactly the code that enforces it at load time.
+import { inferMetadataFromParquetFilename } from '@quantscript/data';
 
 // ── CLI Args ────────────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
@@ -46,53 +81,6 @@ if (!inputPath) {
 // PHASE 1: PARSER — extract .qs structure using regex
 // ═════════════════════════════════════════════════════════════════════════════
 
-/**
- * Strip a top-level function call (e.g. broker(...), candles(...)) from source.
- * Uses depth-aware paren matching to handle multi-line calls with nested braces.
- */
-function stripTopLevelCall(source, funcName) {
-  const regex = new RegExp('^' + funcName + '\\s*\\(', 'm');
-  const match = regex.exec(source);
-  if (!match) return source;
-  const start = match.index;
-  const parenStart = source.indexOf('(', start);
-  let depth = 1, pos = parenStart + 1;
-  while (pos < source.length && depth > 0) {
-    if (source[pos] === '(') depth++;
-    else if (source[pos] === ')') depth--;
-    if (depth > 0) pos++;
-  }
-  pos++;
-  while (pos < source.length && (source[pos] === ';' || source[pos] === ' ' || source[pos] === '\t')) pos++;
-  if (pos < source.length && source[pos] === '\r' && source[pos + 1] === '\n') pos += 2;
-  else if (pos < source.length && source[pos] === '\n') pos++;
-  // Also remove a leading single-line comment on the same line
-  let lineStart = start;
-  while (lineStart > 0 && source[lineStart - 1] !== '\n') lineStart--;
-  const prefix = source.substring(lineStart, start);
-  if (/^\s*\/\//.test(prefix)) {
-    return source.substring(0, lineStart) + source.substring(pos);
-  }
-  return source.substring(0, start) + source.substring(pos);
-}
-
-/**
- * Check for unsupported QuantScript builtins and fail loudly.
- * These features have no .mjs equivalent and require the full interpreter.
- * Returns { usesStrategy } so the generator can emit the strategy.* shim
- * only for strategies that actually use it.
- */
-// strategy.* members the shim supports. Calls mirror getStrategyIntrospectionBuiltins
-// (packages/lang/src/builtins/strategy.ts); properties mirror getStrategyConstants /
-// syncStrategyProperties. Anything else (e.g. strategy.setStatus, live-only) is refused.
-const STRATEGY_CALL_MEMBERS = new Set(['account', 'positions', 'orders', 'fills']);
-const STRATEGY_PROP_MEMBERS = new Set([
-  'position_size', 'position_avg_price', 'position_side',
-  'equity', 'cash', 'openprofit', 'netprofit',
-  'opentrades', 'closedtrades', 'wintrades', 'losstrades', 'eventrades',
-  'initial_capital',
-]);
-
 // Multi-output ta.* builtins return an array of lines; single-output ones
 // return a number. The interpreter supports [n] lookback on both via history
 // buffers; the .mjs port has no such machinery, so lookback shapes must be
@@ -110,16 +98,25 @@ function matchingParenEnd(src, openIdx) {
 }
 
 /**
- * Find series-lookback usage: [n] on a number-valued base (candle columns,
- * single-output ta results, saved aliases, multi-output elements). Plain
- * array element selection (mc[1] on a multi-output result, positions[0]) is
- * NOT lookback and must keep converting. Returns example snippets.
+ * Find series-lookback usage: [n] on a number-valued base (candle/frame
+ * columns, ported feed columns, single-output ta results, saved aliases,
+ * multi-output elements). Plain array element selection (mc[1] on a
+ * multi-output result, positions[0]) is NOT lookback and must keep
+ * converting. Runs on masked code; returns example snippets.
  */
 function findLookbackUsage(src) {
   const examples = new Set();
   const numVars = new Set();
   const arrayVars = new Set();
   const snippet = (text) => text.replace(/\s+/g, ' ').trim().slice(0, 60);
+
+  // Feed columns are Series-backed in the interpreter (feed-accessor.ts) but
+  // plain numbers in the port, so feed variables join candle/frame as bases.
+  // The onCandle parameter is a candle whatever it is named, so (c) => joins
+  // candle as a base too — c.close[1] is the same unsupported lookback.
+  const feedVars = [...src.matchAll(/\b(?:let|const|var)\s+(\w+)\s*=\s*data\.loadCandles\s*\(/g)].map(m => m[1]);
+  const candleParam = src.match(/\bevent\.onCandle\s*\(\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/)?.[1];
+  const colBase = '(?:candle|frame' + (candleParam && candleParam !== 'candle' ? '|' + candleParam : '') + feedVars.map(v => '|' + v).join('') + ')';
 
   for (const m of src.matchAll(/\bta\.(\w+)\s*\(/g)) {
     const multi = MULTI_OUTPUT_TA.has(m[1]);
@@ -147,11 +144,7 @@ function findLookbackUsage(src) {
     if (assign) (multi ? arrayVars : numVars).add(assign[1]);
   }
 
-  // Candle/frame columns are numbers; direct lookback or saved aliases count.
-  // The onCandle parameter is a candle whatever it is named, so (c) => joins
-  // candle as a base too — c.close[1] is the same unsupported lookback.
-  const candleParam = src.match(/\bevent\.onCandle\s*\(\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/)?.[1];
-  const colBase = '(?:candle|frame' + (candleParam && candleParam !== 'candle' ? '|' + candleParam : '') + ')';
+  // Candle/frame/feed columns are numbers; direct lookback or saved aliases count.
   for (const m of src.matchAll(new RegExp('\\b' + colBase + '\\.\\w+\\s*\\[', 'g'))) {
     examples.add(snippet(m[0]) + '…]');
   }
@@ -186,6 +179,274 @@ function findLookbackUsage(src) {
   return [...examples];
 }
 
+/**
+ * Check for unsupported QuantScript builtins and fail loudly.
+ * These features have no .mjs equivalent and require the full interpreter.
+ *
+ * Scanned on the comment/string-masked copy, not the raw source: every detector
+ * below is a substring or regex match, so a strategy that merely *mentions*
+ * `risk(` or `data.request(` in a header comment would be refused for prose it
+ * never calls. Offsets and newlines survive masking, so the `^\s*risk\s*\(`
+ * line-anchored forms still behave.
+ */
+function checkUnsupportedBuiltins(source) {
+  const unsupported = [];
+  const code = maskNonCode(source);
+
+  // risk() top-level declaration
+  if (/^\s*risk\s*\(/m.test(code)) {
+    unsupported.push('risk() declaration');
+  }
+
+  // risk.* namespace calls — any depth, because the Pine-parity surface is nested
+  // (risk.portfolio.maxDrawdown(...)). Matching only one segment let those through.
+  if (/\brisk(?:\.\w+)+\s*\(/.test(code)) {
+    unsupported.push('risk.* calls');
+  }
+
+  // ticks() declaration — no tick feed in the .mjs harness, and a port that ran
+  // without one would silently backtest a different strategy than the .qs.
+  if (/^\s*ticks\s*\(/m.test(code)) {
+    unsupported.push('ticks() declaration');
+  }
+
+  // ticks.* namespace calls — same nested form as risk.*
+  if (/\bticks(?:\.\w+)+\s*\(/.test(code)) {
+    unsupported.push('ticks.* calls');
+  }
+
+  // strategy.* namespace — per-bar properties are unsupported.
+  // strategy.setStatus() passes through to the shim; the four strategy-scoped
+  // introspection getters (account/positions/orders/fills) are served by the same
+  // shim, emitted next to `const trade = simBroker.trade;`.
+  const stratMatches = code.match(/\bstrategy\.\w+/g) || [];
+  const allowedStrat = [
+    'strategy.setStatus',
+    'strategy.account', 'strategy.positions', 'strategy.orders', 'strategy.fills',
+  ];
+  const disallowedStrat = stratMatches.filter(m => !allowedStrat.includes(m));
+  if (disallowedStrat.length > 0) {
+    unsupported.push('strategy.* properties');
+  }
+
+  // data.* namespace — data.loadCandles() IS ported (see extractDataLoadCalls).
+  // Any other data.* function needs the live interpreter's data layer.
+  const otherDataFns = new Set([...code.matchAll(/\bdata\.([A-Za-z_$][\w$]*)\s*\(/g)]
+    .map(m => m[1])
+    .filter(fn => fn !== 'loadCandles'));
+
+  // data.request() gets its own message because the refusal is architectural, not
+  // unfinished work: the generated bar loop is synchronous and the live runtime
+  // replays from bar 0, so one in-loop fetch per bar is impossible and pointless.
+  // The offline equivalent already exists and is the honest port.
+  if (otherDataFns.has('request')) {
+    unsupported.push('data.request() is a live/forwardtest builtin with no .mjs equivalent — '
+      + 'for backtests, dump the window with mybacktests/tools/cv-prefetch.mjs and read it via '
+      + 'data.loadCandles({ adapter: "csv", file: "..." })');
+    otherDataFns.delete('request');
+  }
+
+  if (otherDataFns.size > 0) {
+    unsupported.push(`data.${[...otherDataFns].join(', data.')}() — only data.loadCandles() can be ported`);
+  }
+
+  // Series lookback — the port has no history buffers for [n] on numbers.
+  const lookbacks = findLookbackUsage(code);
+  if (lookbacks.length > 0) {
+    unsupported.push(`series lookback (${lookbacks.slice(0, 3).join(', ')}) — .mjs ports have no history buffers`);
+  }
+
+  // event.* handlers (except event.onCandle)
+  const unsupportedEvents = [
+    'event.onTick', 'event.onNewCandle', 'event.onTimer',
+    'event.onFill', 'event.onReject', 'event.onCancel',
+    'event.onPositionOpened', 'event.onPositionChanged', 'event.onPositionClosed'
+  ];
+  for (const evt of unsupportedEvents) {
+    if (code.includes(evt)) {
+      unsupported.push(`${evt}() handler`);
+    }
+  }
+
+  if (unsupported.length > 0) {
+    console.error('ERROR: Strategy uses unsupported QuantScript builtins:');
+    for (const feature of unsupported) {
+      console.error(`  - ${feature}`);
+    }
+    console.error('\nThese features require the full QuantScript interpreter and cannot be converted to standalone .mjs.');
+    process.exit(1);
+  }
+}
+
+// ── data.loadCandles() extraction ────────────────────────────────────────────
+// A .qs declaration
+//   var htfFeed = data.loadCandles({
+//     adapter: "parquet", file: "../ohlc", symbol: "XAUUSD", resolution_type: "1h",
+//     callback: (c) => ({ fastEma: ta.ema(c.close, htfFastEmaLen) }),
+//   });
+// ports to: one more @quantscript/data loader call (the same loader the primary
+// candles() uses), the callback evaluated once per secondary bar with its own
+// streaming TA instance, and the result aligned onto the primary timeline with
+// the interpreter's own visibility rule (matchSecondaryIndices + buildFillMask).
+//
+// Every value the port depends on must be a literal in the declaration. A
+// guessed adapter, path, symbol or bar size silently changes WHICH data the run
+// consumes — the same class of bug that made a stale HTF feed look like a
+// strategy regression — so anything unrecognised fails at conversion time.
+
+const FEED_ADAPTERS = { parquet: 'fetchCandlesFromParquet', csv: 'fetchCandlesFromCsv' };
+const OPEN_BRACKETS = { '(': ')', '{': '}', '[': ']' };
+const CLOSE_BRACKETS = { ')': '(', '}': '{', ']': '[' };
+const QUOTE_CHARS = { '"': 1, "'": 1, '`': 1 };
+
+/**
+ * Which names the generated .mjs owns is a property of the generated text, so it
+ * is read from there (see assertNoNameCollisions) rather than kept in a list that
+ * has to be remembered against the templates. The patterns below are what makes
+ * that harvest scope-accurate without an AST: the templates emit their top-level
+ * bindings at column 0 and their main() bindings at two spaces, so indentation
+ * identifies the scope for scaffolding the converter itself wrote.
+ *
+ * It deliberately does NOT cover the bar handler. User body lines keep their own
+ * .qs indentation under the generator's +4 prefix, so their column says nothing
+ * about whether a declaration shares the for-block (a duplicate, a SyntaxError)
+ * or sits in a nested scope (a legal shadow). Those cases belong to the syntax
+ * gate at the write site, which asks V8 instead of guessing.
+ */
+const MODULE_DECL_RE = /^(?:const|let|var|function|async function)\s+([A-Za-z_$][\w$]*)/;
+const MAIN_DECL_RE = /^  (?:const|let|var)\s+([A-Za-z_$][\w$]*)/;
+
+/** name → true, for every declaration a pattern matches, first line wins. */
+function harvestDeclNames(text, pattern) {
+  const found = new Map();
+  for (const line of text.split('\n')) {
+    const m = pattern.exec(line);
+    if (m && !found.has(m[1])) found.set(m[1], true);
+  }
+  return found;
+}
+
+/**
+ * Local names introduced by `import` statements. They bind at module scope just
+ * like the declarations above and are re-declaring them is an early error, so
+ * they belong in the owned set — but they are not `const`s, which is why the
+ * declaration pattern alone would miss `existsSync`, `confirmedCandleCount` and
+ * every builtin the port imports. Assumes one specifier list per line, which is
+ * how the generator emits them.
+ */
+function harvestImportNames(text) {
+  const found = new Map();
+  for (const line of text.split('\n')) {
+    if (!/^import\s/.test(line)) continue;
+    for (const part of (line.match(/\{([\s\S]*?)\}/)?.[1] ?? '').split(',')) {
+      const spec = part.trim();
+      if (!spec) continue;
+      const name = spec.match(/\bas\s+([A-Za-z_$][\w$]*)$/)?.[1] ?? spec.split(/\s+/)[0];
+      if (/^[A-Za-z_$][\w$]*$/.test(name)) found.set(name, true);
+    }
+    const bound = line.match(/^import\s+(?:\*\s+as|([A-Za-z_$][\w$]*))\s+from/);
+    if (bound?.[1]) found.set(bound[1], true);
+  }
+  return found;
+}
+
+/**
+ * A strategy declaration that collides with a name the port already owns is a
+ * duplicate-declaration SyntaxError — but one that surfaces when the port is
+ * *run*, buried in ~1200 lines of scaffolding the strategy author never wrote.
+ * Catch it here, at conversion, and say which identifier is the problem.
+ */
+function assertNoNameCollisions({ mjs, topLevel, feeds }) {
+  // Blank out the two places user source is spliced in; what remains is pure
+  // scaffolding, so every name harvested from it is one the port owns.
+  let scaffolding = mjs;
+  if (topLevel.trim()) scaffolding = scaffolding.replace(topLevel, '\n');
+  const mainAt = scaffolding.indexOf('async function main() {');
+  const moduleOwned = new Map([
+    ...harvestImportNames(scaffolding),
+    ...harvestDeclNames(scaffolding, MODULE_DECL_RE),
+  ]);
+  const mainOwned = mainAt < 0 ? new Map() : harvestDeclNames(scaffolding.slice(mainAt), MAIN_DECL_RE);
+  // Each feed emits `const <varName> = { ... }` of its own. That binding is derived
+  // from the strategy's chosen variable rather than being scaffolding the strategy
+  // has to dodge, so it must not count as owned — otherwise every feed collides
+  // with itself. Its __<varName>_* helpers stay, since those are scaffolding.
+  for (const feed of feeds) {
+    moduleOwned.delete(feed.varName);
+    mainOwned.delete(feed.varName);
+  }
+  harnessOwnedNames = new Set([...moduleOwned.keys(), ...mainOwned.keys()]);
+
+  const problems = [];
+  // 1. Top-level user statements land at module scope, beside the harness ones.
+  for (const name of harvestDeclNames(topLevel, MODULE_DECL_RE).keys()) {
+    if (moduleOwned.has(name)) problems.push(`top-level declaration '${name}'`);
+  }
+  // 2. Feed objects and their callback parameters are declared inside main().
+  for (const feed of feeds) {
+    for (const name of [feed.varName, feed.paramName]) {
+      if (name && (moduleOwned.has(name) || mainOwned.has(name))) {
+        problems.push(`feed declaration '${name}' (data.loadCandles variable or callback parameter)`);
+      }
+    }
+  }
+
+  if (problems.length === 0) return;
+  console.error('ERROR: the strategy declares names the generated port already owns:');
+  for (const p of problems) console.error('  - ' + p);
+  console.error('\nThe port cannot re-declare them, and the collision would only have shown up as');
+  console.error('a SyntaxError when the .mjs ran. Rename the declaration in the .qs.');
+  process.exit(1);
+}
+
+/** Filled in by assertNoNameCollisions; used to explain a syntax-gate failure. */
+let harnessOwnedNames = new Set();
+
+/**
+ * Recover the symbol / timeframe a parquet feed omits, from the files it points
+ * at. Returns null fields when the path cannot be read or the files disagree —
+ * a folder holding two instruments genuinely is ambiguous, and quietly trading
+ * the wrong one is the failure the declaration exists to prevent.
+ *
+ * csv is deliberately not covered: inferMetadataFromFilename only matches
+ * `{SYMBOL}_{TF}.csv`, so a monthly-chunk name like `XAUUSD_5m_2026-09.csv`
+ * yields nothing at all — not even the symbol. Inventing a parser for it here
+ * would leave the .qs and the port disagreeing about what the data is called.
+ */
+function inferFeedMetadata(adapter, file) {
+  const out = { symbol: null, timeframe: null, candidates: [] };
+  if (adapter !== 'parquet') return out;
+  const abs = isAbsolute(file) ? file : resolve(dirname(inputPath), file);
+  let names = [];
+  try {
+    if (statSync(abs).isDirectory()) {
+      names = readdirSync(abs).filter(n => /\.parquet$/i.test(n)).map(n => join(abs, n));
+    } else if (/\.parquet$/i.test(abs)) {
+      names = [abs];
+    }
+  } catch {
+    return out; // Unreadable now, maybe present at run time — stay a refusal, not a crash.
+  }
+  const metas = names.map(n => inferMetadataFromParquetFilename(n));
+  const symbols = [...new Set(metas.map(m => m.symbol).filter(Boolean))];
+  const timeframes = [...new Set(metas.map(m => m.timeframe).filter(Boolean))];
+  if (symbols.length === 1) out.symbol = symbols[0];
+  if (timeframes.length === 1) out.timeframe = timeframes[0];
+  out.candidates = [...new Set(metas
+    .filter(m => m.symbol && m.timeframe)
+    .map(m => `${m.symbol} ${m.timeframe}`))];
+  return out;
+}
+
+/** Fail the conversion with the reason, a fix hint, and how to run the .qs instead. */
+function failConversion(message, hint, subject = 'data.loadCandles()') {
+  console.error(`ERROR: cannot port ${subject} — ${message}`);
+  if (hint) console.error(`  ${hint}`);
+  console.error('\nqs2mjs refuses to guess these values. If this declaration shape is intentional,');
+  console.error('run the .qs through the CLI (node packages/lang/dist/cli/index.js run1 ...).');
+  process.exit(1);
+}
+
 /** Skip a quoted literal; `start` is the opening quote. Returns the closing quote index. */
 function skipQuoted(text, start) {
   const quote = text[start];
@@ -198,14 +459,39 @@ function skipQuoted(text, start) {
   return text.length;
 }
 
+/** Index of the bracket closing the one at `openIdx` (-1 if unbalanced). */
+function findClosingPair(text, openIdx) {
+  const stack = [];
+  let pos = openIdx;
+  while (pos < text.length) {
+    const ch = text[pos];
+    if (QUOTE_CHARS[ch]) { pos = skipQuoted(text, pos) + 1; continue; }
+    if (ch === '/' && text[pos + 1] === '/') {
+      const nl = text.indexOf('\n', pos);
+      pos = nl < 0 ? text.length : nl + 1;
+      continue;
+    }
+    if (OPEN_BRACKETS[ch]) stack.push(ch);
+    else if (CLOSE_BRACKETS[ch]) {
+      if (OPEN_BRACKETS[stack[stack.length - 1]] !== ch) return -1;
+      stack.pop();
+      if (stack.length === 0) return pos;
+    }
+    pos++;
+  }
+  return -1;
+}
+
 /**
  * Same-length copy of `src` where comments and string/template literal contents
  * are blanked to spaces (newlines preserved, indices map 1:1 to the original).
- * Detection logic runs on the mask so code mentioned inside a comment or string
- * can never trigger a refusal.
+ * Detection logic — split points, token scans, brace matching — runs on the mask
+ * so code mentioned inside a comment or string can never shift a result.
  *
- * Limitations by design: regex literals are not recognised, and template
- * `${...}` contents are blanked along with the template.
+ * Limitations by design: regex literals are not recognised (no .qs in the corpus
+ * uses one — a `/` that starts a regex would confuse the mask, and extraction
+ * would then refuse loudly instead of guessing), and template `${...}` contents
+ * are blanked along with the template.
  */
 function maskNonCode(src) {
   const out = src.split('');
@@ -239,84 +525,472 @@ function maskNonCode(src) {
   return out.join('');
 }
 
-function checkUnsupportedBuiltins(source) {
-  const unsupported = [];
-
-  // risk() top-level declaration
-  if (/^risk\s*\(/m.test(source)) {
-    unsupported.push('risk() declaration');
+/** True when the `{` at `braceIdx` in masked source opens a function scope. */
+function isFunctionBrace(masked, braceIdx) {
+  let j = braceIdx - 1;
+  while (j >= 0 && /\s/.test(masked[j])) j--;
+  if (j < 0) return false;
+  if (masked[j] === '>') return j > 0 && masked[j - 1] === '='; // `=> {`
+  if (masked[j] === ')') {
+    let depth = 1, k = j - 1;
+    while (k >= 0 && depth > 0) {
+      if (masked[k] === ')') depth++;
+      else if (masked[k] === '(') depth--;
+      k--;
+    }
+    let p = k; // matching '(' is at k + 1
+    while (p >= 0 && /\s/.test(masked[p])) p--;
+    let word = '';
+    while (p >= 0 && /[\w$]/.test(masked[p])) { word = masked[p] + word; p--; }
+    if (word === 'function') return true;
+    if (['if', 'for', 'while', 'switch', 'catch', 'with'].includes(word)) return false;
+    return word !== ''; // method shorthand `name() {`; wordless `) {` is not valid code
   }
+  let p = j, word = '';
+  while (p >= 0 && /[\w$]/.test(masked[p])) { word = masked[p] + word; p--; }
+  return word === 'function'; // else/do/try/labels/object literals are blocks
+}
 
-  // risk.* namespace calls
-  if (/\brisk\.\w+\s*\(/.test(source)) {
-    unsupported.push('risk.* calls');
-  }
-
-  // strategy.* namespace — member-level allowlist (shim covers introspection
-  // calls and per-bar properties; unknown members fail loudly). Scanned on the
-  // comment/string-masked copy so prose can never trigger the check.
-  const code = maskNonCode(source);
-  let usesStrategy = false;
-  const unknownMembers = new Set();
-  for (const m of code.matchAll(/\bstrategy\.(\w+)/g)) {
-    const name = m[1];
-    if (STRATEGY_CALL_MEMBERS.has(name) || STRATEGY_PROP_MEMBERS.has(name)) {
-      usesStrategy = true;
-    } else {
-      unknownMembers.add(name);
+/**
+ * Brace ranges that open function scopes in masked source (block-body arrows and
+ * function expressions/declarations). Lets callers decide whether a position sits
+ * inside a nested function — where `return` belongs to that function, not the bar.
+ */
+function functionScopes(masked) {
+  const stack = [];
+  const scopes = [];
+  for (let i = 0; i < masked.length; i++) {
+    const ch = masked[i];
+    if (ch === '{') stack.push({ fn: isFunctionBrace(masked, i), open: i });
+    else if (ch === '}') {
+      const top = stack.pop();
+      if (top && top.fn) scopes.push({ open: top.open, close: i });
     }
   }
-  for (const name of unknownMembers) {
-    unsupported.push(`strategy.${name} (no .mjs shim for this member)`);
+  return scopes;
+}
+
+/** Split an object-literal body at top-level commas (nested brackets/strings ignored). */
+function splitTopLevelCommas(body) {
+  const parts = [];
+  let buf = '';
+  let depth = 0;
+  let pos = 0;
+  while (pos < body.length) {
+    const ch = body[pos];
+    if (QUOTE_CHARS[ch]) {
+      const end = skipQuoted(body, pos);
+      buf += body.slice(pos, end + 1);
+      pos = end + 1;
+      continue;
+    }
+    if (OPEN_BRACKETS[ch]) depth++;
+    else if (CLOSE_BRACKETS[ch]) depth--;
+    if (ch === ',' && depth === 0) { parts.push(buf); buf = ''; pos++; continue; }
+    buf += ch;
+    pos++;
+  }
+  if (buf.trim()) parts.push(buf);
+  return parts;
+}
+
+/** Split one `key: value` entry at its first top-level colon. */
+function splitKeyValue(entry) {
+  let depth = 0;
+  let pos = 0;
+  while (pos < entry.length) {
+    const ch = entry[pos];
+    if (QUOTE_CHARS[ch]) { pos = skipQuoted(entry, pos) + 1; continue; }
+    if (OPEN_BRACKETS[ch]) depth++;
+    else if (CLOSE_BRACKETS[ch]) depth--;
+    else if (ch === ':' && depth === 0) return [entry.slice(0, pos).trim(), entry.slice(pos + 1).trim()];
+    pos++;
+  }
+  return null;
+}
+
+/** Read a declaration value that must be a string/number/boolean literal. */
+function literalOption(text, varName, key) {
+  const t = String(text).trim();
+  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
+  if (/^"[^"]*"$/.test(t) || /^'[^']*'$/.test(t)) return t.slice(1, -1);
+  if (t === 'true' || t === 'false') return t === 'true';
+  return failConversion(
+    `${key} of feed '${varName}' is not a literal (${key}: ${t})`,
+    `Only literals are resolved at conversion time — an expression here cannot be checked against the data actually loaded.`
+  );
+}
+
+/**
+ * Parse `callback: (c) => ({ field: expr, … })` into { paramName, fields }.
+ * Block bodies, scalar results and series lookbacks (c.close[1]) are rejected:
+ * the .mjs pre-pass hands the callback a plain secondary candle, so those forms
+ * would read `undefined` instead of failing.
+ */
+function parseFeedCallback(varName, text) {
+  const arrow = text.match(/^\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*\(\s*\{([\s\S]*)\}\s*\)\s*$/)
+    ?? text.match(/^([A-Za-z_$][\w$]*)\s*=>\s*\(\s*\{([\s\S]*)\}\s*\)$/);
+  if (!arrow) {
+    return failConversion(
+      `callback of feed '${varName}' is not an object-literal arrow`,
+      `Supported shape: callback: (c) => ({ fieldName: expr, ... }). Scalar results, block bodies and series lookbacks (c.close[1]) need the interpreter.`
+    );
+  }
+  const [, paramName, body] = arrow;
+  const fields = [];
+  for (const entry of splitTopLevelCommas(body)) {
+    if (!entry.trim()) continue;
+    const kv = splitKeyValue(entry);
+    if (!kv || !/^[A-Za-z_$][\w$]*$/.test(kv[0])) {
+      return failConversion(
+        `callback of feed '${varName}' has an entry that is not \`field: expression\` (${entry.trim()})`,
+        `Each callback entry becomes one aligned column the strategy reads as ${varName}.<field>.`
+      );
+    }
+    fields.push({ name: kv[0], expr: kv[1].trim() });
+  }
+  if (fields.length === 0) {
+    return failConversion(`callback of feed '${varName}' returns no fields`, null);
+  }
+  const lookback = new RegExp(`\\b${paramName}\\.\\w+\\s*\\[`);
+  const names = new Set();
+  for (const f of fields) {
+    if (names.has(f.name)) {
+      return failConversion(`callback of feed '${varName}' returns field "${f.name}" twice`, null);
+    }
+    names.add(f.name);
+    // `paramName` is a plain candle in the port — subscripting it is a series
+    // lookback only the interpreter's Series-backed callback argument supports.
+    if (lookback.test(f.expr)) {
+      return failConversion(
+        `callback of feed '${varName}' reads ${f.name} with a series lookback (${f.expr})`,
+        `The port evaluates the callback once per secondary bar — offsetting into "${paramName}" needs the interpreter.`
+      );
+    }
+  }
+  return { paramName, fields };
+}
+
+/** End index just past `);` including its trailing semicolon and newline. */
+function consumeStatementEnd(source, closeIdx) {
+  let pos = closeIdx + 1;
+  while (pos < source.length && (source[pos] === ';' || source[pos] === ' ' || source[pos] === '\t')) pos++;
+  if (pos < source.length && source[pos] === '\r' && source[pos + 1] === '\n') pos += 2;
+  else if (pos < source.length && source[pos] === '\n') pos++;
+  return pos;
+}
+
+/** Validate and describe one data.loadCandles() call's argument list. */
+function parseFeedDeclaration(varName, argText, source) {
+  const argTrimmed = argText.trim();
+  if (!(argTrimmed.startsWith('{') && argTrimmed.endsWith('}'))) {
+    return failConversion(
+      `feed '${varName}' is not called with a single object literal`,
+      `Supported shape: data.loadCandles({ adapter: "parquet", file: "...", symbol: "...", resolution_type: "1h", callback: (c) => ({ ... }) })`
+    );
+  }
+  const raw = {};
+  for (const entry of splitTopLevelCommas(argTrimmed.slice(1, -1))) {
+    if (!entry.trim()) continue;
+    const kv = splitKeyValue(entry);
+    if (!kv || !/^[A-Za-z_$][\w$]*$/.test(kv[0])) {
+      return failConversion(`feed '${varName}' has an option that is not \`key: value\` (${entry.trim()})`, null);
+    }
+    if (kv[0] in raw) {
+      return failConversion(`feed '${varName}' repeats the option "${kv[0]}"`, null);
+    }
+    raw[kv[0]] = kv[1];
   }
 
-  // data.* namespace (cross-timeframe data loading)
-  if (/\bdata\.\w+\s*\(/.test(source)) {
-    unsupported.push('data.* calls');
+  const known = ['adapter', 'file', 'symbol', 'resolution', 'resolution_type', 'callback', 'bars',
+    'from', 'to', 'from_timestamp', 'to_timestamp', 'fill', 'fill_limit', 'fillLimit', 'lookahead', 'gaps'];
+  for (const key of Object.keys(raw)) {
+    if (!known.includes(key)) {
+      return failConversion(`feed '${varName}' uses unknown option "${key}"`,
+        `Options data.loadCandles() accepts: ${known.slice().sort().join(', ')}.`);
+    }
+  }
+  if (varName.startsWith('__')) {
+    return failConversion(`feed variable name "${varName}" is reserved by the generated .mjs`,
+      `Rename it — the port emits __${varName}_* helpers beside the feed object.`);
   }
 
-  // Series lookback — the port has no history buffers for [n] on numbers.
-  const lookbacks = findLookbackUsage(code);
-  if (lookbacks.length > 0) {
-    unsupported.push(`series lookback (${lookbacks.slice(0, 3).join(', ')}) — .mjs ports have no history buffers`);
+  if (!Object.hasOwn(raw, 'adapter')) {
+    return failConversion(`feed '${varName}' declares no adapter`,
+      `A standalone .mjs can only replay a feed it can re-read from disk: adapter: "parquet" or "csv".`);
   }
+  const adapter = literalOption(raw.adapter, varName, 'adapter');
+  if (typeof adapter !== 'string' || !FEED_ADAPTERS[adapter]) {
+    return failConversion(`feed '${varName}' declares adapter "${adapter}"`,
+      `Only local files can be replayed offline — use adapter: "parquet" or "csv". For a live provider (demotrader.net, twelvedata, …) run the .qs through the CLI.`);
+  }
+  if (!Object.hasOwn(raw, 'file')) {
+    return failConversion(`feed '${varName}' declares no file`,
+      `Relative paths resolve against the strategy's own folder, exactly as in the .qs.`);
+  }
+  const file = literalOption(raw.file, varName, 'file');
+  if (typeof file !== 'string' || file.length === 0) {
+    return failConversion(`feed '${varName}' has an empty file`, null);
+  }
+  // symbol and resolution_type are optional on data.loadCandles(), exactly as they
+  // are optional to the loader (both are discovery filters). When the .qs omits
+  // one it is recovered from the files named by `file:`; the requirement only
+  // stays where the data itself cannot answer.
+  const declaredSymbol = Object.hasOwn(raw, 'symbol') ? literalOption(raw.symbol, varName, 'symbol') : undefined;
+  // `resolution_type` is the canonical loadCandles key; the parser accepts
+  // `resolution` as a synonym.
+  const resolutionKey = Object.hasOwn(raw, 'resolution_type') ? 'resolution_type' : 'resolution';
+  const declaredResolution = Object.hasOwn(raw, 'resolution_type') || Object.hasOwn(raw, 'resolution')
+    ? literalOption(raw[resolutionKey], varName, resolutionKey)
+    : undefined;
 
-  // event.* handlers (except event.onCandle)
-  const unsupportedEvents = [
-    'event.onTick', 'event.onNewCandle', 'event.onTimer',
-    'event.onFill', 'event.onReject', 'event.onCancel',
-    'event.onPositionOpened', 'event.onPositionChanged', 'event.onPositionClosed'
-  ];
-  for (const evt of unsupportedEvents) {
-    if (source.includes(evt)) {
-      unsupported.push(`${evt}() handler`);
+  let symbol = declaredSymbol;
+  let resolution = declaredResolution;
+  if (symbol === undefined || resolution === undefined) {
+    const inferred = inferFeedMetadata(adapter, file);
+    const ambiguous = inferred.candidates.length > 1
+      ? `That path resolves to several series (${inferred.candidates.slice(0, 4).join(', ')}); name one.`
+      : null;
+    if (symbol === undefined) {
+      if (!inferred.symbol) {
+        return failConversion(`feed '${varName}' declares no symbol and none can be read back from file: "${file}"`,
+          ambiguous ?? `Only parquet names of the form {SYMBOL}_{TF}[_{YYYY-MM}].parquet carry a recoverable symbol — otherwise pass symbol: "…".`);
+      }
+      symbol = inferred.symbol;
+    }
+    if (resolution === undefined) {
+      if (!inferred.timeframe) {
+        return failConversion(`feed '${varName}' declares no resolution_type and none can be read back from file: "${file}"`,
+          ambiguous ?? `The bar size decides when each secondary bar becomes visible on the primary timeline — pass resolution_type: "…".`);
+      }
+      resolution = inferred.timeframe;
     }
   }
 
-  if (unsupported.length > 0) {
-    console.error('ERROR: Strategy uses unsupported QuantScript builtins:');
-    for (const feature of unsupported) {
-      console.error(`  - ${feature}`);
+  let paramName = null;
+  let fields;
+  let rawColumns = false;
+  if (Object.hasOwn(raw, 'callback')) {
+    ({ paramName, fields } = parseFeedCallback(varName, raw.callback));
+    if (paramName.startsWith('__')) {
+      failConversion(`callback parameter name "${paramName}" of feed '${varName}' is reserved by the generated .mjs`,
+        `Rename it (e.g. "c") — the port binds this name to one secondary candle per iteration.`);
     }
-    console.error('\nThese features require the full QuantScript interpreter and cannot be converted to standalone .mjs.');
-    process.exit(1);
+  } else {
+    // No callback → the interpreter exposes the feed's raw OHLCV columns, which
+    // the port reads straight off each secondary bar (no expression to evaluate).
+    rawColumns = true;
+    fields = ['open', 'high', 'low', 'close', 'volume'].map(col => ({ name: col, expr: null, column: col }));
   }
 
-  return { usesStrategy };
+  const from = raw.from_timestamp ?? raw.from;
+  const to = raw.to_timestamp ?? raw.to;
+  const alignOptions = {};
+  for (const key of ['fill', 'fill_limit', 'fillLimit', 'lookahead', 'gaps']) {
+    if (Object.hasOwn(raw, key)) alignOptions[key] = literalOption(raw[key], varName, key);
+  }
+
+  const feed = {
+    varName,
+    adapter,
+    loader: FEED_ADAPTERS[adapter],
+    file,
+    symbol,
+    resolution,
+    resolutionKey,
+    // Recorded so the conversion log can say which values came from the files
+    // rather than from the declaration.
+    inferred: { symbol: declaredSymbol === undefined, resolution: declaredResolution === undefined },
+    paramName,
+    fields,
+    rawColumns,
+    bars: Object.hasOwn(raw, 'bars') ? literalOption(raw.bars, varName, 'bars') : undefined,
+    from: from !== undefined ? literalOption(from, varName, 'from') : undefined,
+    to: to !== undefined ? literalOption(to, varName, 'to') : undefined,
+    alignOptions,
+  };
+
+  // Reads of the feed variable must resolve to a column the port actually aligns —
+  // a typo would otherwise surface as a silent NaN inside the strategy logic.
+  const sourceNoComments = source.replace(/^\/\/.*$/gm, '');
+  const accessed = new Set(
+    [...sourceNoComments.matchAll(new RegExp(`\\b${varName}\\.([A-Za-z_$][\\w$]*)`, 'g'))].map(m => m[1])
+  );
+  const exposed = new Set(feed.fields.map(f => f.name));
+  const unknown = [...accessed].filter(name => !exposed.has(name));
+  if (unknown.length > 0) {
+    return failConversion(
+      `feed '${varName}' is read as ${unknown.map(n => `${varName}.${n}`).join(', ')} but exposes ${feed.fields.map(f => f.name).join(', ')}`,
+      `Only callback fields are aligned onto the primary timeline (the .qs resolves any other read to null).`
+    );
+  }
+
+  return feed;
+}
+
+/**
+ * Lift every top-level `var NAME = data.loadCandles({...});` out of the pre-loop
+ * text. Returns { feeds, source } with those statements removed — the generated
+ * .mjs re-creates each feed as an aligned object before the bar loop. Feed
+ * variable reads are validated against the whole script (`fullSource`), since
+ * the body that consumes them is not part of `preLoop`.
+ */
+function extractDataLoadCalls(preLoop, fullSource) {
+  const feeds = [];
+  const ranges = [];
+  const declRegex = /^(var|let|const)\s+([A-Za-z_$][\w$]*)\s*=\s*data\.loadCandles\s*\(/gm;
+  let match;
+  while ((match = declRegex.exec(preLoop)) !== null) {
+    const varName = match[2];
+    if (feeds.some(f => f.varName === varName)) {
+      failConversion(`two feeds are both declared as '${varName}'`,
+        `Each data.loadCandles() needs its own variable — the port binds one aligned object per name.`);
+    }
+    const openIdx = match.index + match[0].length - 1;
+    const closeIdx = findClosingPair(preLoop, openIdx);
+    if (closeIdx < 0) failConversion(`feed '${varName}' has unbalanced parentheses`, null);
+    feeds.push(parseFeedDeclaration(varName, preLoop.slice(openIdx + 1, closeIdx), fullSource));
+    ranges.push({ start: match.index, end: consumeStatementEnd(preLoop, closeIdx) });
+  }
+
+  let stripped = preLoop;
+  for (const r of ranges.sort((a, b) => b.start - a.start)) {
+    stripped = stripped.slice(0, r.start) + stripped.slice(r.end);
+  }
+  return { feeds, stripped };
+}
+
+// ── Harness Declarations: mode() / broker() / candles() ─────────────────────
+// A QuantScript harness declaration — mode({ type: "backtest" }), broker({...}),
+// candles({...}) — is a call with an object literal, which is exactly what
+// JavaScript accepts. So the port passes the statement through and the generated
+// file runs it through a shim of the same name (MODE_SHIM_TEMPLATE,
+// HARNESS_DECL_SHIM_TEMPLATE). What happens here is only the JS-shape safety net:
+// the statement has to survive as JavaScript. Field semantics — which keys exist,
+// what a value means, which adapters a standalone run can serve — live in the
+// shims, so the converter never holds a second copy of those rules.
+//
+// The deprecated spellings — mode(mode_type: "backtest"), mode("live") — are
+// therefore not ported at all. QuantScript still parses some of them, but they are
+// on their way out and none of them is JavaScript, so a strategy that wants a .mjs
+// port must already declare its harness with a single object literal.
+
+/**
+ * Does this text mean the same thing to QuantScript and to JavaScript?
+ * Mirrors the platform's evalLiteralExpr (packages/lang/src/strategy-config.ts):
+ * numbers, strings, booleans, null, object literals and arrays — nested. Anything
+ * else (an identifier, a call, arithmetic) the interpreter drops in silence, so
+ * the port refuses it instead of honouring what the .qs never saw.
+ */
+function isLiteralDeclarationValue(text) {
+  const t = String(text).trim();
+  if (/^-?\d+(\.\d+)?$/.test(t)) return true;
+  if (/^"[^"]*"$/.test(t) || /^'[^']*'$/.test(t)) return true;
+  if (t === 'true' || t === 'false' || t === 'null') return true;
+
+  if (t.startsWith('{')) {
+    if (findClosingPair(t, 0) !== t.length - 1) return false;
+    for (const entry of splitTopLevelCommas(t.slice(1, -1))) {
+      if (!entry.trim()) continue;
+      const kv = splitKeyValue(entry);
+      if (!kv || !isLiteralDeclarationValue(kv[1])) return false;
+      if (!/^([A-Za-z_$][\w$]*)$|^"([^"]*)"$|^'([^']*)'$/.test(kv[0].trim())) return false;
+    }
+    return true;
+  }
+
+  if (t.startsWith('[')) {
+    if (findClosingPair(t, 0) !== t.length - 1) return false;
+    return splitTopLevelCommas(t.slice(1, -1)).every(e => !e.trim() || isLiteralDeclarationValue(e));
+  }
+
+  return false;
+}
+
+/**
+ * Read one top-level harness declaration from the .qs source.
+ * Returns its verbatim text, whether a `;` follows it, and its literal fields.
+ */
+function extractHarnessDeclaration(source, keyword, shape) {
+  const label = `${keyword}()`;
+  const stmt = new RegExp(`^\\s*${keyword}\\s*\\(`, 'm').exec(source);
+  if (!stmt) {
+    return failConversion(
+      `no ${label} declaration found`,
+      `The port reads these values from the declaration itself; there is no default. Shape: ${shape}`,
+      label
+    );
+  }
+  const open = source.indexOf('(', stmt.index + stmt[0].indexOf('('));
+  const close = findClosingPair(source, open);
+  if (close < 0) {
+    return failConversion(`the ${label} call is unbalanced`, 'Check the parentheses in the declaration.', label);
+  }
+  const argsText = source.slice(open + 1, close).trim();
+  if (!argsText.startsWith('{')) {
+    return failConversion(
+      `${label} must be called with an object literal`,
+      `Supported: ${shape}. Named-arg and positional spellings are not ported — QuantScript rejects them at parse time too, so the declaration has to be a single object literal already.`,
+      label
+    );
+  }
+  if (findClosingPair(argsText, 0) !== argsText.length - 1) {
+    return failConversion(
+      `${label} must be called with exactly one object literal`,
+      `Supported: ${shape}. Two arguments — ${keyword}({ ... }, { ... }) — has no meaning in either language.`,
+      label
+    );
+  }
+  const values = {};
+  for (const entry of splitTopLevelCommas(argsText.slice(1, -1))) {
+    if (!entry.trim()) continue;
+    const kv = splitKeyValue(entry);
+    const keyMatch = kv && /^([A-Za-z_$][\w$]*)$|^"([^"]*)"$/.exec(kv[0].trim());
+    if (!keyMatch || !isLiteralDeclarationValue(kv[1])) {
+      return failConversion(
+        `${label} entry "${entry.trim()}" is not a literal key: value pair`,
+        `QuantScript reads only literals from ${label} — it drops an expression there in silence, so the port refuses it too. Shape: ${shape}`,
+        label
+      );
+    }
+    values[keyMatch[1] ?? keyMatch[2]] = kv[1].trim();
+  }
+  return {
+    statement: source.slice(stmt.index + stmt[0].indexOf(keyword), close + 1),
+    terminated: /^\s*;/.test(source.slice(close + 1)),
+    fields: values,
+  };
+}
+
+/**
+ * The .qs mode() declaration. The declared name is read off here only for the
+ * generated header and the conversion log — STRATEGY_NAME comes from running the
+ * statement. `name` is the alias of `script_name` (strategy-config.ts).
+ */
+
+function extractModeDeclaration(source) {
+  const decl = extractHarnessDeclaration(
+    source, 'mode', 'mode({ type: "backtest", name: "..." });'
+  );
+  const raw = decl.fields.script_name ?? decl.fields.name;
+  decl.scriptName = raw === undefined ? null : raw.replace(/^["']|["']$/g, '');
+  return decl;
 }
 
 function parseQs(source) {
-  // Check for unsupported builtins first (fail loudly)
-  const { usesStrategy } = checkUnsupportedBuiltins(source);
+  // Check for unsupported builtins first (fail loudly).
+  // Runs on the comment/string mask, like every other detection in this file: a
+  // doc comment that merely names `event.onFill` or `risk(` is not a use of it,
+  // and refusing to convert on one would be a false positive.
+  checkUnsupportedBuiltins(maskNonCode(source));
 
   const result = {
     scriptName: 'Strategy',
-    broker: {},
-    candles: {},
+    decls: {},        // mode()/broker()/candles() declarations, passed through verbatim
     topLevel: '',     // pass-through top-level statements (after stripping QS builtins)
     loopBody: '',     // event.onCandle body
     headerComment: '',
-    usesStrategy,     // emit the strategy.* shim only when the strategy uses it
+    feeds: [],        // data.loadCandles() declarations lifted out of the top level
   };
 
   // ── Header comment ─────────────────────────────────────────────────────
@@ -324,83 +998,70 @@ function parseQs(source) {
   if (headerMatch) result.headerComment = headerMatch[0].trimEnd();
 
   // ── mode() declaration ─────────────────────────────────────────────────
-  const modeMatch = source.match(/mode\s*\([^)]*(?:script_name|name):\s*"([^"]+)"/);
-  if (modeMatch) result.scriptName = modeMatch[1];
+  // Passed through to the generated file, not consumed here. The only thing
+  // read off it is the name shown in the header comment and the conversion log
+  // — STRATEGY_NAME itself comes from running the declaration (see the shim).
+  const modeInfo = extractModeDeclaration(source);
+  result.scriptName = modeInfo.scriptName ?? basename(inputPath, extname(inputPath));
 
-  // ── broker() declaration ───────────────────────────────────────────────
-  // Accepts both syntaxes: broker(adapter: "sim", config: {...}) and
-  // broker({ adapter: "sim", config: {...} }).
-  const brokerMatch = source.match(/broker\s*\(\s*\{?\s*adapter:\s*"sim"\s*,\s*config:\s*\{([^}]+)\}/);
-  if (!brokerMatch && /\bbroker\s*\(/.test(source.replace(/^\/\/.*$/gm, ''))) {
-    console.error('ERROR: broker() declaration found but could not be parsed (expected adapter: "sim" with a config object).');
-    console.error('Refusing to fall back to default broker settings — capital/spread/fees would silently differ from the .qs run.');
-    process.exit(1);
-  }
-  if (brokerMatch) {
-    const config = brokerMatch[1];
-    const extract = (key) => {
-      const m = config.match(new RegExp(`${key}:\\s*(-?[\\d.]+|"[^"]+")`));
-      if (!m) return undefined;
-      const v = m[1];
-      return v.startsWith('"') ? v.slice(1, -1) : parseFloat(v);
-    };
-    // swap_rates: [1,1,1,3,1,1,1] (Sun..Sat) — MT5 SwapRate{Sunday..Saturday}.
-    const extractArray = (key) => {
-      const m = config.match(new RegExp(key + '\\s*:\\s*\\[([^\\]]*)\\]'));
-      if (!m) return undefined;
-      const nums = m[1].split(',').map(x => parseFloat(x.trim())).filter(n => !Number.isNaN(n));
-      return nums.length === 7 ? nums : undefined;
-    };
-    result.broker = {
-      initial_capital: extract('initial_capital') ?? 100000,
-      spread: extract('spread') ?? 0,
-      per_lot_fee: extract('per_lot_fee') ?? 0,
-      swap_long: extract('swap_long') ?? 0,
-      swap_short: extract('swap_short') ?? 0,
-      swap_mode: normalizeSwapMode(extract('swap_mode')),
-      swap_year_days: extract('swap_year_days') ?? null,
-      swap_rates: extractArray('swap_rates'),
-      execution_strategy: extract('execution_strategy') ?? 'bar-match-hedging',
-      candle_price: extract('candle_price') ?? 'mid',
-      fee_model: extract('fee_model') ?? null,
-      fill_timeframe: extract('fill_timeframe') ?? null,
-    };
-  }
-
-  // ── candles() declaration (skip commented-out lines) ───────────────────
-  const sourceNoComments = source.replace(/^\/\/.*$/gm, '');
-  const candlesMatch = sourceNoComments.match(/candles\s*\(([^)]+)\)/);
-  if (candlesMatch) {
-    const decl = candlesMatch[1];
-    const extract = (key) => {
-      const m = decl.match(new RegExp(`${key}:\\s*"([^"]+)"`));
-      return m ? m[1] : undefined;
-    };
-    result.candles = {
-      adapter: extract('adapter') ?? 'parquet',
-      symbol: extract('symbol') ?? 'XAUUSD',
-      resolution_type: extract('resolution_type') ?? extract('resolution') ?? '15m',
-    };
-  }
+  // ── broker() / candles() declarations ──────────────────────────────────
+  // Both pass through, like mode(): the generated file executes them and builds
+  // the harness from what they recorded. Nothing is scraped here, so a value the
+  // .qs never declared can never be invented by a default — and a nested config
+  // object can no longer truncate, because JavaScript parses it.
+  const brokerInfo = extractHarnessDeclaration(
+    source, 'broker', 'broker({ adapter: "sim", config: { initial_capital: 10000, spread: 0.35 } });'
+  );
+  const candlesInfo = extractHarnessDeclaration(
+    source, 'candles', 'candles({ adapter: "parquet", symbol: "XAUUSD", resolution: "5m" });'
+  );
+  result.decls = { mode: modeInfo, broker: brokerInfo, candles: candlesInfo };
 
   // ── Split source at event.onCandle ─────────────────────────────────────
-  const onCandleIdx = source.indexOf('event.onCandle');
+  // Detection runs on a masked copy (comments and strings blanked, same length)
+  // so a comment or string that merely mentions event.onCandle cannot shift the
+  // split point; indices map 1:1 back to the original source.
+  const maskedSource = maskNonCode(source);
+  if (/\b__(bar|barLoop|lastConfirmed|strategyStatus|feedFrame)\b/.test(maskedSource)) {
+    failConversion(
+      'the source uses a __-prefixed identifier the generated file owns',
+      'Rename it: the port binds __bar (loop index), the __barLoop label, __lastConfirmed (the live edge), __strategyStatus and __feedFrame.',
+      'this strategy'
+    );
+  }
+  const onCandleIdx = maskedSource.indexOf('event.onCandle');
   if (onCandleIdx < 0) {
     console.error('ERROR: No event.onCandle found in .qs source');
     process.exit(1);
   }
+  if (maskedSource.indexOf('event.onCandle', onCandleIdx + 1) >= 0) {
+    failConversion(
+      'event.onCandle is registered more than once',
+      'One bar handler per strategy is the portable shape; merge the handlers and re-convert.',
+      'this strategy'
+    );
+  }
 
   const preLoop = source.substring(0, onCandleIdx);
-  const loopAndBeyond = source.substring(onCandleIdx);
 
   // ── Top-level pass-through ────────────────────────────────────────────
-  // Strip QuantScript-native builtin declarations (mode/broker/candles/ticks)
-  // and pass everything else through unchanged. This handles ALL valid JS:
-  // const/let/var, destructuring, functions, console.log, etc.
+  // Everything that is valid JavaScript passes through unchanged — including the
+  // mode/broker/candles declarations, which the generated file executes. This
+  // handles const/let/var, destructuring, functions, console.log, etc. without
+  // a per-construct rule.
   let topLevel = preLoop;
-  // Remove QS builtin declarations using depth-aware paren matching
-  for (const builtin of ['mode', 'broker', 'candles', 'ticks']) {
-    topLevel = stripTopLevelCall(topLevel, builtin);
+  // Cross-timeframe feeds first: data.loadCandles() declarations are lifted out
+  // and re-emitted by the generator as aligned secondary series.
+  const extracted = extractDataLoadCalls(preLoop, source);
+  result.feeds = extracted.feeds;
+  topLevel = extracted.stripped;
+  // The only rewrite a declaration can still need is a terminator: QuantScript
+  // allows semicolons to be optional, and JavaScript's ASI would otherwise glue the
+  // call onto a following line starting with ( [ ` / + -.
+  for (const decl of Object.values(result.decls)) {
+    if (!decl.terminated) {
+      topLevel = topLevel.replace(decl.statement, () => `${decl.statement};`);
+    }
   }
   // Convert input.* declarations to CLI-overridable vars — inputs are tunable
   // by design, so the port keeps that via --<name>:
@@ -428,33 +1089,108 @@ function parseQs(source) {
     }
   );
   result.inputs = inputs;
-  // Drop chart.* calls silently (no chart in standalone)
-  topLevel = topLevel.replace(/^\s*chart\.\w+\(.+\)\s*;\s*$/gm, '');
-  // Clean up excessive blank lines left by stripping
+  // chart.* is NOT stripped any more: the generated file binds `chart` to a
+  // catch-all no-op stub, so the calls pass through and simply do nothing.
+  // Clean up excessive blank lines left by lifting out feed declarations
   topLevel = topLevel.replace(/\n{3,}/g, '\n\n').trim();
   result.topLevel = topLevel;
+  // strategy.* lives on the shim declared inside main(), so a top-level use has
+  // nothing to resolve to. Fail at conversion instead of at run time.
+  if (/\bstrategy\./.test(maskNonCode(result.topLevel))) {
+    failConversion(
+      'strategy.* is used at top level, before event.onCandle',
+      'The generated file declares `strategy` inside main(), so only the bar handler can reach it. Move that statement into event.onCandle.',
+      'this strategy'
+    );
+  }
 
   // ── Main loop body ─────────────────────────────────────────────────────
-  // The handler must take a single named parameter; any valid identifier is
-  // accepted and aliased to the loop's `candle` binding per iteration.
-  const loopBodyMatch = loopAndBeyond.match(/event\.onCandle\s*\(\s*\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*\{([\s\S]*)\}\s*\)\s*;?\s*$/);
-  if (!loopBodyMatch) {
-    console.error('ERROR: Could not extract event.onCandle body');
-    console.error('The handler must take a single named parameter, e.g. event.onCandle((candle) => { ... }) or event.onCandle((c) => { ... }).');
-    process.exit(1);
+  // Structural extraction on the mask: find event.onCandle's call parens,
+  // verify the single (name) => { ... } argument, brace-match the body.
+  // A greedy regex-to-EOF would swallow any code after the registration.
+  const skipWs = (s, i) => { while (i < s.length && /\s/.test(s[i])) i++; return i; };
+  const callParen = skipWs(maskedSource, onCandleIdx + 'event.onCandle'.length);
+  if (maskedSource[callParen] !== '(') {
+    failConversion('event.onCandle is not a call', 'Expected the shape: event.onCandle((candle) => { ... });', 'this strategy');
   }
-  const paramName = loopBodyMatch[1];
-  // The generated per-bar statements (setBarTime / beginBar / syncStrategyProps)
+  const callClose = findClosingPair(maskedSource, callParen);
+  if (callClose < 0) {
+    failConversion('the event.onCandle(...) call never closes', 'Check the parentheses around the handler registration.', 'this strategy');
+  }
+  if (!/^\s*;?\s*$/.test(maskedSource.slice(callClose + 1))) {
+    const firstTrailing = source.slice(callClose + 1).replace(/^\s*;/, '').split('\n').find(l => l.trim()) || '';
+    failConversion(
+      `code follows the event.onCandle(...) registration: \`${firstTrailing.trim().slice(0, 60)}\``,
+      'The ported bar loop ends at the handler. Move that code above the registration (or inside the handler) and re-convert.',
+      'this strategy'
+    );
+  }
+  let p = skipWs(maskedSource, callParen + 1);
+  if (maskedSource[p] !== '(') {
+    failConversion(
+      'event.onCandle takes a single arrow function',
+      'Expected the shape: event.onCandle((candle) => { ... });',
+      'this strategy'
+    );
+  }
+  const paramClose = findClosingPair(maskedSource, p);
+  if (paramClose < 0) {
+    failConversion('the handler parameter list never closes', 'Check the parentheses of (candle).', 'this strategy');
+  }
+  const paramName = maskedSource.slice(p + 1, paramClose).trim();
+  if (!/^[A-Za-z_$][\w$]*$/.test(paramName)) {
+    failConversion(
+      `the onCandle parameter list is \`${paramName || '(empty)'}\``,
+      'The handler must take a single named parameter, e.g. event.onCandle((candle) => { ... }) or event.onCandle((c) => { ... }).',
+      'this strategy'
+    );
+  }
+  // The generated per-bar statements (Object.assign / setBarTime / beginBar)
   // and the loop header read these names in the same block, so a parameter
   // alias with one of these names would TDZ-break or shadow the loop itself.
-  const PORT_LOOP_NAMES = new Set(['candles', 'i', 'logger', 'simBroker', 'getIntrabars', 'syncStrategyProps']);
+  const PORT_LOOP_NAMES = new Set(['candles', '__bar', '__lastConfirmed', '__feedFrame', 'logger', 'simBroker', 'getIntrabars']);
   if (PORT_LOOP_NAMES.has(paramName)) {
-    console.error(`ERROR: the onCandle parameter is named \`${paramName}\`, which the generated bar loop owns`);
-    console.error('Rename the parameter (e.g. "c" or "candle") in the .qs and re-convert.');
-    process.exit(1);
+    failConversion(
+      `the onCandle parameter is named \`${paramName}\`, which the generated bar loop owns`,
+      'Rename the parameter (e.g. "c" or "candle") in the .qs and re-convert.',
+      'this strategy'
+    );
   }
   result.candleParam = paramName;
-  result.loopBody = loopBodyMatch[2];
+  p = skipWs(maskedSource, paramClose + 1);
+  if (maskedSource.slice(p, p + 2) !== '=>') {
+    failConversion('expected `=>` after (candle)', 'The handler must be an arrow function.', 'this strategy');
+  }
+  p = skipWs(maskedSource, p + 2);
+  if (maskedSource[p] !== '{') {
+    failConversion('the onCandle handler needs a block body', 'Expected (candle) => { ... } — expression bodies are not portable.', 'this strategy');
+  }
+  const bodyClose = findClosingPair(maskedSource, p);
+  if (bodyClose < 0) {
+    failConversion('the onCandle body braces never balance', 'Check the braces inside the handler.', 'this strategy');
+  }
+  if (maskedSource.slice(bodyClose + 1, callClose).trim() !== '') {
+    failConversion(
+      'unexpected content between the handler body and the closing paren of event.onCandle',
+      'Expected the shape: event.onCandle((candle) => { ... });',
+      'this strategy'
+    );
+  }
+  result.loopBody = source.slice(p + 1, bodyClose);
+  // Line number in the .qs of the line the body starts on, so diagnostics can
+  // report source-absolute lines instead of offsets into the extracted handler.
+  result.loopBodyLineOffset = source.slice(0, p + 1).split('\n').length;
+
+  // A data.* call that survived extraction isn't the portable shape (nested in a
+  // function, or declared after event.onCandle) — passing it through verbatim
+  // would only fail at run time, with no hint of what the .qs meant.
+  const residual = maskNonCode(result.topLevel + '\n' + result.loopBody);
+  if (/\bdata\.[A-Za-z_$]/.test(residual)) {
+    failConversion(
+      'a data.loadCandles() declaration was not recognised',
+      `Only a top-level, column-0 declaration is portable:  var NAME = data.loadCandles({ ... });  before event.onCandle.`
+    );
+  }
 
   return result;
 }
@@ -463,129 +1199,86 @@ function parseQs(source) {
 // PHASE 2: TRANSFORM — minimal mechanical transforms on loop body
 // ═════════════════════════════════════════════════════════════════════════════
 
-// Mark positions that are executable code (not string/comment/template text).
-// Template-literal `${...}` expressions are scanned as code, so ta.* calls inside
-// them (rare) still get slots.
-function markCode(src) {
-  const mask = new Uint8Array(src.length);
-  function scan(pos, inTemplateExpr) {
-    let braceDepth = 0;
-    while (pos < src.length) {
-      const ch = src[pos];
-      const two = src.slice(pos, pos + 2);
-      if (two === '//') {
-        pos += 2;
-        while (pos < src.length && src[pos] !== '\n') pos++;
-        continue;
-      }
-      if (two === '/*') {
-        pos += 2;
-        while (pos < src.length && src.slice(pos, pos + 2) !== '*/') pos++;
-        if (pos < src.length) pos += 2;
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        pos++;
-        while (pos < src.length && src[pos] !== ch) {
-          if (src[pos] === '\\') pos++;
-          pos++;
-        }
-        if (pos < src.length) pos++;
-        continue;
-      }
-      if (ch === '`') {
-        pos++;
-        while (pos < src.length) {
-          if (src[pos] === '\\') { pos += 2; continue; }
-          if (src[pos] === '`') { pos++; break; }
-          if (src[pos] === '$' && src[pos + 1] === '{') {
-            pos = scan(pos + 2, true);
-            continue;
-          }
-          pos++;
-        }
-        continue;
-      }
-      if (inTemplateExpr) {
-        if (ch === '{') braceDepth++;
-        else if (ch === '}') {
-          if (braceDepth === 0) return pos + 1;
-          braceDepth--;
-        }
-      }
-      mask[pos] = 1;
-      pos++;
-    }
-    return pos;
-  }
-  scan(0, false);
-  return mask;
-}
-
-// Append a unique slot string to every ta.* call in the loop body, e.g.
-//   ta.sma(close, 14)  →  ta.sma(close, 14, "__qs0")
-// createStreamingTA keys indicator state per call site; the explicit slot keeps
-// two same-parameter calls independent without paying caller-stack inspection.
-function injectTaSlots(code) {
-  const mask = markCode(code);
-  const insertions = [];
-  let n = 0;
-  for (let i = 0; i < code.length; i++) {
-    if (!mask[i] || code[i] !== 't') continue;
-    if (i > 0 && /[\w$.]/.test(code[i - 1])) continue;
-    const m = /^ta\.[A-Za-z_$][\w$]*\s*\(/.exec(code.slice(i, i + 200));
-    if (!m) continue;
-    let pos = i + m[0].length;
-    let depth = 1;
-    while (pos < code.length && depth > 0) {
-      if (mask[pos]) {
-        if (code[pos] === '(') depth++;
-        else if (code[pos] === ')') depth--;
-      }
-      if (depth > 0) pos++;
-    }
-    if (depth !== 0) break; // unbalanced parens — leave the remainder untouched
-    insertions.push({ at: pos, text: `, "__qs${n++}"` });
-    // Keep scanning so ta.* calls nested in arguments also get a slot.
-  }
-  insertions.sort((a, b) => a.at - b.at);
-  let out = '';
-  let last = 0;
-  for (const ins of insertions) {
-    out += code.slice(last, ins.at) + ins.text;
-    last = ins.at;
-  }
-  return out + code.slice(last);
-}
-
-function transformLoopBody(body) {
+function transformLoopBody(body, bodyLineOffset = 1, candleParam = 'candle') {
   let out = body.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
-  // ── Structural renames ─────────────────────────────────────────────────
-  out = out.replace(/\bcandleIndex\b/g, 'i');           // loop variable
-  out = out.replace(/\breturn\s*;/g, 'continue;');       // for-loop semantics
+  // ── Scope-aware structural edits ───────────────────────────────────────
+  // Edit positions come from the masked copy, so identifiers inside strings
+  // and comments are never touched. Edits apply right-to-left so indices
+  // stay valid. A bare `return;` at bar scope means "skip to the next bar",
+  // so it becomes a labeled continue that reaches the bar loop even from
+  // inside nested for/while loops. A `return` inside a nested function
+  // (callback, helper) belongs to that function and stays untouched — the
+  // old blind replace produced a SyntaxError there, or continued the wrong
+  // loop. Returning a VALUE at bar scope has no for-loop meaning: refuse.
+  const masked = maskNonCode(out);
+  const fnScopes = functionScopes(masked);
+  const inFunction = (pos) => fnScopes.some(s => pos > s.open && pos < s.close);
 
-  // ── ta.* calls: keep signatures, add per-call-site slot ────────────────
+  const edits = [];
+  for (const m of masked.matchAll(/\breturn\b/g)) {
+    const pos = m.index;
+    if (inFunction(pos)) continue;
+    let j = pos + 6;
+    while (j < masked.length && (masked[j] === ' ' || masked[j] === '\t')) j++;
+    const bare = j >= masked.length || masked[j] === ';' || masked[j] === '\n';
+    if (!bare) {
+      failConversion(
+        `the bar handler returns a value: \`${out.slice(pos, pos + 50).split('\n')[0].trim()}\``,
+        'A bare `return;` ports to `continue __barLoop;`, but returning a value from the bar handler has no .mjs meaning. Run this .qs through the CLI instead.',
+        'this strategy'
+      );
+    }
+    edits.push({ start: pos, end: pos + 6, text: 'continue __barLoop' });
+  }
+  for (const m of masked.matchAll(/\bcandleIndex\b/g)) {
+    edits.push({ start: m.index, end: m.index + 11, text: '__bar' });
+  }
+  edits.sort((a, b) => b.start - a.start);
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+
+  // ── ta.* calls pass through UNCHANGED ───────────────────────────────────
   // The streaming TA wrapper (createStreamingTA) mirrors the QuantScript
-  // interpreter's ta.* API. An explicit trailing slot string keys each call
-  // site's indicator state, matching the interpreter's per-series state.
-  out = injectTaSlots(out);
+  // interpreter's ta.* API, so no transformation is needed.
 
-  // ── chart.* → drop silently (no chart in standalone) ────────────────────
-  out = out.replace(/^\s*chart\.\w+\(.+\)\s*;\s*$/gm, '');
+  // ── chart.* passes through to the no-op chart stub ───────────────────
+  // Nothing is removed: `chart` is a Proxy-backed stub, so every chart.* name
+  // exists, accepts any arguments and returns null like the interpreter's own.
+
+  // ── strategy.setStatus() passes through to the strategy shim ─────────
+  // The call itself is left in place; `strategy.setStatus()` routes the text to
+  // the journal at full level. Stripping was unreliable anyway — it only matched a
+  // call that occupied one whole line — and it deleted strategy-authored code.
+
+  // Warn when the handler gates on a predicate a backtest cannot exercise. The
+  // generated loop rebuilds candle.is* faithfully (see __lastConfirmed), and in a
+  // backtest every bar is confirmed — so isLive holds only on the FINAL bar and
+  // isHistory on all the others. That matches what the .qs does, but a gate on it
+  // silently stops a port from trading at all. Runs on the mask, so commented-out
+  // occurrences cannot trigger it.
+  const degenerate = [...masked.matchAll(new RegExp('\\b(?:candle' + (candleParam !== 'candle' ? '|' + candleParam : '') + ')\\.is(Live|History|Forming|New)\\b', 'g'))];
+  if (degenerate.length > 0) {
+    const flags = [...new Set(degenerate.map(m => m[0]))].join(', ');
+    const at = [...new Set(degenerate.map(m => bodyLineOffset + out.slice(0, m.index).split('\n').length - 1))];
+    console.warn(`qs2mjs: WARNING — ${basename(inputPath)}:${at.length > 1 ? `lines ${at.join(', ')}` : `line ${at[0]}`} uses ${flags}.`);
+    console.warn('  In a backtest no bar is forming: candle.isLive is true only on the FINAL bar and');
+    console.warn('  candle.isHistory on all the others. A gate like `if (!candle.isLive) return;` therefore');
+    console.warn('  skips every bar — identically in the .qs. These predicates are live/forwardtest');
+    console.warn('  constructs; the port reproduces them for parity, not to enable trading.');
+  }
 
   // ── console.journal → emitJournal (QS builtin → standalone helper) ─────
   out = out.replace(/\bconsole\.journal\(/g, 'emitJournal(');
 
-  // ── Clean up blank lines left by chart.* deletions ────────────────────
+  // ── Clean up blank lines left by feed decl lifting ─────────────────────
   out = out.replace(/\n{3,}/g, '\n\n');
 
   // Everything else passes through UNCHANGED:
-  // - trade.* stays as-is (SimBroker provides the same API)
-  // - Parameter names stay camelCase (no UPPER_CASE conversion)
-  // - let close = candle.close stays (harmless)
-  // - trade.symbolInfo() stays (SimBroker returns proper QS shapes)
-  // - Warmup guards stay (converted from return to continue above)
+  // - trade.* stays as-is (SimBroker's trade namespace mirrors the builtin API)
+  // - trade.symbolInfo() stays (it returns the canonical QS shapes)
+  // - let close = candle.close stays (harmless shadow of a field name)
+  // - The bar loop is labeled __barLoop with index __bar, so user code keeps its
+  //   own loop variables without colliding with the bar index
 
   return out;
 }
@@ -594,82 +1287,11 @@ function transformLoopBody(body) {
 // PHASE 3: GENERATOR — assemble .mjs using SimBroker
 // ═════════════════════════════════════════════════════════════════════════════
 
-// ── strategy.* shim ───────────────────────────────────────────────────────────
-// Emitted only when the source strategy uses strategy.*. Mirrors the
-// interpreter's strategy namespace (packages/lang/src/builtins/strategy.ts):
-// - Introspection calls delegate to SimBroker's trade namespace. SimBroker is
-//   single-strategy in backtest, so broker entities ARE the strategy's own
-//   entities, and its native filter (tag comment-prefix, symbol, side, type,
-//   terminal-order exclusion) matches the interpreter's filterPositions /
-//   filterOrders semantics.
-// - parseStrategyFilter mirrors parseEntityFilter (builtins/trade.ts) for
-//   plain JS values: null/undefined → no filter; non-object → throw; null
-//   fields skipped; only string tag/symbol/side/type and boolean
-//   includeTerminal are honored.
-// - Per-bar properties start at the getStrategyConstants() defaults and are
-//   overwritten every bar by syncStrategyProps(), called right after
-//   beginBar — the same order the interpreter uses (beginBar → sync → body).
-const STRATEGY_SHIM_TEMPLATE = `  // ── strategy.* shim (mirrors interpreter builtins/strategy.ts) ──────────
-  function parseStrategyFilter(v, op) {
-    if (v === undefined || v === null) return null;
-    if (typeof v !== 'object' || Array.isArray(v)) {
-      throw new Error(\`strategy.\${op}() filter must be an object, e.g. strategy.\${op}({ tag: "MyStrat|" })\`);
-    }
-    const f = {};
-    for (const [k, fv] of Object.entries(v)) {
-      if (fv === null || fv === undefined) continue;
-      if (k === 'includeTerminal') { f.includeTerminal = Boolean(fv); continue; }
-      if (typeof fv !== 'string') continue;
-      if (k === 'tag' || k === 'symbol' || k === 'side' || k === 'type') f[k] = fv;
-    }
-    return f;
-  }
-  const strategy = {
-    account: () => trade.account(),
-    positions: (filter) => trade.positions(parseStrategyFilter(filter, 'positions')),
-    orders: (filter) => trade.orders(parseStrategyFilter(filter, 'orders')),
-    fills: () => trade.fills(),
-    // Per-bar property defaults (getStrategyConstants)
-    position_size: 0,
-    position_avg_price: 0,
-    position_side: 'flat',
-    equity: 100000,
-    cash: 0,
-    openprofit: 0,
-    netprofit: 0,
-    opentrades: 0,
-    closedtrades: 0,
-    wintrades: 0,
-    losstrades: 0,
-    eventrades: 0,
-    initial_capital: 100000,
-  };
-  const strategyEngine = simBroker.engine_;
-  function syncStrategyProps(bar) {
-    strategy.position_size = strategyEngine.getPositionSize();
-    strategy.position_avg_price = strategyEngine.getPositionAvgPrice();
-    strategy.equity = strategyEngine.getEquity(bar);
-    strategy.cash = strategyEngine.getCash();
-    strategy.openprofit = strategyEngine.getOpenProfit(bar);
-    strategy.netprofit = strategyEngine.getNetProfit();
-    strategy.opentrades = strategyEngine.getOpenTradeCount();
-    strategy.closedtrades = strategyEngine.getClosedTradeCount();
-    strategy.wintrades = strategyEngine.getWinTradeCount();
-    strategy.losstrades = strategyEngine.getLossTradeCount();
-    strategy.initial_capital = strategyEngine.getInitialCapital();
-    strategy.position_side = strategyEngine.getPositionSide();
-    strategy.eventrades = strategyEngine.getEvenTradeCount();
-  }
-`;
-
 function generateMjs(parsed, runsDir) {
-  const { scriptName, broker, candles, topLevel, loopBody, inputs } = parsed;
-  const isParquet = candles.adapter === 'parquet';
-  const symbol = candles.symbol;
-  const timeframe = candles.resolution_type;
+  const { scriptName, topLevel, loopBody, inputs, feeds = [] } = parsed;
 
   // Transform the loop body (minimal transforms only)
-  const transformedBody = transformLoopBody(loopBody);
+  const transformedBody = transformLoopBody(loopBody, parsed.loopBodyLineOffset ?? 1, parsed.candleParam ?? 'candle');
 
   // ── Build ta.* import ──────────────────────────────────────────────────
   // Use the streaming TA wrapper that mirrors the QuantScript interpreter's API
@@ -679,32 +1301,17 @@ function generateMjs(parsed, runsDir) {
   // The ta.* wrapper mirrors the QuantScript interpreter's API
   const taInstance = `const ta = createStreamingTA();`;
 
-  // ── Build SimBroker fee config ─────────────────────────────────────────
-  let feeConfig = '';
-  if (broker.fee_model === 'per-lot' || broker.per_lot_fee > 0) {
-    feeConfig = `new PerLotFee({ perLot: ${broker.per_lot_fee} })`;
-  } else {
-    feeConfig = 'new NoFee()';
-  }
+  // Nothing about the harness is baked in here: the candles() declaration decides
+  // which loader, symbol, resolution and data dir the run uses, and broker()
+  // decides the whole SimEngine config. Both are executed by the generated file
+  // (see HARNESS_DECL_SHIM_TEMPLATE), so a port can never run a config its .qs
+  // never declared, and never silently invent a default for one it omitted.
 
   // ── Source strategy identity (embedded in the run.manifest journal event) ──
   const sourcePath = inputPath.replace(/\\/g, '/');
   const portPath = (outputPath || inputPath.replace(extname(inputPath), '.mjs')).replace(/\\/g, '/');
   // Default journal dir: a `runs/` subfolder next to the input .qs (overridable via --runs-dir)
   const defaultRunsDir = join(dirname(inputPath), 'runs').replace(/\\/g, '/');
-  const brokerManifest = {
-    spread: broker.spread,
-    perLotFee: broker.per_lot_fee,
-    capital: broker.initial_capital,
-    fillTimeframe: broker.fill_timeframe || null,
-    candlePrice: broker.candle_price,
-    swapLong: broker.swap_long,
-    swapShort: broker.swap_short,
-    swapMode: broker.swap_mode ?? undefined,
-    swapYearDays: broker.swap_year_days ?? undefined,
-    swapWeekdayMultipliers: broker.swap_rates ?? undefined,
-  };
-  const brokerManifestJson = JSON.stringify(brokerManifest);
 
   // ── Assemble the .mjs ─────────────────────────────────────────────────
   const parts = [];
@@ -716,20 +1323,39 @@ function generateMjs(parsed, runsDir) {
   parts.push(``);
 
   // 2. Imports
+  // Both file loaders are always imported: candles() picks the adapter at run
+  // time, so the port cannot know which one it needs any earlier than that.
+  // confirmedCandleCount is the same function the interpreter uses to place the
+  // live edge (interpreter.ts advanceFrameState), so the ported candle.is* flags
+  // agree with the .qs by construction rather than by a second implementation.
+  const dataFunctions = ['fetchCandlesFromParquet', 'fetchCandlesFromCsv', 'confirmedCandleCount'];
+  for (const feed of feeds) {
+    if (!dataFunctions.includes(feed.loader)) dataFunctions.push(feed.loader);
+  }
   parts.push(`import { join, dirname, isAbsolute } from 'path';`);
   parts.push(`import { fileURLToPath } from 'url';`);
-  parts.push(`import { existsSync } from 'fs';`);
-  if (isParquet) {
-    parts.push(`import { fetchCandlesFromParquet, getSymbolDefaults } from '@quantscript/data';`);
-  } else {
-    parts.push(`import { fetchCandlesFromCsv, getSymbolDefaults } from '@quantscript/data';`);
+  parts.push(`import { existsSync, readdirSync } from 'fs';`);
+  parts.push(`import { ${dataFunctions.join(', ')} } from '@quantscript/data';`);
+  // The harness shims reuse the interpreter's own declaration rules — the alias
+  // map, the key sets it reads, and its field mappers — so a port resolves symbol,
+  // resolution and broker config exactly the way the .qs does. No second copy.
+  const langImports = [
+    'applyDeclAliases', 'dataConfigFromFields', 'simEngineConfigFromFields',
+    'CANDLES_DECL_KEYS', 'BROKER_DECL_KEYS', 'BROKER_CONFIG_KEYS',
+    'parseTimeframeToSeconds',
+  ];
+  if (feeds.length > 0) {
+    // Feed alignment comes from the same functions the interpreter calls — a
+    // ported feed must go stale or become visible at exactly the bar the .qs does.
+    langImports.push('matchSecondaryIndices', 'buildFillMask', 'normalizeFeedOptions');
   }
+  parts.push(`import { ${langImports.join(', ')} } from '@quantscript/lang';`);
   parts.push(taImport);
-  parts.push(`import { SimBroker, BarMatchHedging, PerLotFee, NoFee, buildReport } from '@quantscript/sim-broker';`);
+  parts.push(`import { SimBroker, buildReport } from '@quantscript/sim-broker';`);
   parts.push(`import { RunLogger, JsonlSink } from '@quantscript/journal';`);
   parts.push(``);
   // Project root: nearest ancestor of this script containing package.json —
-  // resolves to the project root (nearest ancestor with a package.json) regardless of the CWD at run time,
+  // resolves to the quantscript-lang repo root regardless of the CWD at run time,
   // so relative --runs-dir/--data-dir paths always land inside the project.
   parts.push(`const __scriptDir = dirname(fileURLToPath(import.meta.url));`);
   parts.push(`const ROOT = (() => {`);
@@ -744,8 +1370,6 @@ function generateMjs(parsed, runsDir) {
 
   // 3. CLI Args
   parts.push(CLI_ARGS_TEMPLATE
-    .replace(/__SYMBOL__/g, symbol)
-    .replace(/__TF__/g, timeframe)
     .replace(/__RUNS_DIR__/g, () => runsDir || defaultRunsDir));
   parts.push(``);
 
@@ -753,28 +1377,50 @@ function generateMjs(parsed, runsDir) {
   parts.push(HELPERS_TEMPLATE);
   parts.push(``);
 
-  // 5. Top-level statements (pass-through from .qs, QS builtins stripped)
+  // 4b. Runtime services the .qs can reach from anywhere, so they must exist
+  // before the top-level statements below run: in .qs those statements execute
+  // after builtins are registered, and ta.* / chart.* are builtins. Both are
+  // dependency-free, unlike `logger`/`SYMBOL`/`TIMEFRAME`, which cannot move up
+  // here because they read what the declarations below record.
+  parts.push(`// ── Streaming TA (mirrors QuantScript interpreter's ta.* API) ─────────────────`);
+  parts.push(taInstance);
+  // Catch-all stub: any chart.* (and chart.label.*) name exists, takes any
+  // arguments and returns null — matching the interpreter, whose chart.plot and
+  // chart.fill handlers return qsNull(). This is why chart.* needs no textual
+  // strip, which only ever worked on single-line calls.
+  parts.push(`const chart = new Proxy({}, { get: () => () => null });  // no-op chart stub for .mjs port`);
+  parts.push(``);
+
+  // 5. Declaration shims + top-level statements (pass-through from .qs)
+  parts.push(MODE_SHIM_TEMPLATE);
+  parts.push(``);
+  parts.push(HARNESS_DECL_SHIM_TEMPLATE);
+  parts.push(``);
   parts.push(`// ── Top-level statements (from .qs) ─────────────────────────────────────────────`);
-  parts.push(`const STRATEGY_NAME = '${scriptName}';`);
   parts.push(`const SOURCE_STRATEGY = '${sourcePath}';`);
   parts.push(`const PORT_FILE = '${portPath}';`);
-  const sanitizedName = scriptName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const hash = Math.random().toString(16).slice(2, 8).padStart(6, '0');
-  parts.push(`const JOURNAL_NAME = getArg('journal-name', '${sanitizedName}_${hash}.jsonl');`);
   if (topLevel.trim()) {
     parts.push(topLevel);
   }
   parts.push(``);
+  parts.push(`// ── What the declarations above recorded ────────────────────────────────────────`);
+  parts.push(`if (__modeDecl === null) throw new Error('no mode() statement ran — the port needs mode({ type: "backtest", name: "..." }) at top level, before event.onCandle');`);
+  parts.push(`if (__brokerCfg === null) throw new Error('no broker() statement ran — the port needs broker({ adapter: "sim", config: { ... } }) at top level, before event.onCandle');`);
+  parts.push(`if (__candlesCfg === null) throw new Error('no candles() statement ran — the port needs candles({ adapter: "parquet", symbol: "...", resolution: "..." }) at top level, before event.onCandle');`);
+  // Identity read back from the mode() declaration that just executed above.
+  parts.push(`const STRATEGY_NAME = __modeDecl.script_name;`);
+  parts.push(`const _runHash = Date.now().toString(36).slice(-6).padStart(6, '0');`);
+  parts.push(`const JOURNAL_NAME = getArg('journal-name', STRATEGY_NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '_' + _runHash + '.jsonl');`);
+  parts.push(``);
+  parts.push(HARNESS_CONFIG_TEMPLATE);
+  parts.push(``);
 
   // 6. Journal setup
-  parts.push(JOURNAL_TEMPLATE.replace(/__TF__/g, timeframe));
+  parts.push(JOURNAL_TEMPLATE);
   parts.push(``);
 
-  // 7. Streaming TA instance
-  parts.push(`// ── Streaming TA (mirrors QuantScript interpreter's ta.* API) ─────────────────`);
-  parts.push(taInstance);
-  parts.push(`const chart = { plot() {} };  // no-op chart stub for .mjs port`);
-  parts.push(``);
+  // 7. (Streaming TA and the chart stub moved up to step 4b, ahead of the
+  // pass-through statements that may call them.)
 
   // 8. Main function
   parts.push(`// ── Main ────────────────────────────────────────────────────────────────────`);
@@ -782,64 +1428,77 @@ function generateMjs(parsed, runsDir) {
   parts.push(`  const startTime = performance.now();`);
   parts.push(``);
 
-  // 9. Data loading
-  const fillTf = broker.fill_timeframe;
-  const hasIntrabar = fillTf && fillTf !== timeframe;
-  if (hasIntrabar) {
-    parts.push(DATA_LOAD_INTRABAR_TEMPLATE
-      .replace(/__SYMBOL__/g, symbol)
-      .replace(/__TF__/g, timeframe)
-      .replace(/__FILL_TF__/g, fillTf)
-      .replace(/__LOADER__/g, isParquet ? 'fetchCandlesFromParquet' : 'fetchCandlesFromCsv'));
-  } else if (isParquet) {
-    parts.push(DATA_LOAD_TEMPLATE.replace(/__SYMBOL__/g, symbol).replace(/__TF__/g, timeframe).replace(/__LOADER__/g, 'fetchCandlesFromParquet'));
-  } else {
-    parts.push(DATA_LOAD_TEMPLATE.replace(/__SYMBOL__/g, symbol).replace(/__TF__/g, timeframe).replace(/__LOADER__/g, 'fetchCandlesFromCsv'));
-  }
+  // 9. Data loading — one block, configured by candles() + broker fill_timeframe
+  parts.push(DATA_LOAD_TEMPLATE);
   parts.push(``);
+
+  // 10. Secondary feeds (data.loadCandles) — loaded and aligned once, before the loop
+  if (feeds.length > 0) {
+    parts.push(`  // Current primary bar index — the feed getters below read their aligned`);
+    parts.push(`  // columns at this frame, mirroring the interpreter's per-frame advance.`);
+    parts.push(`  let __feedFrame = -1;`);
+    parts.push(`  const __secondaryFeedsManifest = [];`);
+    parts.push(``);
+    for (const feed of feeds) {
+      parts.push(generateFeedBlock(feed));
+      parts.push(``);
+    }
+  }
 
   // 11. SimBroker setup (replaces BrokerView + SimEngine + spread model)
   parts.push(`  // ── SimBroker Setup ─────────────────────────────────────────────────────`);
-  parts.push(`  const simBroker = new SimBroker({`);
-  parts.push(`    symbol: SYMBOL,`);
-  parts.push(`    initialCapital: ${broker.initial_capital},`);
-  parts.push(`    spread: ${broker.spread},`);
-  parts.push(`    candlePrice: '${broker.candle_price}',`);
-  parts.push(`    swapLong: ${broker.swap_long},`);
-  parts.push(`    swapShort: ${broker.swap_short},`);
-  if (broker.swap_mode) parts.push(`    swapMode: '${broker.swap_mode}',`);
-  if (broker.swap_year_days != null) parts.push(`    swapYearDays: ${broker.swap_year_days},`);
-  if (broker.swap_rates) parts.push(`    swapWeekdayMultipliers: ${JSON.stringify(broker.swap_rates)},`);
-  if (broker.fill_timeframe && broker.fill_timeframe !== timeframe) {
-    parts.push(`    fillTimeframe: '${broker.fill_timeframe}',`);
-  }
-  parts.push(`    strategy: {`);
-  parts.push(`      ...BarMatchHedging,`);
-  parts.push(`      fee: ${feeConfig},`);
-  parts.push(`    },`);
-  parts.push(`  });`);
+  parts.push(`  // config comes straight from broker(): SimEngine spreads the platform defaults`);
+  parts.push(`  // under it and resolves execution_strategy plus the fee/fill/margin overrides`);
+  parts.push(`  // itself — the same path a .qs run through the CLI takes.`);
+  parts.push(`  const simBroker = new SimBroker({ symbol: SYMBOL, config: __brokerCfg });`);
   parts.push(`  simBroker.setRunLogger(logger);`);
   parts.push(`  const trade = simBroker.trade;`);
-  if (parsed.usesStrategy) {
-    parts.push(STRATEGY_SHIM_TEMPLATE);
-  }
+  parts.push(`  // strategy.* introspection — strategy-scoped view of the strategy's own`);
+  parts.push(`  // entities/account. SimBroker is single-strategy, so it coincides with trade.*.`);
+  parts.push(`  // setStatus is the .qs live status line: no chart exists here, so the text`);
+  parts.push(`  // goes to the journal instead of being dropped. Consecutive duplicates are`);
+  parts.push(`  // skipped because unguarded per-bar calls would otherwise dominate a full journal,`);
+  parts.push(`  // and it is gated on JSONL_LEVEL the same way the console.log hook above is.`);
+  parts.push(`  let __strategyStatus = null;`);
+  parts.push(`  const strategy = {`);
+  parts.push(`    account: () => trade.account(),`);
+  parts.push(`    positions: (filter) => trade.positions(filter),`);
+  parts.push(`    orders: (filter) => trade.orders(filter),`);
+  parts.push(`    fills: () => trade.fills(),`);
+  parts.push(`    setStatus(msg) {`);
+  parts.push(`      const s = String(msg);`);
+  parts.push(`      if (__strategyStatus === s) return;`);
+  parts.push(`      __strategyStatus = s;`);
+  parts.push(`      if (JSONL_LEVEL === 'full') logger.emit('strategy.status', 'INFO', 'strategy', { message: s });`);
+  parts.push(`    },`);
+  parts.push(`  };`);
   parts.push(``);
 
   // 12. Main loop
   parts.push(`  // ── Main Loop ───────────────────────────────────────────────────────────`);
-  parts.push(`  let realizedPnl = 0;`);
+  // The interpreter's live edge, computed the same way it computes it. A file
+  // adapter never marks a bar incomplete, so this is the last bar: candle.isLive
+  // holds once, and isHistory on every bar before it.
+  parts.push(`  const __lastConfirmed = confirmedCandleCount(candles) - 1;`);
   parts.push(``);
-  parts.push(`  for (let i = 0; i < candles.length; i++) {`);
-  parts.push(`    const candle = candles[i];`);
+  parts.push(`  __barLoop: for (let __bar = 0; __bar < candles.length; __bar++) {`);
+  parts.push(`    const candle = candles[__bar];`);
+  // Rebuild the per-frame predicates the interpreter injects onto `candle`
+  // (interpreter.ts advanceFrameState). Without these a port reads a plain
+  // data object and `candle.isLive` is silently undefined, which inverts any
+  // gate written on it. Assigned in place so the loop allocates nothing extra.
+  parts.push(`    Object.assign(candle, {`);
+  parts.push(`      isFirst: __bar === 0,`);
+  parts.push(`      isLast: __bar === candles.length - 1,`);
+  parts.push(`      isConfirmed: true,`);
+  parts.push(`      isForming: false,`);
+  parts.push(`      isNew: false,`);
+  parts.push(`      isHistory: __bar < __lastConfirmed,`);
+  parts.push(`      isLive: __bar === __lastConfirmed,`);
+  parts.push(`    });`);
   parts.push(`    logger.setBarTime(candle.time);`);
-  if (hasIntrabar) {
-    parts.push(`    simBroker.beginBar(candle, i, getIntrabars(candle));`);
-  } else {
-    parts.push(`    simBroker.beginBar(candle, i);`);
-  }
-  if (parsed.usesStrategy) {
-    parts.push(`    syncStrategyProps(candle);`);
-  }
+  if (feeds.length > 0) parts.push(`    __feedFrame = __bar;`);
+  parts.push(`    simBroker.beginBar(candle, __bar, getIntrabars ? getIntrabars(candle) : undefined);`);
   // The interpreter binds the bar to the handler's parameter name only. `let`
   // (not const/var): reassignable like a param, and fresh per iteration so a
   // closure created in the body captures this bar, not the last one.
@@ -859,14 +1518,15 @@ function generateMjs(parsed, runsDir) {
 
   // 13. Output section
   const inputsMetaJson = JSON.stringify(inputs || []);
-  parts.push(OUTPUT_TEMPLATE.replace(/__SYMBOL__/g, symbol).replace(/__TF__/g, timeframe).replace(/__INPUTS_META__/g, inputsMetaJson));
+  parts.push(OUTPUT_TEMPLATE.replace(/__INPUTS_META__/g, () => inputsMetaJson));
   parts.push(``);
 
   // 14. JSONL output
   parts.push(JSONL_TEMPLATE
-    .replace(/__TF__/g, timeframe)
-    .replace(/__BROKER_MANIFEST__/g, () => brokerManifestJson)
-    .replace(/__INPUTS_META__/g, inputsMetaJson));
+    .replace(/__INPUTS_META__/g, () => inputsMetaJson)
+    .replace(/[ \t]*__SECONDARY_FEEDS__\n/, feeds.length > 0
+      ? `    secondaryFeeds: __secondaryFeedsManifest,\n`
+      : ''));
 
   parts.push(`}`);
   parts.push(``);
@@ -876,7 +1536,109 @@ function generateMjs(parsed, runsDir) {
   parts.push(`});`);
   parts.push(``);
 
-  return parts.join('\n');
+  const mjs = parts.join('\n');
+  // Proved against the assembled text, so nothing about the port's own names is
+  // hard-coded here.
+  assertNoNameCollisions({ mjs, topLevel, feeds });
+  return mjs;
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// SECONDARY FEED CODEGEN — one data.loadCandles() declaration
+// ═════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Emit the generated .mjs code for one secondary feed, placed inside main()
+ * after the primary candles have loaded:
+ *
+ *   1. Load the feed with the same @quantscript/data loader the primary candles()
+ *      uses, resolving `file` against this script's folder (the .qs semantics).
+ *   2. Evaluate the declaration's callback once per secondary bar with its OWN
+ *      streaming TA instance — ta.* keys state by (function, length), so sharing
+ *      the primary `ta` would collide (ta.ema(close, 25) on 1h vs on 5m).
+ *   3. Align the result onto the primary timeline with the interpreter's own
+ *      functions (matchSecondaryIndices + buildFillMask + normalizeFeedOptions).
+ *   4. Expose the feed as an object whose getters read the aligned column at the
+ *      primary bar currently being processed.
+ *
+ * @param {object} feed Descriptor from parseFeedDeclaration()
+ */
+function generateFeedBlock(feed) {
+  const v = feed.varName;
+  const P = `__${v}`;
+  const L = [];
+  const fromExpr = feed.from !== undefined ? String(feed.from) : 'fromTime';
+  const toExpr = feed.to !== undefined ? String(feed.to) : 'toTime';
+
+  L.push(`  // ── Secondary feed '${v}': ${feed.symbol} ${feed.resolution} (${feed.adapter}) ────`);
+  L.push(`  // Declared in the .qs as data.loadCandles(). A relative "file" path resolves`);
+  L.push(`  // against this script's own folder, like it does in the .qs — not the run's CWD.`);
+  L.push(`  const ${P}_file = (() => { const f = ${JSON.stringify(feed.file)}; return isAbsolute(f) ? f : join(__scriptDir, f); })();`);
+  L.push(`  const ${P}_series = await ${feed.loader}({`);
+  L.push(`    filePath: ${P}_file, symbol: ${JSON.stringify(feed.symbol)}, timeframe: ${JSON.stringify(feed.resolution)},`);
+  L.push(`    from: ${fromExpr}, to: ${toExpr},`);
+  L.push(`  });`);
+  L.push(`  let ${P}_bars = ${P}_series.candles;`);
+  L.push(`  if (${P}_series.timeframe !== ${JSON.stringify(feed.resolution)}) {`);
+  L.push(`    throw new Error(\`Secondary feed '${v}': declared ${feed.resolutionKey}: "${feed.resolution}" but \${${P}_file} delivered \${${P}_series.timeframe} bars\`);`);
+  L.push(`  }`);
+  if (feed.bars !== undefined) {
+    L.push(`  if (${P}_bars.length > ${feed.bars}) ${P}_bars = ${P}_bars.slice(${P}_bars.length - ${feed.bars});`);
+  }
+  L.push(`  if (${P}_bars.length === 0) {`);
+  L.push(`    throw new Error(\`Secondary feed '${v}': no ${feed.symbol} ${feed.resolution} bars in \${${P}_file} for this window\`);`);
+  L.push(`  }`);
+  L.push(``);
+
+  for (const f of feed.fields) {
+    L.push(`  const ${P}_${f.name} = new Array(${P}_bars.length);`);
+  }
+  if (feed.rawColumns) {
+    L.push(`  for (let __n = 0; __n < ${P}_bars.length; __n++) {`);
+    for (const f of feed.fields) {
+      L.push(`    ${P}_${f.name}[__n] = ${P}_bars[__n].${f.column};`);
+    }
+    L.push(`  }`);
+  } else {
+    L.push(`  const ${P}_ta = createStreamingTA();  // separate state: ta.* keys must not collide with the primary series`);
+    L.push(`  for (let __n = 0; __n < ${P}_bars.length; __n++) {`);
+    L.push(`    const ${feed.paramName} = ${P}_bars[__n];`);
+    L.push(`    const ta = ${P}_ta;`);
+    for (const f of feed.fields) {
+      L.push(`    ${P}_${f.name}[__n] = ${f.expr};`);
+    }
+    L.push(`  }`);
+  }
+  L.push(``);
+
+  L.push(`  // Closed-bar visibility + fill semantics, computed once for the whole window`);
+  L.push(`  // with the same functions the interpreter uses (feed-accessor.ts).`);
+  L.push(`  const ${P}_opts = normalizeFeedOptions(${JSON.stringify(feed.alignOptions)});`);
+  L.push(`  const ${P}_matched = matchSecondaryIndices(`);
+  L.push(`    ${P}_bars.map(__b => __b.time), parseTimeframeToSeconds(${JSON.stringify(feed.resolution)}),`);
+  L.push(`    candles.map(__b => __b.time), parseTimeframeToSeconds(TIMEFRAME),`);
+  L.push(`    ${P}_opts.lookahead,`);
+  L.push(`  );`);
+  L.push(`  const ${P}_visible = buildFillMask(${P}_matched, ${P}_opts);`);
+  for (const f of feed.fields) {
+    L.push(`  const __aligned_${v}_${f.name} = new Array(candles.length).fill(NaN);`);
+    L.push(`  for (let __k = 0; __k < candles.length; __k++) {`);
+    L.push(`    if (${P}_visible[__k]) __aligned_${v}_${f.name}[__k] = ${P}_${f.name}[${P}_matched[__k]];`);
+    L.push(`  }`);
+  }
+  L.push(`  const ${v} = {`);
+  for (const f of feed.fields) {
+    L.push(`    get ${f.name}() { return __aligned_${v}_${f.name}[__feedFrame]; },`);
+  }
+  L.push(`  };`);
+  L.push(`  __secondaryFeedsManifest.push({`);
+  L.push(`    varName: ${JSON.stringify(v)}, adapter: ${JSON.stringify(feed.adapter)}, file: ${P}_file,`);
+  L.push(`    symbol: ${JSON.stringify(feed.symbol)}, timeframe: ${JSON.stringify(feed.resolution)},`);
+  L.push(`    bars: ${P}_bars.length, fields: ${JSON.stringify(feed.fields.map(f => f.name))},`);
+  L.push(`  });`);
+  L.push(`  console.log(\`  Secondary feed '${v}': \${${P}_bars.length} ${feed.resolution} bars (${feed.symbol}) from \${${P}_file}\`);`);
+
+  return L.join('\n');
 }
 
 // TEMPLATES
@@ -889,11 +1651,12 @@ function getArg(name, defaultVal) {
   return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : defaultVal;
 }
 const hasFlag = (name) => args.includes(\`--\${name}\`);
-const SYMBOL     = getArg('symbol', '__SYMBOL__');
-const TIMEFRAME  = getArg('timeframe', '__TF__');
+// symbol / timeframe / data dir are resolved further down: candles() declares them
+// and --symbol / --timeframe / --data-dir / --fill-dir override them per run.
+// Backtest window: both ends are required. A half-invented window would make two
+// runs of the same port incomparable, so neither end has a default.
 const FROM_MONTH = getArg('from', null);
 const TO_MONTH   = getArg('to', null);
-const DATA_DIR   = getArg('data-dir', join(ROOT, 'mybacktests/ohlc'));
 // Journal runs dir — relative paths resolve against ROOT, absolute paths are used as-is.
 const RUNS_DIR_RAW = getArg('runs-dir', '__RUNS_DIR__');
 const RUNS_DIR = isAbsolute(RUNS_DIR_RAW) ? RUNS_DIR_RAW : join(ROOT, RUNS_DIR_RAW);
@@ -902,10 +1665,238 @@ const WRITE_JSONL = hasFlag('jsonl');
 const JSONL_LEVEL = getArg('jsonl-level', hasFlag('jsonl-full') ? 'full' : hasFlag('jsonl-trades') ? 'trades' : 'summary');
 const SNAPSHOT_FREQ = getArg('snapshot-freq', 'monthly');  // 'daily' or 'month'`;
 
+const MODE_SHIM_TEMPLATE = `// ── mode() declaration ──────────────────────────────────────────────────────
+// The .qs mode({...}) statement below is ordinary JavaScript, so the port runs
+// it instead of a scraped copy: script identity comes from the source. mode is
+// a reserved QuantScript keyword, so no strategy code can shadow this binding.
+let __modeDecl = null;
+function mode(decl) {
+  if (__modeDecl !== null) throw new Error('mode() declared twice — the port accepts exactly one mode() statement');
+  if (decl === null || typeof decl !== 'object' || Array.isArray(decl)) {
+    throw new Error('mode() must take a single object literal: mode({ type: "backtest", name: "..." })');
+  }
+  // Aliases come from @quantscript/lang — the same table the CLI resolves
+  // declarations through. Restating it here is how the port came to reject
+  // mode({ mode_type: ... }), which the platform accepts (mode_type -> type).
+  const fields = applyDeclAliases(decl);
+  if (Object.keys(fields).length !== Object.keys(decl).length) {
+    throw new Error('mode() declares two spellings of the same field (e.g. both "name" and "script_name")');
+  }
+  for (const key of Object.keys(fields)) {
+    if (key !== 'type' && key !== 'script_name') {
+      throw new Error('mode() field "' + key + '" is not supported by the .mjs port (known: type, script_name)');
+    }
+  }
+  // This file IS a backtest harness: forwardtest/live need the interpreter's
+  // broker wiring, so honouring the declaration means refusing the others.
+  const type = typeof fields.type === 'string' ? fields.type.toLowerCase() : fields.type;
+  if (type !== 'backtest') {
+    throw new Error('mode({ type: ' + JSON.stringify(type === undefined ? null : type) + ' }) — a .mjs port only runs type: "backtest". ' +
+      'Run the .qs through the CLI (node packages/lang/dist/cli/index.js run1 ...) for live/forwardtest.');
+  }
+  if (typeof fields.script_name !== 'string' || fields.script_name.trim() === '') {
+    throw new Error('mode() must declare a non-empty script_name (or name) — the run journal is named from it');
+  }
+  __modeDecl = { type: type, script_name: fields.script_name };
+}`;
+
+// The broker()/candles() shims. Which keys exist and what they mean is the
+// platform's business — the alias map, the key sets and the field mappers are
+// imported from @quantscript/lang — so the port holds no second copy of those
+// rules. What is ours is which of the declared knobs a standalone run can serve.
+const HARNESS_DECL_SHIM_TEMPLATE = `// ── broker() / candles() declarations ───────────────────────────────────────
+// The .qs broker({...}) and candles({...}) statements below are ordinary
+// JavaScript, so the port runs them instead of a scraped copy: the harness is
+// built from the declaration itself. broker and candles are reserved QuantScript
+// keywords, so no strategy code can shadow these bindings.
+
+// Canonical field name for one spelling, via the interpreter's own alias map.
+function __canonicalField(spelling) {
+  const keys = Object.keys(applyDeclAliases({ [spelling]: 0 }));
+  return keys.length === 1 ? keys[0] : spelling;
+}
+// Alias the declared fields, and refuse two spellings of the same field — keeping
+// whichever came last would pick a bar size or a capital figure at random.
+function __aliasedFields(decl, label) {
+  const fields = {};
+  const seen = {};
+  for (const [spelling, value] of Object.entries(decl)) {
+    const key = __canonicalField(spelling);
+    if (seen[key] !== undefined && seen[key] !== spelling) {
+      throw new Error(label + ' declares "' + spelling + '" and "' + seen[key] + '" — two spellings of the same field');
+    }
+    seen[key] = spelling;
+    fields[key] = value;
+  }
+  return fields;
+}
+function __plainObject(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+
+let __brokerCfg = null;      // SimEngine config resolved from broker()
+let __candlesCfg = null;     // data config resolved from candles()
+let __fillTimeframe = null;  // broker fill_timeframe — a data-loading axis, not an engine one
+
+function broker(decl) {
+  if (__brokerCfg !== null) throw new Error('broker() declared twice — the port accepts exactly one broker() statement');
+  if (!__plainObject(decl)) {
+    throw new Error('broker() must take a single object literal: broker({ adapter: "sim", config: { initial_capital: 10000, spread: 0.35 } })');
+  }
+  const fields = __aliasedFields(decl, 'broker()');
+  for (const key of Object.keys(fields)) {
+    if (!BROKER_DECL_KEYS.includes(key)) {
+      throw new Error('broker() field "' + key + '" is not one the platform reads (known: ' + BROKER_DECL_KEYS.join(', ') + ')');
+    }
+  }
+  // A .mjs port is a self-contained simulation: no live account to open into.
+  if (fields.saved !== undefined) {
+    throw new Error('broker({ saved: ... }) selects a stored live-broker account — a .mjs port runs broker({ adapter: "sim", ... }) only');
+  }
+  for (const cred of ['email', 'password', 'token', 'login']) {
+    if (fields[cred] !== undefined) {
+      throw new Error('broker() "' + cred + '" is a live-broker credential — a .mjs port runs broker({ adapter: "sim", ... }) only');
+    }
+  }
+  if (fields.position_mode !== undefined) {
+    throw new Error('broker() "position_mode" is an account constraint checked against a live broker; a .mjs port nets or hedges according to config.execution_strategy');
+  }
+  if (fields.adapter !== 'sim') {
+    throw new Error('broker({ adapter: ' + JSON.stringify(fields.adapter ?? null) + ' }) — a .mjs port simulates, so it runs adapter: "sim" only. Use the .qs CLI for a live broker.');
+  }
+  if (decl.config !== undefined && !__plainObject(decl.config)) {
+    throw new Error('broker() "config" must be an object literal: broker({ adapter: "sim", config: { initial_capital: 10000 } })');
+  }
+  // simEngineConfigFromFields is the interpreter's own mapper, so every axis it
+  // reads reaches SimEngine here too (and it throws on the removed commission keys).
+  __brokerCfg = simEngineConfigFromFields(fields);
+  for (const key of Object.keys(decl.config ?? {})) {
+    if (!BROKER_CONFIG_KEYS.includes(key)) {
+      throw new Error('broker config key "' + key + '" is not one the platform reads (known: ' + BROKER_CONFIG_KEYS.join(', ') + ')');
+    }
+    if (key === 'allocated_capital') {
+      throw new Error('broker config "allocated_capital" opens a virtual account in the interpreter; a .mjs port runs one strategy over the whole account — set config.initial_capital');
+    }
+  }
+  // fill_timeframe decides which bars the run loads, not how the engine fills them:
+  // the CLI reads it off the same config and fetches the fill series itself.
+  __fillTimeframe = __brokerCfg.fillTimeframe ?? null;
+  delete __brokerCfg.fillTimeframe;
+}
+
+function candles(decl) {
+  if (__candlesCfg !== null) throw new Error('candles() declared twice — the port accepts exactly one candles() statement');
+  if (!__plainObject(decl)) {
+    throw new Error('candles() must take a single object literal: candles({ adapter: "parquet", symbol: "XAUUSD", resolution: "5m" })');
+  }
+  const fields = __aliasedFields(decl, 'candles()');
+  for (const key of Object.keys(fields)) {
+    if (!CANDLES_DECL_KEYS.includes(key)) {
+      throw new Error('candles() field "' + key + '" is not one the platform reads (known: ' + CANDLES_DECL_KEYS.join(', ') + ')');
+    }
+  }
+  // A standalone run gets its window from --from/--to months and its warmup from
+  // the data on disk; a stream, poll or bar-count setting has nothing to mean here.
+  for (const key of ['bars', 'from', 'from_timestamp', 'to', 'to_timestamp', 'stream', 'poll']) {
+    if (fields[key] !== undefined) {
+      throw new Error('candles() field "' + key + '" is a stream-warmup or CLI-range parameter — a .mjs port sets its window with --from/--to months');
+    }
+  }
+  // dataConfigFromFields is the interpreter's own mapper (adapter → provider,
+  // resolution → timeframe), so the port reads exactly the fields the .qs does.
+  __candlesCfg = dataConfigFromFields(fields);
+  if (__candlesCfg.provider === undefined) {
+    throw new Error('candles() declares no adapter — a .mjs port reads local files: adapter: "parquet" or "csv"');
+  }
+  if (__candlesCfg.provider !== 'parquet' && __candlesCfg.provider !== 'csv') {
+    throw new Error('candles({ adapter: ' + JSON.stringify(__candlesCfg.provider) + ' }) — a .mjs port reads local files only: adapter "parquet" or "csv". Use the .qs CLI for a network adapter.');
+  }
+}`;
+
+// Everything the run needs from the two declarations above. CLI flags win over
+// the declaration, which wins over the platform default — the same precedence the
+// .qs CLI applies.
+const HARNESS_CONFIG_TEMPLATE = `// ── Harness, read back from the declarations that just ran ──────────────────
+const ADAPTER   = __candlesCfg.provider;
+const SYMBOL    = getArg('symbol', __candlesCfg.symbol);
+const TIMEFRAME = getArg('timeframe', __candlesCfg.timeframe);
+if (typeof SYMBOL !== 'string' || SYMBOL === '') {
+  throw new Error('candles() declares no symbol — pass --symbol <SYMBOL>');
+}
+if (typeof TIMEFRAME !== 'string' || TIMEFRAME === '') {
+  throw new Error('candles() declares no resolution — pass --timeframe <TF>, e.g. 5m');
+}
+// candles() file / fill_file point at the data for this run; a relative path
+// resolves against this script's folder, like it does in the .qs — not the CWD.
+function __dataPath(p) { return isAbsolute(p) ? p : join(__scriptDir, p); }
+// ── Which parquet store the OHLC comes from ──────────────────────────────────
+// Two stores exist. mybacktests/ohlc-dt is the demotrader broker feed — the tape a
+// live deployment actually trades, including its ~1h daily maintenance break. It
+// holds only XAUUSD 5m and BTCUSD 5m. mybacktests/ohlc is the TwelveData store: a
+// longer history (XAUUSD back to 2020, plus 15m/1h and VIXY) on a continuous tape.
+// Preference: explicit --data-dir, then candles() file, then ohlc-dt when it covers
+// this symbol/timeframe/window, else ohlc. The winner is printed and recorded in
+// run.manifest, because which store ran is part of a result's provenance — the two
+// feeds disagree by about an hour of bars per day, which is enough to move a
+// grid's intrabar touch behavior.
+function __monthsBetween(fromYm, toYm) {
+  const out = [];
+  let y = parseInt(fromYm.slice(0, 4), 10), m = parseInt(fromYm.slice(5, 7), 10);
+  const ty = parseInt(toYm.slice(0, 4), 10), tm = parseInt(toYm.slice(5, 7), 10);
+  while (y < ty || (y === ty && m <= tm)) {
+    out.push(y + '-' + (m < 10 ? '0' + m : '' + m));
+    m += 1; if (m > 12) { m = 1; y += 1; }
+  }
+  return out;
+}
+function __storeCovers(dir, sym, tf, fromYm, toYm) {
+  if (!existsSync(dir)) return false;
+  const names = new Set(readdirSync(dir));
+  const prefix = sym + '_' + tf + '_';
+  let found = 0;
+  names.forEach(n => { if (n.indexOf(prefix) === 0) found += 1; });
+  if (found === 0) return false;
+  if (!fromYm || !toYm) return true;   // no window declared: presence is all we can test
+  const need = __monthsBetween(fromYm, toYm);
+  for (const ym of need) { if (!names.has(prefix + ym + '.parquet')) return false; }
+  return true;
+}
+function __pickParquetStore() {
+  const dt = join(ROOT, 'mybacktests/ohlc-dt');
+  const td = join(ROOT, 'mybacktests/ohlc');
+  if (__storeCovers(dt, SYMBOL, TIMEFRAME, FROM_MONTH, TO_MONTH)) return dt;
+  if (__storeCovers(td, SYMBOL, TIMEFRAME, FROM_MONTH, TO_MONTH)) return td;
+  if (!QUIET) console.log('DATA: neither ohlc-dt nor ohlc covers ' + SYMBOL + ' ' + TIMEFRAME + ' '
+    + (FROM_MONTH || '?') + '..' + (TO_MONTH || '?') + ' — using ohlc; expect missing months');
+  return td;
+}
+const __dataDirArg = getArg('data-dir', null);
+// A relative --data-dir resolves against ROOT, like --runs-dir does, so it means the
+// same thing from any CWD.
+const DATA_DIR = __dataDirArg !== null
+  ? (isAbsolute(__dataDirArg) ? __dataDirArg : join(ROOT, __dataDirArg))
+  : (__candlesCfg.file !== undefined ? __dataPath(__candlesCfg.file) : __pickParquetStore());
+if (!QUIET) console.log('DATA: ' + DATA_DIR + ' | ' + SYMBOL + ' ' + TIMEFRAME + ' | ' + (FROM_MONTH || '?') + '..' + (TO_MONTH || '?'));
+const FILL_TIMEFRAME = __fillTimeframe;
+const FILL_DIR = getArg('fill-dir', __candlesCfg.fillFile !== undefined ? __dataPath(__candlesCfg.fillFile) : DATA_DIR);
+const LOAD_CANDLES = ADAPTER === 'parquet' ? fetchCandlesFromParquet : fetchCandlesFromCsv;
+
+// fill_timeframe must subdivide the primary resolution — the same check the
+// interpreter makes, made here before any data is read.
+const MAIN_BAR_SECONDS = parseTimeframeToSeconds(TIMEFRAME);
+const FILL_BAR_SECONDS = FILL_TIMEFRAME ? parseTimeframeToSeconds(FILL_TIMEFRAME) : MAIN_BAR_SECONDS;
+if (FILL_TIMEFRAME && (FILL_BAR_SECONDS >= MAIN_BAR_SECONDS || MAIN_BAR_SECONDS % FILL_BAR_SECONDS !== 0)) {
+  throw new Error('broker fill_timeframe "' + FILL_TIMEFRAME + '" must be finer than and evenly divide the primary timeframe "' + TIMEFRAME + '"');
+}`;
+
 const HELPERS_TEMPLATE = `// ── Helpers ─────────────────────────────────────────────────────────────────
 function monthToUnix(ym) {
   const [y, m] = ym.split('-');
   return Math.floor(new Date(\`\${y}-\${m}-01T00:00:00Z\`).getTime() / 1000);
+}
+// --to is inclusive: --to 2026-07 covers all of July (up to 2026-08-01 00:00 UTC)
+function monthToEndUnix(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  const next = m === 12 ? \`\${y + 1}-01\` : \`\${y}-\${String(m + 1).padStart(2, '0')}\`;
+  return monthToUnix(next);
 }`;
 
 const JOURNAL_TEMPLATE = `// ── Journal ─────────────────────────────────────────────────────────────────
@@ -930,67 +1921,77 @@ function emitJournal(msg, data) {
 }`;
 
 const DATA_LOAD_TEMPLATE = `  // ── Data Loading ──────────────────────────────────────────────────────
-  const fromTime = FROM_MONTH ? monthToUnix(FROM_MONTH) : 0;
-  const toTime = TO_MONTH ? monthToUnix(TO_MONTH) : Math.floor(Date.now() / 1000);
-
-  const series = await __LOADER__({
-    filePath: DATA_DIR, symbol: SYMBOL, timeframe: TIMEFRAME, from: fromTime, to: toTime,
-  });
-  const candles = series.candles;
-
-  if (candles.length === 0) {
-    console.error('No candles loaded');
-    process.exit(1);
-  }`;
-
-const DATA_LOAD_INTRABAR_TEMPLATE = `  // ── Data Loading (dual-timeframe: __TF__ main + __FILL_TF__ fills) ────
-  const fromTime = FROM_MONTH ? monthToUnix(FROM_MONTH) : 0;
-  const toTime = TO_MONTH ? monthToUnix(TO_MONTH) : Math.floor(Date.now() / 1000);
-
-  // Load fill-timeframe candles (used for both aggregation and intrabar fills)
-  const fillSeries = await __LOADER__({
-    filePath: DATA_DIR, symbol: SYMBOL, timeframe: '__FILL_TF__', from: fromTime, to: toTime,
-  });
-  const fillCandles = fillSeries.candles;
-
-  if (fillCandles.length === 0) {
-    console.error('No candles loaded');
+  const __monthRe = /^\\d{4}-(0[1-9]|1[0-2])$/;
+  const __windowProblems = [];
+  if (!FROM_MONTH) __windowProblems.push('--from is missing');
+  else if (!__monthRe.test(FROM_MONTH)) __windowProblems.push('--from must be YYYY-MM (got ' + FROM_MONTH + ')');
+  if (!TO_MONTH) __windowProblems.push('--to is missing');
+  else if (!__monthRe.test(TO_MONTH)) __windowProblems.push('--to must be YYYY-MM (got ' + TO_MONTH + ')');
+  if (__windowProblems.length > 0) {
+    console.error('ERROR: bad backtest window: ' + __windowProblems.join('; '));
+    console.error('  usage: node <port>.mjs --from 2025-01 --to 2026-07   (--to is inclusive: covers all of that month)');
+    console.error('  Ports never invent a window: no default start month and no "up to now" end.');
     process.exit(1);
   }
+  const fromTime = monthToUnix(FROM_MONTH);
+  const toTime = monthToEndUnix(TO_MONTH);
+  // getIntrabars stays null unless broker() declared a fill_timeframe: the loop
+  // then hands SimEngine the sub-bars that touched this bar, for intrabar fills.
+  let getIntrabars = null;
+  let candles;
 
-  // Aggregate fill bars into main-timeframe bars
-  const TF_SECONDS = { '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '4h': 14400 };
-  const MAIN_BAR_SECONDS = TF_SECONDS[TIMEFRAME] || 300;
-  const FILL_BAR_SECONDS = TF_SECONDS['__FILL_TF__'] || 60;
-  const candles = [];
-  let aggBar = null;
-  for (const bar of fillCandles) {
-    const barStart = Math.floor(bar.time / MAIN_BAR_SECONDS) * MAIN_BAR_SECONDS;
-    if (!aggBar || aggBar.time !== barStart) {
-      if (aggBar) candles.push(aggBar);
-      aggBar = { time: barStart, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume };
-    } else {
-      aggBar.high = Math.max(aggBar.high, bar.high);
-      aggBar.low = Math.min(aggBar.low, bar.low);
-      aggBar.close = bar.close;
-      aggBar.volume += bar.volume;
-    }
-  }
-  if (aggBar) candles.push(aggBar);
+  if (FILL_TIMEFRAME) {
+    // ── Dual-timeframe (broker fill_timeframe): fill bars aggregated up ──
+    const fillSeries = await LOAD_CANDLES({
+      filePath: FILL_DIR, symbol: SYMBOL, timeframe: FILL_TIMEFRAME, from: fromTime, to: toTime,
+    });
+    const fillCandles = fillSeries.candles;
 
-  // Intrabar mapping: for each main bar, find the fill bars within its time range
-  let fillPtr = 0;
-  function getIntrabars(mainBar) {
-    const start = mainBar.time;
-    const end = start + MAIN_BAR_SECONDS;
-    while (fillPtr < fillCandles.length && fillCandles[fillPtr].time < start) fillPtr++;
-    const subs = [];
-    let j = fillPtr;
-    while (j < fillCandles.length && fillCandles[j].time < end) {
-      subs.push(fillCandles[j]);
-      j++;
+    if (fillCandles.length === 0) {
+      console.error('No candles loaded');
+      process.exit(1);
     }
-    return subs.length > 0 ? subs : undefined;
+
+    candles = [];
+    let aggBar = null;
+    for (const bar of fillCandles) {
+      const barStart = Math.floor(bar.time / MAIN_BAR_SECONDS) * MAIN_BAR_SECONDS;
+      if (!aggBar || aggBar.time !== barStart) {
+        if (aggBar) candles.push(aggBar);
+        aggBar = { time: barStart, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume };
+      } else {
+        aggBar.high = Math.max(aggBar.high, bar.high);
+        aggBar.low = Math.min(aggBar.low, bar.low);
+        aggBar.close = bar.close;
+        aggBar.volume += bar.volume;
+      }
+    }
+    if (aggBar) candles.push(aggBar);
+
+    // Intrabar mapping: for each main bar, find the fill bars within its time range
+    let fillPtr = 0;
+    getIntrabars = function (mainBar) {
+      const start = mainBar.time;
+      const end = start + MAIN_BAR_SECONDS;
+      while (fillPtr < fillCandles.length && fillCandles[fillPtr].time < start) fillPtr++;
+      const subs = [];
+      let j = fillPtr;
+      while (j < fillCandles.length && fillCandles[j].time < end) {
+        subs.push(fillCandles[j]);
+        j++;
+      }
+      return subs.length > 0 ? subs : undefined;
+    };
+  } else {
+    const series = await LOAD_CANDLES({
+      filePath: DATA_DIR, symbol: SYMBOL, timeframe: TIMEFRAME, from: fromTime, to: toTime,
+    });
+    candles = series.candles;
+
+    if (candles.length === 0) {
+      console.error('No candles loaded');
+      process.exit(1);
+    }
   }`;
 
 const OUTPUT_TEMPLATE = `  // ── Output ──────────────────────────────────────────────────────────────
@@ -1014,17 +2015,33 @@ const OUTPUT_TEMPLATE = `  // ── Output ────────────
   for (const line of report.lines) console.log(line);`;
 
 const JSONL_TEMPLATE = `  // ── JSONL Output ────────────────────────────────────────────────────────
-  // run.manifest — source strategy identity (path + broker config + inputs) for report linking
+  // run.manifest — source strategy identity (path + broker config + inputs) for report linking.
+  // The broker block is read off the live engine config, so it reports what the run
+  // actually simulated, including whatever the platform defaulted.
   const __manifestInputs__ = {};
   for (const inp of __INPUTS_META__) { try { __manifestInputs__[inp.name] = eval(inp.name); } catch {} }
+  const __engineCfg = simBroker.config;
+  const __brokerManifest = {
+    spread: __engineCfg.spread,
+    perLotFee: __engineCfg.executionOverrides ? (__engineCfg.executionOverrides.per_lot_fee ?? null) : null,
+    capital: __engineCfg.initialCapital,
+    fillTimeframe: FILL_TIMEFRAME,
+    candlePrice: __engineCfg.candlePrice,
+    swapLong: __engineCfg.swapLong,
+    swapShort: __engineCfg.swapShort,
+  };
   logger.emit('run.manifest', 'INFO', 'engine', {
     strategyFile: SOURCE_STRATEGY,
     portFile: PORT_FILE,
     scriptName: STRATEGY_NAME,
     symbol: SYMBOL,
     timeframe: TIMEFRAME,
-    broker: __BROKER_MANIFEST__,
+    adapter: ADAPTER,
+    dataDir: DATA_DIR,
+    window: { from: FROM_MONTH, to: TO_MONTH },
+    broker: __brokerManifest,
     inputs: __manifestInputs__,
+    __SECONDARY_FEEDS__
   });
   // run.report — shared buildReport() from @quantscript/sim-broker
   logger.emit('run.report', 'INFO', 'engine', {
@@ -1044,39 +2061,45 @@ console.log(`qs2mjs: Converting ${inputPath}...`);
 const source = readFileSync(inputPath, 'utf8');
 const parsed = parseQs(source);
 
-console.log(`  Script: ${parsed.scriptName}`);
-console.log(`  Symbol: ${parsed.candles.symbol} ${parsed.candles.resolution_type}`);
-console.log(`  Broker: spread=${parsed.broker.spread}, fee=${parsed.broker.per_lot_fee}, capital=${parsed.broker.initial_capital}${parsed.broker.fill_timeframe ? ', fillTf=' + parsed.broker.fill_timeframe : ''}`);
+const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
+console.log(`  Script:    ${parsed.scriptName}`);
+console.log(`  mode():    ${oneLine(parsed.decls.mode.statement)}`);
+console.log(`  broker():  ${oneLine(parsed.decls.broker.statement)}`);
+console.log(`  candles(): ${oneLine(parsed.decls.candles.statement)}`);
+for (const feed of parsed.feeds) {
+  const shown = `${feed.symbol}${feed.inferred.symbol ? ' (from filename)' : ''} ${feed.resolution}${feed.inferred.resolution ? ' (from filename)' : ''}`;
+  console.log(`  Feed: ${feed.varName} = ${shown} (${feed.adapter}:${feed.file}) → ${feed.fields.map(f => f.name).join(', ')}`);
+}
 console.log(`  Top-level: ${parsed.topLevel.split('\n').filter(l => l.trim()).length} non-blank lines`);
 
 const mjs = generateMjs(parsed, runsDir);
 
 // Determine output path
 const resolvedOutput = outputPath || inputPath.replace(extname(inputPath), '.mjs');
-
-// The generated port imports @quantscript/* as bare specifiers, so it must sit
-// inside a project tree that resolves those packages (nearest package.json
-// ancestor of the input). A port written outside the repo fails at run time
-// with ERR_MODULE_NOT_FOUND — reject that here instead.
-function findProjectRoot(start) {
-  let d = resolve(start);
-  for (;;) {
-    if (existsSync(join(d, 'package.json'))) return d;
-    const parent = dirname(d);
-    if (parent === d) return null;
-    d = parent;
+// A strategy that declares a name the harness already owns (TIMEFRAME, ADAPTER,
+// DATA_DIR, ta, chart, trade, strategy, main, ...) is a duplicate declaration —
+// a SyntaxError. Until now it only surfaced when someone ran the port, inside
+// ~1200 lines of generated scaffolding they never wrote. Check the assembled
+// text here so conversion is the failure point instead.
+const tmpCheck = `${resolvedOutput}.qsto-check.mjs`;
+writeFileSync(tmpCheck, mjs);
+try {
+  execFileSync(process.execPath, ['--check', tmpCheck], { stdio: ['ignore', 'ignore', 'pipe'] });
+} catch (e) {
+  const stderr = String(e.stderr || e.message);
+  console.error('ERROR: the generated port is not valid JavaScript — conversion stopped.');
+  console.error(stderr.trim().split('\n').slice(0, 8).map(l => '  ' + l).join('\n'));
+  // assertNoNameCollisions proves the collisions it can; this names the ones that
+  // only V8 can see (a handler body sharing the for-block, for instance).
+  const dup = stderr.match(/Identifier '([A-Za-z_$][\w$]*)' has already been declared/);
+  if (dup && harnessOwnedNames.has(dup[1])) {
+    console.error(`  '${dup[1]}' is a name the generated port owns — rename that declaration in the .qs.`);
   }
+  console.error(`  The generated text is kept for inspection at: ${tmpCheck}`);
+  process.exit(1);
 }
-const projectRoot = findProjectRoot(dirname(inputPath));
-if (projectRoot) {
-  const rel = relative(projectRoot, resolve(resolvedOutput));
-  if (rel.startsWith('..') || (rel !== '' && /^[A-Za-z]:/.test(rel))) {
-    console.error(`ERROR: --output ${resolvedOutput} is outside the project root (${projectRoot}).`);
-    console.error('The generated port imports @quantscript/* packages and would fail to resolve them from there.');
-    process.exit(1);
-  }
-}
-
 writeFileSync(resolvedOutput, mjs);
+// Only the failure path leaves the scratch file behind.
+try { rmSync(tmpCheck); } catch {}
 console.log(`  Output: ${resolvedOutput} (${mjs.split('\n').length} lines)`);
 console.log(`qs2mjs: Done.`);

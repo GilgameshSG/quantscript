@@ -26,11 +26,11 @@
     "dev": "tsx src/cli/index.ts"
   },
   "dependencies": {
-    "@quantscript/analytics": "*",
-    "@quantscript/data": "*",
-    "@quantscript/journal": "*",
-    "@quantscript/sim-broker": "*",
-    "@quantscript/ta": "*",
+    "@quantscript/analytics": "^0.2.0",
+    "@quantscript/data": "^0.2.0",
+    "@quantscript/journal": "^0.2.0",
+    "@quantscript/sim-broker": "^0.2.0",
+    "@quantscript/ta": "^0.2.0",
     "chevrotain": "^13.2.0"
   },
   "devDependencies": {
