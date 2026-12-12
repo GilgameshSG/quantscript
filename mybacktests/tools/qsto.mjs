@@ -6,7 +6,10 @@
 // using SimBroker (the same trading facade the CLI interpreter uses).
 //
 // The .qs body passes through almost unchanged. Only the QS-native builtin
-// declarations (mode/broker/candles/ticks) are stripped. Everything else —
+// declarations (mode/broker/candles/ticks) are stripped. The onCandle parameter
+// may be named anything ((candle), (c), ...): the generated loop binds the bar
+// to `candle` and aliases the handler's own parameter name to it per iteration.
+// Everything else —
 // ta.*, trade.*, strategy.* (introspection + per-bar properties), const/let,
 // functions, console.log — passes through as-is.
 //
@@ -145,10 +148,14 @@ function findLookbackUsage(src) {
   }
 
   // Candle/frame columns are numbers; direct lookback or saved aliases count.
-  for (const m of src.matchAll(/\b(?:candle|frame)\.\w+\s*\[/g)) {
+  // The onCandle parameter is a candle whatever it is named, so (c) => joins
+  // candle as a base too — c.close[1] is the same unsupported lookback.
+  const candleParam = src.match(/\bevent\.onCandle\s*\(\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/)?.[1];
+  const colBase = '(?:candle|frame' + (candleParam && candleParam !== 'candle' ? '|' + candleParam : '') + ')';
+  for (const m of src.matchAll(new RegExp('\\b' + colBase + '\\.\\w+\\s*\\[', 'g'))) {
     examples.add(snippet(m[0]) + '…]');
   }
-  for (const m of src.matchAll(/(?:^|[;\n{}])\s*(?:let\s+|const\s+|var\s+)?(\w+)\s*=\s*(?:candle|frame)\.\w+\s*(?=[;\n,}])/g)) {
+  for (const m of src.matchAll(new RegExp('(?:^|[;\\n{}])\\s*(?:let\\s+|const\\s+|var\\s+)?(\\w+)\\s*=\\s*' + colBase + '\\.\\w+\\s*(?=[;\\n,}])', 'g'))) {
     numVars.add(m[1]);
   }
 
@@ -428,13 +435,26 @@ function parseQs(source) {
   result.topLevel = topLevel;
 
   // ── Main loop body ─────────────────────────────────────────────────────
-  const loopBodyMatch = loopAndBeyond.match(/event\.onCandle\s*\(\s*\(\s*candle\s*\)\s*=>\s*\{([\s\S]*)\}\s*\)\s*;?\s*$/);
-  if (loopBodyMatch) {
-    result.loopBody = loopBodyMatch[1];
-  } else {
+  // The handler must take a single named parameter; any valid identifier is
+  // accepted and aliased to the loop's `candle` binding per iteration.
+  const loopBodyMatch = loopAndBeyond.match(/event\.onCandle\s*\(\s*\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*\{([\s\S]*)\}\s*\)\s*;?\s*$/);
+  if (!loopBodyMatch) {
     console.error('ERROR: Could not extract event.onCandle body');
+    console.error('The handler must take a single named parameter, e.g. event.onCandle((candle) => { ... }) or event.onCandle((c) => { ... }).');
     process.exit(1);
   }
+  const paramName = loopBodyMatch[1];
+  // The generated per-bar statements (setBarTime / beginBar / syncStrategyProps)
+  // and the loop header read these names in the same block, so a parameter
+  // alias with one of these names would TDZ-break or shadow the loop itself.
+  const PORT_LOOP_NAMES = new Set(['candles', 'i', 'logger', 'simBroker', 'getIntrabars', 'syncStrategyProps']);
+  if (PORT_LOOP_NAMES.has(paramName)) {
+    console.error(`ERROR: the onCandle parameter is named \`${paramName}\`, which the generated bar loop owns`);
+    console.error('Rename the parameter (e.g. "c" or "candle") in the .qs and re-convert.');
+    process.exit(1);
+  }
+  result.candleParam = paramName;
+  result.loopBody = loopBodyMatch[2];
 
   return result;
 }
@@ -819,6 +839,12 @@ function generateMjs(parsed, runsDir) {
   }
   if (parsed.usesStrategy) {
     parts.push(`    syncStrategyProps(candle);`);
+  }
+  // The interpreter binds the bar to the handler's parameter name only. `let`
+  // (not const/var): reassignable like a param, and fresh per iteration so a
+  // closure created in the body captures this bar, not the last one.
+  if (parsed.candleParam && parsed.candleParam !== 'candle') {
+    parts.push(`    let ${parsed.candleParam} = candle;`);
   }
   parts.push(``);
 
