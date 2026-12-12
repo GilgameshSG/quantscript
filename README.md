@@ -93,7 +93,10 @@ event.onCandle((candle) => {
 The repo ships a working strategy at `mybacktests/qs/simple-example.qs` — XAUUSD
 15m EMA crossover with `initial_capital: 10000`, 0.02-lot positions, 0.50
 spread, and a -30 pt/day swap charge on both sides. OHLC data lives in
-`mybacktests/ohlc/` as monthly `XAUUSD_15m_YYYY-MM.parquet` chunks.
+`mybacktests/ohlc/` as monthly `XAUUSD_15m_YYYY-MM.parquet` chunks. Other
+symbols or months can be added by converting monthly CSVs with
+`mybacktests/tools/csv-to-parquet.mjs` (see `.agents/skills/backtest/SKILL.md`
+— "Bringing in more OHLC data").
 
 There are two equivalent ways to backtest it. Both produce the same ASCII
 report and write a JSONL journal into `mybacktests/qs/runs/` — the journal is
@@ -105,9 +108,11 @@ The `quantscript` CLI (from `@quantscript/lang`) executes the `.qs` file as-is.
 Data paths, symbol, timeframe, and the date window are passed as flags — the
 `.qs` file is never edited for scheduling.
 
-The window is given as **integer Unix seconds** (UTC); `--to` is the exclusive
-midnight of the day after the last day you want. The full dataset window is
-2020-05-01 → 2026-08-01:
+The window is given as **integer Unix seconds** (UTC) and is **inclusive on
+both ends** — a bar is kept when `from <= time <= to`, so `--to` is the exact
+cutoff second and a bar opening at that instant is kept. The bundled data runs
+from 2020-05-01 to the last bar of July 2026; `--to 1785542400` (2026-08-01
+00:00 UTC) is the inclusive bound that covers it:
 
 ```powershell
 # Compute the timestamps (or just use the literals below):
@@ -119,6 +124,7 @@ node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
   --symbol XAUUSD --timeframe 15m `
   --from 1588291200 --to 1785542400 `
   --snapshot-freq daily `
+  --jsonl-trades `
   --journal-dir mybacktests/qs/runs `
   --journal-name simple-example_a3f71c.jsonl `
   --quiet --summary-json > $null
@@ -134,6 +140,7 @@ node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
 | `--symbol` / `--timeframe` | Select the data file prefix / segment (overrides the script declaration) |
 | `--from` / `--to` | Window as **integer Unix seconds** — `YYYY-MM-DD` strings are rejected with an error |
 | `--snapshot-freq` | `daily` (default) or `monthly` account snapshots |
+| `--jsonl-trades` | Journal detail tier (default: summary only) — includes trade/order/position events, which `parse-results.mjs` needs for monthly trade counts (`--jsonl-full` = all events) |
 | `--journal-dir` / `--journal-name` | JSONL journal output (default dir: `.qs/runs`) |
 
 stdout is discarded — the journal is the single source of truth (see
@@ -158,8 +165,8 @@ seconds — and prints the full report to the console:
 
 ```powershell
 node mybacktests/qs/simple-example.mjs `
-  --jsonl --runs-dir mybacktests/qs/runs `
-  --from 2020-05 --to 2026-08
+  --jsonl --jsonl-trades --runs-dir mybacktests/qs/runs `
+  --from 2020-05 --to 2026-07
 ```
 
 ```
@@ -173,9 +180,9 @@ Total Swap: -1412.40 (negative = charged, positive = credited)
 
 | Flag | Purpose |
 |---|---|
-| `--jsonl` | Write the JSONL journal (omit for console-only output) |
+| `--jsonl` | Write the JSONL journal (omit for console-only output); `--jsonl-trades` adds the trade/order/position events `parse-results.mjs` needs |
 | `--runs-dir <dir>` | Journal output dir (default `mybacktests/qs/runs`) |
-| `--from` / `--to` | Window as `YYYY-MM` (e.g. `--from 2020-05 --to 2026-08`) |
+| `--from` / `--to` | Window as `YYYY-MM` — `--to` covers the whole named month (e.g. `--from 2020-05 --to 2026-07` runs through all of July) |
 | `--data-dir <dir>` | OHLC data dir (default `mybacktests/ohlc`) |
 | `--symbol` / `--timeframe` | Override the strategy symbol / timeframe |
 | `--lotsize <n>` | Override the "Position Lots" input (default 0.02) |

@@ -66,13 +66,15 @@ Both pipelines are **inclusive on both ends**: a bar is kept when
 - CLI interpreter: `--to` is the exact cutoff second and IS included.
   `--to 1782864000` (2026-07-01 00:00) includes that one July bar; use
   `--to 1782863999` to stop at the last June bar.
-- `.mjs` port: `--to YYYY-MM` becomes the FIRST second of that month, so
-  `--to 2026-07` means all of June PLUS the single 2026-07-01 00:00 bar.
+- `.mjs` port: `--to YYYY-MM` covers the ENTIRE named month — the end bound is
+  the first second of the NEXT month (inclusive), so `--to 2026-07` covers all
+  of July (end bound 2026-08-01 00:00 UTC, the same bound as CLI
+  `--to 1785542400`).
 
 - CLI interpreter: integer Unix seconds UTC:
-  `node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-07-01T00:00:00Z')/1000)"`
-  → `1588291200 1782864000`
-- `.mjs` port: `--from 2020-05 --to 2026-07` (YYYY-MM strings).
+  `node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-08-01T00:00:00Z')/1000)"`
+  → `1588291200 1785542400`
+- `.mjs` port: `--from 2020-05 --to 2026-07` (YYYY-MM strings) — the same window.
 
 ## Step 2 — CLI interpreter (Option A)
 
@@ -83,8 +85,9 @@ repo root:
 node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
   --file mybacktests/ohlc --fill-file mybacktests/ohlc `
   --symbol XAUUSD --timeframe 15m `
-  --from 1588291200 --to 1782864000 `
+  --from 1588291200 --to 1785542400 `
   --snapshot-freq daily `
+  --jsonl-trades `
   --journal-dir mybacktests/qs/runs `
   --journal-name simple-example_a3f71c.jsonl `
   --quiet --summary-json > $null
@@ -98,8 +101,9 @@ node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
 | `run1` | Backtest command — `run` is live mode only |
 | `--file` / `--fill-file <dir>` | OHLC data dir; auto-discovers `{SYMBOL}_{TF}_{YYYY-MM}.parquet` |
 | `--symbol` / `--timeframe` | Select data prefix/segment (overrides script declaration) |
-| `--from` / `--to` | Window as **integer Unix seconds** — `YYYY-MM-DD` strings fail silently |
+| `--from` / `--to` | Window as **integer Unix seconds** — `YYYY-MM-DD` strings are rejected with an error |
 | `--snapshot-freq` | `daily` (default) or `monthly` account snapshots |
+| `--jsonl-trades` | Journal detail tier (default: summary only) — includes trade/order/position events, which `parse-results.mjs` needs for monthly trade counts & Trade Fill Analysis (`--jsonl-full` = all events) |
 | `--journal-dir` / `--journal-name` | Journal output (default dir: `.qs/runs`) |
 
 stdout is discarded (`> $null`) — the journal is the source of truth.
@@ -124,7 +128,7 @@ Usage: `node mybacktests/tools/qsto.mjs <input.qs> [--output <out.mjs>]
 
 ```powershell
 node mybacktests/qs/simple-example.mjs `
-  --jsonl --runs-dir mybacktests/qs/runs `
+  --jsonl --jsonl-trades --runs-dir mybacktests/qs/runs `
   --from 2020-05 --to 2026-07
 ```
 
@@ -136,8 +140,9 @@ the shell CWD; absolute paths are used as-is.
 | Flag | Purpose |
 |---|---|
 | `--jsonl` | Write the JSONL journal (omit for console-only output) |
+| `--jsonl-trades` | Journal detail tier (default: summary only) — adds trade/order/position events, same as the CLI flag (`--jsonl-full` = all events) |
 | `--runs-dir <dir>` | Journal dir (default `mybacktests/qs/runs`) |
-| `--from` / `--to` | Window as `YYYY-MM` (`--to` includes the first bar of the given month) |
+| `--from` / `--to` | Window as `YYYY-MM` (`--to` covers the whole named month) |
 | `--data-dir <dir>` | OHLC data dir (default `mybacktests/ohlc`) |
 | `--symbol` / `--timeframe` | Override strategy symbol / timeframe |
 | `--lotsize <n>` etc. | Override strategy `input.*` defaults |
@@ -159,11 +164,57 @@ Equity, Net P&L, Open P&L, Max DD%, Pos Size, Notional), the full run report
 box, and analysis. Also accepts `--prefix <name>` and no-args (latest journal
 in `mybacktests/qs/runs/`). An explicit journal path wins over `--runs-dir`.
 
+The journal's default tier is summary-only (no `trade.filled` events), so
+per-month trade counts and Trade Fill Analysis come out empty unless the run
+passed `--jsonl-trades`.
+
 **Always include the monthly equity & stats table in reports** (Month, Net
 P&L, PF, WR%, Max DD%, Trades), aggregated from the daily `account.snapshot`
 events — even a single-month run gets a one-row table. **Max Drawdown
 (mark-to-market) is a primary optimization target**: a variant with +20% P&L
 but double Max DD is not an improvement; report P&L/Max DD ratios.
+
+## Bringing in more OHLC data
+
+`mybacktests/ohlc/` ships only `XAUUSD_15m` (2020-05 onward). Any other
+symbol/timeframe/month is added as monthly CSV and converted in place:
+
+1. Write one CSV per calendar month named `{SYMBOL}_{TF}_{YYYY-MM}.csv` — the
+   filename is the loader contract:
+
+   ```csv
+   # symbol: XAUUSD
+   # timeframe: 5m
+   # source: <where the bars came from>
+   timestamp,open,high,low,close,volume
+   1735689600,2624.10,2625.30,2623.80,2624.90,0
+   ```
+
+   `timestamp` is the bar open in **Unix seconds** (UTC); `#` metadata lines
+   are optional and preserved in the parquet footer; `volume` may be 0.
+
+2. Convert (writes `{SYMBOL}_{TF}_{YYYY-MM}.parquet` alongside each CSV):
+
+   ```powershell
+   node mybacktests/tools/csv-to-parquet.mjs mybacktests/ohlc
+   ```
+
+   `--dry-run` previews; `--remove-csv` deletes the CSVs after conversion.
+
+Bars can come from any source matching that layout. One source that needs no
+API key is the DemoTrader candle host `https://candles.demotrader.net`:
+
+- `/ohlc?symbol=XAUUSD&timeframe=5m&from=<sec>&to=<sec>&limit=5000` — confirmed
+  bars in `values[]`, `t` in **Unix seconds**; `limit` caps at 5000. Long
+  windows are span-limited: page backward (shift `to` to just before the
+  previous page's window start) until wall-clock coverage is complete —
+  weekend/session gaps consume slots without producing bars, so terminate on
+  coverage, never on row count.
+- `/ohlc-legacy?symbol=XAUUSD&resolution=5m&from=<sec>&to=<sec>` — `data[]`,
+  `t` in **milliseconds**. Ranges over the server bar cap return the TAIL of
+  the range (walk backward with `to = earliest - 1`), and an empty `data`
+  carrying rescodes `BARS_INCOMPLETE_TRY_AGAIN_LATER` means "warming, retry" —
+  not "no data".
 
 ## Key journal fields
 
