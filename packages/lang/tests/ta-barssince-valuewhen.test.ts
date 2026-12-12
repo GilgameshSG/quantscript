@@ -1,6 +1,6 @@
-// ── ta.barssince / ta.valuewhen over lazy series expressions ─────────────────
+// ── ta.barssince / ta.valuewhen / ta.cum over lazy series expressions ───────
 // Regression (QS-027): a condition like `close > open` yields a virtual series
-// with `length: Infinity`, and scanning it hung the interpreter forever.
+// with `length: Infinity`, and scans bounded by that length hung forever.
 
 import { describe, it, expect } from 'vitest';
 import { QuantScriptInterpreter } from '../src/interpreter.ts';
@@ -57,7 +57,7 @@ function plotValues(interpreter: QuantScriptInterpreter, title: string): number[
   return plot!.values.map(v => (v === null || v === undefined ? NaN : v));
 }
 
-describe('ta.barssince / ta.valuewhen with series-expression conditions', () => {
+describe('ta.barssince / ta.valuewhen / ta.cum with series-expression conditions', () => {
   it('barssince terminates and counts bars since the lazy condition was true', async () => {
     const interpreter = await runScript(`
       event.onCandle((candle) => {
@@ -113,5 +113,28 @@ describe('ta.barssince / ta.valuewhen with series-expression conditions', () => 
     expect(vw2[5]).toBe(103);
     // occurrence 0 must behave exactly like occurrence 1.
     expect(vw0).toEqual(vw1);
+  });
+
+  it('cum terminates over a lazy condition series and sums real volume', async () => {
+    const interpreter = await runScript(`
+      event.onCandle((candle) => {
+        chart.plot(ta.cum(candle.close > candle.open), "CUM_TRUE");
+        chart.plot(ta.cum(candle.volume), "CUM_VOL");
+      });
+    `);
+
+    // True when i % 3 === 2, so the running count is 0,0,1,1,1,2,2,2,3,3.
+    const cumTrue = plotValues(interpreter, 'CUM_TRUE');
+    expect(cumTrue.slice(0, 10)).toEqual([0, 0, 1, 1, 1, 2, 2, 2, 3, 3]);
+
+    // Real series path must keep summing every bar: volume = 1000 + i * 10.
+    const cumVol = plotValues(interpreter, 'CUM_VOL');
+    const expected: number[] = [];
+    let sum = 0;
+    for (let i = 0; i < 10; i++) {
+      sum += 1000 + i * 10;
+      expected.push(sum);
+    }
+    expect(cumVol).toEqual(expected);
   });
 });

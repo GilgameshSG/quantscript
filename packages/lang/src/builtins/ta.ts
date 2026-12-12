@@ -2081,12 +2081,15 @@ export function getTaBuiltins(): BuiltinDef[] {
       return qsNumber(NaN);
     }, ['condition', 'source', 'occurrence']),
 
-    fn('cum', (args) => {
+    fn('cum', (args, ctx) => {
       const src = args[0];
       const series = getSeries(src);
       if (!series) return src ?? qsNull();
+      // Same lazy-series hazard as barssince: length is Infinity for expression
+      // series, so start from the real bars instead (Infinity-- never terminates).
+      const bound = Math.min(series.length, ctx.frameIndex + 1);
       let sum = 0;
-      for (let i = series.length - 1; i >= 0; i--) {
+      for (let i = bound - 1; i >= 0; i--) {
         const v = series.get(i);
         if (v && !isNull(v)) sum += toNumber(v);
       }
