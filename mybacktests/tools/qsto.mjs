@@ -573,6 +573,139 @@ function functionScopes(masked) {
   return scopes;
 }
 
+/** What kind of block does the `{` at `braceIdx` open? */
+function blockKind(masked, braceIdx) {
+  if (isFunctionBrace(masked, braceIdx)) return 'function';
+  let j = braceIdx - 1;
+  while (j >= 0 && /\s/.test(masked[j])) j--;
+  if (j >= 0 && masked[j] === ')') {
+    let depth = 1, k = j - 1;
+    while (k >= 0 && depth > 0) {
+      if (masked[k] === ')') depth++;
+      else if (masked[k] === '(') depth--;
+      k--;
+    }
+    let p = k;
+    while (p >= 0 && /\s/.test(masked[p])) p--;
+    let word = '';
+    while (p >= 0 && /[\w$]/.test(masked[p])) { word = masked[p] + word; p--; }
+    if (['if', 'for', 'while', 'switch', 'catch'].includes(word)) return 'conditional';
+    return 'plain';
+  }
+  let p = j, word = '';
+  while (p >= 0 && /[\w$]/.test(masked[p])) { word = masked[p] + word; p--; }
+  if (word === 'else' || word === 'do') return 'conditional';
+  return 'plain';
+}
+
+/** End index (exclusive) of the brace-less statement starting at `start`. */
+function statementEnd(masked, start) {
+  let depth = 0;
+  for (let i = start; i < masked.length; i++) {
+    const ch = masked[i];
+    if (ch === '(' || ch === '[' || ch === '{') { depth++; continue; }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) return i;
+      depth--;
+      continue;
+    }
+    if (ch === ';' && depth === 0) return i + 1;
+  }
+  return masked.length;
+}
+
+/**
+ * ta.* builtins with no cross-bar state: the result depends only on the current
+ * arguments, so calling one conditionally cannot diverge between pipelines.
+ */
+const STATELESS_TA = new Set(['nz']);
+
+/**
+ * True when a `?`, `&&` or `||` directly precedes `pos` within the same
+ * statement — the call sits on the conditional side of that operator.
+ */
+function conditionalOperatorBefore(masked, pos) {
+  let depth = 0;
+  for (let p = pos - 1; p >= 0; p--) {
+    const ch = masked[p];
+    if (ch === ')' || ch === ']' || ch === '}') { depth++; continue; }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      if (depth === 0) return false;
+      depth--;
+      continue;
+    }
+    if (depth !== 0) continue;
+    if (ch === ';') return false;
+    if (ch === '?') return true;
+    if ((ch === '&' || ch === '|') && masked[p - 1] === ch) return true;
+  }
+  return false;
+}
+
+/**
+ * Stateful ta.* call sites in the bar handler that may not execute on every bar.
+ *
+ * The interpreter replay-seeds an indicator the first time its call site runs
+ * (feeding bars 0..N through the instance) and catches up across skipped bars —
+ * see classBasedIndicator in packages/lang/src/builtins/ta.ts. The port's
+ * createStreamingTA only advances on the bars where the call actually runs, so a
+ * call inside an if/ternary/loop body, or after a conditional `return;`, yields
+ * silently different indicator values. Calls inside nested functions are left
+ * alone: proving when a helper runs needs its call sites, not its body.
+ *
+ * Returns [{ name, pos }] with positions in `masked`.
+ */
+function replayDivergentTaCalls(masked) {
+  const frames = [];
+  const ranges = [];
+  for (let i = 0; i < masked.length; i++) {
+    if (masked[i] === '{') frames.push({ open: i, kind: blockKind(masked, i) });
+    else if (masked[i] === '}') {
+      const f = frames.pop();
+      if (f) ranges.push({ from: f.open, to: i, kind: f.kind });
+    }
+  }
+
+  // Brace-less bodies: `if (cond) ta.ema(...);`, `else return;`, `while (x) y;`.
+  for (const m of masked.matchAll(/\b(if|for|while|else)\b/g)) {
+    const kw = m[1];
+    let p = m.index + kw.length;
+    while (p < masked.length && /\s/.test(masked[p])) p++;
+    if (kw === 'else') {
+      if (masked.startsWith('if', p)) continue; // `else if` body is the inner if's
+    } else {
+      if (masked[p] !== '(') continue;
+      const close = findClosingPair(masked, p);
+      if (close < 0) continue;
+      p = close + 1;
+      while (p < masked.length && /\s/.test(masked[p])) p++;
+    }
+    if (masked[p] === '{') continue; // braced bodies are in `ranges`
+    ranges.push({ from: p, to: statementEnd(masked, p), kind: 'conditional' });
+  }
+
+  const inKind = (pos, kind) => ranges.some(r => r.kind === kind && pos > r.from && pos < r.to);
+  const isFn = (pos) => inKind(pos, 'function');
+  const isConditional = (pos) => inKind(pos, 'conditional');
+
+  // A `return;` outside a nested function can skip the rest of the bar.
+  const earlyReturns = [...masked.matchAll(/\breturn\b/g)]
+    .map(m => m.index)
+    .filter(pos => !isFn(pos));
+
+  const out = [];
+  for (const m of masked.matchAll(/\bta\s*\.\s*([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const name = m[1];
+    if (STATELESS_TA.has(name)) continue;
+    const pos = m.index;
+    if (isFn(pos)) continue;
+    if (isConditional(pos) || conditionalOperatorBefore(masked, pos) || earlyReturns.some(r => r < pos)) {
+      out.push({ name, pos });
+    }
+  }
+  return out;
+}
+
 /** Split an object-literal body at top-level commas (nested brackets/strings ignored). */
 function splitTopLevelCommas(body) {
   const parts = [];
@@ -1268,6 +1401,24 @@ function transformLoopBody(body, bodyLineOffset = 1, candleParam = 'candle') {
     console.warn('  candle.isHistory on all the others. A gate like `if (!candle.isLive) return;` therefore');
     console.warn('  skips every bar — identically in the .qs. These predicates are live/forwardtest');
     console.warn('  constructs; the port reproduces them for parity, not to enable trading.');
+  }
+
+  // A stateful ta.* call that may not run on every bar silently diverges: the
+  // interpreter replays bars 0..N into the indicator when its call site first
+  // runs and catches up across skipped bars, while createStreamingTA only
+  // advances on the bars where the call executes. Warn on the mask so comments
+  // cannot trigger it, and skip calls inside nested functions (when a helper
+  // runs is decided by its call sites, not its body).
+  const divergentTa = replayDivergentTaCalls(masked);
+  if (divergentTa.length > 0) {
+    const names = [...new Set(divergentTa.map(c => c.name))].map(n => `ta.${n}`).join(', ');
+    const at = [...new Set(divergentTa.map(c => bodyLineOffset + masked.slice(0, c.pos).split('\n').length - 1))];
+    console.warn(`qs2mjs: WARNING — ${basename(inputPath)}:${at.length > 1 ? `lines ${at.join(', ')}` : `line ${at[0]}`} calls ${names} on bars the port may skip.`);
+    console.warn('  The interpreter replay-seeds a ta.* indicator from bar 0 the first time its call site');
+    console.warn('  runs and catches up across skipped bars; createStreamingTA only advances on bars where');
+    console.warn('  the call runs. A ta.* call inside an if/ternary/loop, or after a conditional `return;`,');
+    console.warn('  therefore prints different values in the .mjs port. For parity, call ta.* above the');
+    console.warn('  gate/branch so it runs on every bar.');
   }
 
   // ── console.journal → emitJournal (QS builtin → standalone helper) ─────
