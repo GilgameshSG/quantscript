@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { createStreamingTA } from '../src/streaming-ta.ts';
 import {
-  SMA, EMA, Stoch, VWMA, WillR, Fisher, SAR, Supertrend, MACD, KC,
+  SMA, EMA, Stoch, VWMA, WillR, Fisher, SAR, Supertrend, MACD, KC, Valuewhen,
 } from '../src/index.ts';
 
 const N = 30;
@@ -124,6 +124,18 @@ describe('createStreamingTA', () => {
     expect(ta.nz(undefined, 7)).toBe(7);
     expect(ta.nz(0, 7)).toBe(0);
     expect(ta.nz(4042.7, 0)).toBe(4042.7);
+  });
+
+  it('Valuewhen clamps occurrence below 1 to the most recent match (QS-027)', () => {
+    const latest = new Valuewhen(0);
+    expect(latest.update(true, 10)).toBe(10);
+    expect(latest.update(true, 20)).toBe(20);
+    expect(latest.update(false, 30)).toBe(20);
+
+    const second = new Valuewhen(2);
+    expect(second.update(true, 10)).toBe(NaN);
+    expect(second.update(true, 20)).toBe(10);
+    expect(second.update(false, 0)).toBe(10);
   });
 
   it('reset() clears all indicator and slot state', () => {

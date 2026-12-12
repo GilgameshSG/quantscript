@@ -2040,11 +2040,15 @@ export function getTaBuiltins(): BuiltinDef[] {
       });
     }, ['source', 'length']),
 
-    fn('barssince', (args) => {
+    fn('barssince', (args, ctx) => {
       const cond = args[0];
       const series = getSeries(cond);
       if (series) {
-        for (let i = 0; i < series.length; i++) {
+        // Lazy series (e.g. `close > open`) report length Infinity and keep
+        // emitting values past the start of data, so cap the scan at the bars
+        // that actually exist (current bar included) — otherwise it never ends.
+        const bound = Math.min(series.length, ctx.frameIndex + 1);
+        for (let i = 0; i < bound; i++) {
           const v = series.get(i);
           if (v && truthy(v)) return qsNumber(i);
         }
@@ -2054,15 +2058,17 @@ export function getTaBuiltins(): BuiltinDef[] {
       return qsNumber(NaN);
     }, ['condition']),
 
-    fn('valuewhen', (args) => {
+    fn('valuewhen', (args, ctx) => {
       const cond = args[0];
       const src = args[1];
       const occurrence = args[2] ? Math.max(1, Math.round(toNumber(args[2]))) : 1;
       const condSeries = getSeries(cond);
       const srcSeries = getSeries(src);
       if (!condSeries || !srcSeries) return qsNumber(NaN);
+      // Same lazy-series hazard as barssince: bound the scan to real bars.
+      const bound = Math.min(condSeries.length, srcSeries.length, ctx.frameIndex + 1);
       let count = 0;
-      for (let i = 0; i < condSeries.length; i++) {
+      for (let i = 0; i < bound; i++) {
         const cv = condSeries.get(i);
         if (cv && truthy(cv)) {
           count++;

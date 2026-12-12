@@ -579,7 +579,8 @@ export class Valuewhen {
     if (this.history.length < this.occurrence) return NaN;
     return this.history[this.occurrence - 1];
   }
-  constructor(occurrence = 1) { this.occurrence = occurrence; }
+  // Clamp like the interpreter: occurrence < 1 means "most recent".
+  constructor(occurrence = 1) { this.occurrence = Math.max(1, Math.round(occurrence)); }
   reset(): void { this.history = []; }
 }
 
