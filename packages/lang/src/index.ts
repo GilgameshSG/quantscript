@@ -296,6 +296,7 @@ export type {
   QSBrokerError,
   QSQuoteEntry,
   QSStateSnapshot,
+  QSDealsHead,
 } from './trading/canonical-types.ts';
 export { validateQSOrderRequest } from './trading/canonical-types.ts';
 export type {

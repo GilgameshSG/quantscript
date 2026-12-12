@@ -1512,15 +1512,21 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     },
   });
 
-  // trade.symbolInfo(symbol) → InstrumentInfo object
+  // trade.symbolInfo(symbol?) → InstrumentInfo object
+  // Symbol resolution matches order placement: explicit arg -> tradeContext
+  // symbol -> broker default symbol (set from the strategy's series). When
+  // nothing resolves, return null and warn — never a generic-instrument view.
   builtins.push({
     name: 'symbolInfo', namespace: 'trade',
     params: ['symbol'],
     handler: async (args) => {
-      const symbol = strVal(args[0]);
-      const sym = symbol || tradeContext?.symbol || '';
+      const sym = strVal(args[0]) || tradeContext?.symbol || '';
       const info = await broker.symbolInfo(sym);
-      return info ? qsSymbolInfoViewToQSValue(info) : qsNull();
+      if (!info || (!sym && !info.symbol)) {
+        logFn?.(`[trade] symbolInfo: no symbol context (pass an explicit symbol) — returning null`, LogLevel.WARN, 'trade');
+        return qsNull();
+      }
+      return qsSymbolInfoViewToQSValue(info);
     },
   });
 
@@ -1533,10 +1539,9 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     params: ['symbol'],
     handler: async (args) => {
       const symbol = strVal(args[0]) || tradeContext?.symbol || '';
-      if (!symbol) return qsNull();
       const info = await broker.symbolInfo(symbol);
-      if (!info) {
-        logFn?.(`[trade] contractSize: symbolInfo unavailable for ${symbol} — returning null`, LogLevel.WARN, 'trade');
+      if (!info || (!symbol && !info.symbol)) {
+        logFn?.(`[trade] contractSize: symbolInfo unavailable for '${symbol || '(no symbol context)'}' — returning null`, LogLevel.WARN, 'trade');
         return qsNull();
       }
       return qsNumber(info.contractSize);

@@ -123,8 +123,8 @@ export interface TradeNamespace {
   last(symbol?: string): number;
   execPrice(side: 'buy' | 'sell', symbol?: string): number;
   contractSize(symbol?: string): number | null;
-  cancelAll(orders: QSOrder[]): { cancelled: number; cancelFailed: number };
-  closeAll(positions: QSPosition[], meta?: { reason?: string; tags?: string[] }): { closed: number; closeFailed: number };
+  cancelAll(orders: QSOrder[]): { success: boolean; cancelled: number; cancelFailed: number };
+  closeAll(positions: QSPosition[], meta?: { reason?: string; tags?: string[] }): { success: boolean; closed: number; closeFailed: number };
   account(): QSAccountView;
   symbolInfo(symbol?: string): QSSymbolInfoView;
   formingCandle(symbol?: string): Candle | null;
@@ -573,7 +573,7 @@ export class SimBroker implements CanonicalBroker {
 
   // ── Bulk Operations ─────────────────────────────────────────────────────────────
 
-  private cancelAllOrders(orders: QSOrder[]): { cancelled: number; cancelFailed: number } {
+  private cancelAllOrders(orders: QSOrder[]): { success: boolean; cancelled: number; cancelFailed: number } {
     let cancelled = 0;
     let cancelFailed = 0;
     for (const order of orders) {
@@ -584,10 +584,10 @@ export class SimBroker implements CanonicalBroker {
         cancelFailed++;
       }
     }
-    return { cancelled, cancelFailed };
+    return { success: true, cancelled, cancelFailed };
   }
 
-  private closeAllPositions(positions: QSPosition[], meta?: { reason?: string; tags?: string[] }): { closed: number; closeFailed: number } {
+  private closeAllPositions(positions: QSPosition[], meta?: { reason?: string; tags?: string[] }): { success: boolean; closed: number; closeFailed: number } {
     let closed = 0;
     let closeFailed = 0;
     for (const position of positions) {
@@ -601,7 +601,7 @@ export class SimBroker implements CanonicalBroker {
         closeFailed++;
       }
     }
-    return { closed, closeFailed };
+    return { success: true, closed, closeFailed };
   }
 
   // ── Introspection (canonical QS shapes) ─────────────────────────────────────────

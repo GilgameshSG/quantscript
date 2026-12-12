@@ -27,4 +27,5 @@ export type {
   QSBrokerError,
   QSQuoteEntry,
   QSStateSnapshot,
+  QSDealsHead,
 } from '@quantscript/sim-broker';

@@ -794,6 +794,74 @@ describe('Trade Builtins', () => {
       const result = await contractSize.handler([], {} as any);
       expect(result).toEqual({ kind: 'number', value: 100000 });
     });
+
+    it('falls through to the broker default symbol when no arg and no tradeContext (QS-032)', async () => {
+      // Mimic the SimBroker CanonicalBroker contract: symbolInfo('') resolves
+      // the broker's default symbol (setDefaultSymbol) — the .mjs parity path.
+      mockBroker.symbolInfo = (async (sym?: string) => {
+        const resolved = sym || 'XAUUSD';
+        return {
+          symbol: resolved, description: resolved,
+          minTick: 0.01, lotSize: 100, minLot: 0.01, maxLot: 100,
+          lotStep: 0.01, contractSize: 100, marginRate: 0.01, currency: 'USD',
+          digits: 2, point: 0.01, spread: 3, bid: 2000, ask: 2000.3, last: 2000.1,
+        };
+      }) as any;
+      const contractSize = builtins().find(b => b.name === 'contractSize')!;
+
+      const result = await contractSize.handler([], {} as any);
+      expect(result).toEqual({ kind: 'number', value: 100 });
+    });
+
+    it('warns and returns null when no symbol context resolves (QS-032)', async () => {
+      const logs: string[] = [];
+      const logFn = (msg: string) => { logs.push(msg); };
+      const contractSize = builtins({ logFn }).find(b => b.name === 'contractSize')!;
+
+      // No arg, no tradeContext, and the broker resolves nothing (empty view
+      // symbol) — must be a loud null, never a generic registry default.
+      const result = await contractSize.handler([], {} as any);
+      expect(result.kind).toBe('null');
+      expect(logs.some(m => m.includes('returning null'))).toBe(true);
+    });
+  });
+
+  describe('symbolInfo', () => {
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+
+    it('falls through to the broker default symbol when no arg and no tradeContext (QS-032)', async () => {
+      mockBroker.symbolInfo = (async (sym?: string) => {
+        const resolved = sym || 'XAUUSD';
+        return {
+          symbol: resolved, description: resolved,
+          minTick: 0.01, lotSize: 100, minLot: 0.01, maxLot: 100,
+          lotStep: 0.01, contractSize: 100, marginRate: 0.01, currency: 'USD',
+          digits: 2, point: 0.01, spread: 3, bid: 2000, ask: 2000.3, last: 2000.1,
+        };
+      }) as any;
+      const symbolInfo = builtins().find(b => b.name === 'symbolInfo')!;
+
+      const result = await symbolInfo.handler([], {} as any);
+      expect(result.kind).toBe('object');
+      expect((result as any).fields.get('symbol')).toEqual({ kind: 'string', value: 'XAUUSD' });
+    });
+
+    it('warns and returns null when no symbol context resolves (QS-032)', async () => {
+      const logs: string[] = [];
+      const logFn = (msg: string) => { logs.push(msg); };
+      const symbolInfo = builtins({ logFn }).find(b => b.name === 'symbolInfo')!;
+
+      const result = await symbolInfo.handler([], {} as any);
+      expect(result.kind).toBe('null');
+      expect(logs.some(m => m.includes('returning null'))).toBe(true);
+    });
+
+    it('returns the instrument for an explicit symbol', async () => {
+      const symbolInfo = builtins().find(b => b.name === 'symbolInfo')!;
+      const result = await symbolInfo.handler([str('EURUSD')], {} as any);
+      expect(result.kind).toBe('object');
+      expect((result as any).fields.get('symbol')).toEqual({ kind: 'string', value: 'EURUSD' });
+    });
   });
 
 

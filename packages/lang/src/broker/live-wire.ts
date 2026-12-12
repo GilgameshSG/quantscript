@@ -13,7 +13,7 @@ import type {
   BrokerCapabilities,
   QSOrderRequest, QSOrder, QSFill, QSPosition, QSAccountView, QSSymbolInfoView,
   QSTradeResult, QSCancelOrderParams, QSModifyOrderParams, QSModifyPositionParams,
-  QSClosePositionParams, QSOrderStatusResult, QSStateSnapshot,
+  QSClosePositionParams, QSOrderStatusResult, QSStateSnapshot, QSDealsHead,
 } from '@quantscript/sim-broker';
 import type { BrokerCredentials, BrokerConnectionInfo } from './types.ts';
 
@@ -121,6 +121,18 @@ export interface LiveWire {
 
   /** True when this wire supports fetchState() (capability + transport present). */
   readonly supportsStateSnapshot?: boolean;
+
+  /**
+   * Newest-deal head probe — the highest deal ticket on the login (ALL deal
+   * types) without downloading deal bodies. Optional: only wires whose gateway
+   * advertises capabilities().dealsHeadProbe implement it. Resolves null when
+   * unsupported OR when the login has no recent deal; callers must distinguish
+   * those via supportsDealsHeadProbe before treating null as "nothing new".
+   */
+  fetchDealsHead?(): Promise<QSDealsHead | null>;
+
+  /** True when this wire supports fetchDealsHead() (capability + transport present). */
+  readonly supportsDealsHeadProbe?: boolean;
 
   // ── Capabilities & lifecycle ───────────────────────────────────────────────
 

@@ -334,6 +334,36 @@ describe('SimBroker close and modify', () => {
   });
 });
 
+// ── Bulk Operations (QS-033) ────────────────────────────────────────────────────
+
+describe('SimBroker bulk operations', () => {
+  it('cancelAll returns success with cancelled/cancelFailed counts', () => {
+    const broker = createBroker();
+    broker.trade.buyLimit({ symbol: 'XAUUSD', size: { lots: 0.01 }, price: 1995 });
+    broker.trade.buyLimit({ symbol: 'XAUUSD', size: { lots: 0.01 }, price: 1990 });
+    const orders = broker.trade.orders();
+    expect(orders.length).toBe(2);
+
+    const result = broker.trade.cancelAll(orders);
+    expect(result.success).toBe(true);
+    expect(result.cancelled).toBe(2);
+    expect(result.cancelFailed).toBe(0);
+    expect(broker.trade.orders().length).toBe(0);
+  });
+
+  it('closeAll returns success with closed/closeFailed counts', () => {
+    const broker = createBroker();
+    broker.trade.buy({ symbol: 'XAUUSD', size: { lots: 0.02 }, comment: 'test' });
+    broker.beginBar(makeBar({ close: 2000 }), 0);
+    expect(broker.trade.positions().length).toBe(1);
+
+    const result = broker.trade.closeAll(broker.trade.positions());
+    expect(result.success).toBe(true);
+    expect(result.closed).toBe(1);
+    expect(result.closeFailed).toBe(0);
+  });
+});
+
 // ── Symbol Info ──────────────────────────────────────────────────────────────────
 
 describe('SimBroker symbolInfo', () => {

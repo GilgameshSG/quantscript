@@ -401,6 +401,26 @@ export interface BrokerCapabilities {
    * gateway that has not implemented the route is never mis-detected by a 404.
    */
   combinedStateSnapshot?: boolean;
+
+  /**
+   * True when the gateway serves `GET /canonical/deals/head` — a cheap
+   * newest-deal probe (count + two single-record pages) covering ALL deal
+   * types on the login. Optional like combinedStateSnapshot: consumers treat
+   * `undefined`/`false` as "no probe available, fetch deals as usual".
+   */
+  dealsHeadProbe?: boolean;
+}
+
+/**
+ * Newest-deal head probe payload. `latestTicket` is the highest deal ticket on
+ * the login (trade AND accounting deals), `latestTime` its execution time in
+ * true UTC Unix seconds, `total` the deal count in the probe window. A null
+ * payload means the login has no deal in the lookback window.
+ */
+export interface QSDealsHead {
+  latestTicket: number;
+  latestTime: number;
+  total: number;
 }
 
 // ── Combined State Snapshot (B1) ─────────────────────────────────────────────────
