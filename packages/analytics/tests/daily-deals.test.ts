@@ -89,7 +89,7 @@ describe('computeDailyDealCounts', () => {
     expect(counts[4].in).toBe(1);
   });
 
-  it('agrees with computeTradeMetrics on the total number of opening deals', () => {
+  it('agrees with computeTradeMetrics on the total number of closing deals', () => {
     const fills = [
       fill({ timestamp: D0, entryType: 'IN' }),
       fill({ timestamp: D0 + 600, entryType: 'IN' }),
@@ -101,8 +101,8 @@ describe('computeDailyDealCounts', () => {
       fill({ timestamp: D0 + 2 * DAY, entryType: undefined }),
     ];
 
-    const totalIn = computeDailyDealCounts(fills).reduce((sum, c) => sum + c.in, 0);
-    expect(totalIn).toBe(computeTradeMetrics(fills).totalTrades);
+    const totalOut = computeDailyDealCounts(fills).reduce((sum, c) => sum + c.out, 0);
+    expect(totalOut).toBe(computeTradeMetrics(fills).totalTrades);
   });
 
   it('sorts ascending even when fills arrive out of order', () => {

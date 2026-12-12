@@ -41,12 +41,13 @@ export interface VirtualAccountLike {
   readonly balance: number;
   readonly equity: number;
   readonly unrealizedPnl: number;
-  readonly usedMargin: number;
-  readonly freeMargin: number;
-  readonly marginLevel: number;
+  /** Null when any open position's margin is unknown to the broker. */
+  readonly usedMargin: number | null;
+  readonly freeMargin: number | null;
+  readonly marginLevel: number | null;
   readonly realizedPnl: number;
   /** Overlay unrealized P&L and margin from open positions (cold-start recovery). */
-  syncPositions(positions: Array<{ unrealizedPnl: number; margin?: number }>): void;
+  syncPositions(positions: Array<{ unrealizedPnl: number; margin?: number | null }>): void;
   /** Restore the balance directly from a persisted running total (no replay). */
   setBalance(balance: number): void;
 }

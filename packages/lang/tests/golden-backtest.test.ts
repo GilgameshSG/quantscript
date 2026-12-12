@@ -34,7 +34,9 @@ const TO = 1598918399;
 
 // ── Golden expected values (4 dp precision, from journal run.summary) ────
 
-const GOLDEN_NET_PROFIT = 242.4996;
+// 242.4996 → 242.4796: QP-002 charges the exit-leg commission on the single
+// end_of_data auto-close (0.02 lots × per_lot_fee 1 = 0.02).
+const GOLDEN_NET_PROFIT = 242.4796;
 const GOLDEN_TOTAL_TRADES = 44;
 const GOLDEN_MAX_DRAWDOWN_OPEN = 308.7396;
 const GOLDEN_MAX_DRAWDOWN_OPEN_PERCENT = 3.0816;

@@ -190,7 +190,9 @@ export interface QSPosition {
   markPrice: number | null;
   openPnl: number;
   closedPnl: number;
-  marginUsed: number;
+  /** Null when the broker does not publish per-position margin (Bruno open
+   *  rows, MT5 wire records). Never a fabricated 0 — see QC-007. */
+  marginUsed: number | null;
   leverage: number | null;
   liquidationPrice: number | null;
   stopLoss: number | null;

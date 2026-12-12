@@ -461,7 +461,7 @@ export class EventDispatcher {
     fields.set('markPrice', pos.markPrice != null ? qsNumber(pos.markPrice) : qsNull());
     fields.set('openPnl', qsNumber(pos.openPnl));
     fields.set('closedPnl', qsNumber(pos.closedPnl));
-    fields.set('marginUsed', qsNumber(pos.marginUsed));
+    fields.set('marginUsed', pos.marginUsed != null ? qsNumber(pos.marginUsed) : qsNull());
     fields.set('stopLoss', pos.stopLoss != null ? qsNumber(pos.stopLoss) : qsNull());
     fields.set('takeProfit', pos.takeProfit != null ? qsNumber(pos.takeProfit) : qsNull());
     fields.set('openedAt', qsNumber(pos.openedAt));

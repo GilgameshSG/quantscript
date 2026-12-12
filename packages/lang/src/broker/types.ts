@@ -248,8 +248,9 @@ export interface BrokerPosition {
   unrealizedPnl: number;
   /** Realized PnL from partial closes. */
   realizedPnl: number;
-  /** Margin used by this position. */
-  margin: number;
+  /** Margin used by this position. Null when the broker does not publish
+   *  per-position margin — never a fabricated 0. */
+  margin: number | null;
   /** Timestamp when position was opened (Unix seconds). */
   openedAt: number;
   /** Current stop loss price (0 or undefined = none). */

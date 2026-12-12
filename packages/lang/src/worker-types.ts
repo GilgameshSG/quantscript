@@ -42,6 +42,8 @@ export interface OrderRow {
   type: string | null;
   qty: number | null;
   price: number | null;
+  filled_qty: number | null;
+  avg_fill_price: number | null;
   sl: number | null;
   tp: number | null;
   status: string | null;

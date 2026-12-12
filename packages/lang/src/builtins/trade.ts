@@ -146,7 +146,7 @@ export function qsPositionToQSValue(pos: QSPosition): QSValue {
   fields.set('markPrice', pos.markPrice != null ? qsNumber(pos.markPrice) : qsNull());
   fields.set('openPnl', qsNumber(pos.openPnl));
   fields.set('closedPnl', qsNumber(pos.closedPnl));
-  fields.set('marginUsed', qsNumber(pos.marginUsed));
+  fields.set('marginUsed', pos.marginUsed != null ? qsNumber(pos.marginUsed) : qsNull());
   fields.set('leverage', pos.leverage != null ? qsNumber(pos.leverage) : qsNull());
   fields.set('liquidationPrice', pos.liquidationPrice != null ? qsNumber(pos.liquidationPrice) : qsNull());
   fields.set('stopLoss', pos.stopLoss != null ? qsNumber(pos.stopLoss) : qsNull());
@@ -1225,8 +1225,14 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
         logFn?.(`[trade] closePosition position fetch failed: ${e instanceof Error ? e.message : e}`, LogLevel.WARN, 'trade');
       }
       const pos = positions.find(p => p.id === positionId);
-      let qty = numVal(fields.qty);
-      if (qty == null || qty <= 0) qty = pos?.qty;
+      // Full close only when qty is omitted/null. An explicit qty <= 0 (e.g. a
+      // sizing calc that rounded down to 0) must not silently flatten 100%.
+      const qtyVal = fields.qty;
+      let qty = numVal(qtyVal);
+      if (qtyVal != null && qtyVal.kind !== 'null' && (qty == null || qty <= 0)) {
+        return errorResult('INVALID_PARAM', 'closePosition qty must be a number > 0 — omit qty to close the full position');
+      }
+      if (qty == null) qty = pos?.qty;
       // Close side is opposite of position direction: buy→sell, sell→buy
       const closeSide = pos?.side === 'buy' ? 'sell' : 'buy';
       // Audit symbol: the position's actual broker symbol — NOT tradeContext.symbol,

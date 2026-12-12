@@ -316,6 +316,22 @@ describe('SimBroker close and modify', () => {
     expect(modResult.success).toBe(false);
     expect(modResult.error?.code).toBe('NOT_FOUND');
   });
+
+  it.each([0, -1])('rejects explicit qty %i with INVALID_PARAM and leaves the position open', (qty) => {
+    const broker = createBroker();
+    broker.trade.buy({ symbol: 'XAUUSD', size: { lots: 0.02 } });
+    broker.beginBar(makeBar({ close: 2000 }), 0);
+
+    const positions = broker.trade.positions();
+    expect(positions.length).toBe(1);
+
+    const result = broker.trade.closePosition({ positionId: positions[0].id, qty });
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe('INVALID_PARAM');
+
+    broker.beginBar(makeBar({ close: 2005, time: T0 + 900 }), 1);
+    expect(broker.trade.positions().length).toBe(1);
+  });
 });
 
 // ── Symbol Info ──────────────────────────────────────────────────────────────────

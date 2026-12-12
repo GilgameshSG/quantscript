@@ -540,6 +540,9 @@ export class SimBroker implements CanonicalBroker {
     if (!trade) {
       return { success: false, error: { code: 'NOT_FOUND', message: `Position ${params.positionId} not found` } };
     }
+    if (params.qty != null && params.qty <= 0) {
+      return { success: false, error: { code: 'INVALID_PARAM', message: `closePosition qty must be > 0 (got ${params.qty}) — omit qty to close the full position` } };
+    }
     const closeQty = params.qty ?? trade.qty;
     this.engine.closeByTicket(ticket, closeQty, params.reason ?? `Close position ${params.positionId}`);
     return { success: true };

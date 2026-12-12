@@ -147,9 +147,31 @@ export class BuiltinRegistry {
     this.currentBarRef.current = candle;
   }
 
-  /** Set the host-provided audit sink callback. Called once by the interpreter after construction. */
+  /**
+   * Set the host-provided audit sink callback. Called once by the interpreter after construction.
+   *
+   * ISOLATION BOUNDARY: the sink runs inline inside trade builtins, after the
+   * order has already reached the broker. Host sink code (e.g. strategy-do's
+   * SQLite writes) must never be able to abort the trade flow, so the guard
+   * lives HERE — once, at the invocation choke point — instead of relying on
+   * every operation inside every host sink remembering to be fail-soft. An
+   * audit failure degrades to a WARN log; execution continues. Keep sink work
+   * cheap and local: this is not a place for network I/O.
+   */
   setAuditSink(sink: AuditSinkFn | null): void {
-    this.auditSinkRef.current = sink;
+    this.auditSinkRef.current = sink
+      ? (event) => {
+          try {
+            sink(event);
+          } catch (err) {
+            this.logFn(
+              `[audit] sink failed for ${event.kind} (trade flow unaffected): ${err instanceof Error ? err.message : String(err)}`,
+              LogLevel.WARN,
+              'trade',
+            );
+          }
+        }
+      : null;
   }
 
   // ── Core Registration (called once in interpreter constructor) ─────────────

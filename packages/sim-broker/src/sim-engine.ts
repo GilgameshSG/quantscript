@@ -487,7 +487,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       );
       if (!liquidation) break;
 
-      const closedLeg = this.closeTrade(liquidation.trade, liquidation.liquidationPrice, liquidation.trade.qty, barIndex, 0);
+      const liqDirection = liquidation.trade.direction === 'buy' ? 'sell' : 'buy';
+      const liqCommission = this.feeFor(liquidation.trade.symbol, liquidation.liquidationPrice, liquidation.trade.qty, liqDirection);
+      const closedLeg = this.closeTrade(liquidation.trade, liquidation.liquidationPrice, liquidation.trade.qty, barIndex, liqCommission);
       if (closedLeg) {
         this.stopOutCount++;
         const legQty = closedLeg.closeQty ?? closedLeg.qty;
@@ -540,7 +542,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       const justClosed: Trade[] = [];
       for (const trade of allOpenTrades) {
         // Close at the exit-side price: longs at bid, shorts at ask.
-        const closedLeg = this.closeTrade(trade, this.exitMarkPrice(trade.direction, this.lastBar.close), trade.qty, this.currentBarIndex, 0);
+        const exitPrice = this.exitMarkPrice(trade.direction, this.lastBar.close);
+        const exitCommission = this.feeFor(trade.symbol, exitPrice, trade.qty,
+          trade.direction === 'buy' ? 'sell' : 'buy');
+        const closedLeg = this.closeTrade(trade, exitPrice, trade.qty, this.currentBarIndex, exitCommission);
         if (closedLeg) justClosed.push(closedLeg);
       }
       endOfDataAutoCloseCount = openCount;

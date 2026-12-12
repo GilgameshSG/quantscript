@@ -124,4 +124,42 @@ describe('SimEngine two-sided fee charging', () => {
     expect(closed).toHaveLength(1);
     expect(closed[0].commission).toBeCloseTo(0.10 + 0.11, 10);
   });
+
+  it('end-of-data auto-close charges the exit leg too (QP-002)', () => {
+    const engine = createEngine({ executionOverrides: { fee_model: 'per-lot', per_lot_fee: 10 } });
+    engine.beginBar(makeBar(), 0);
+    engine.order('entry', 'buy', 2, 'fixed'); // no bracket → still open at end of data
+    engine.beginBar(makeBar(), 1); // entry @ 100 → $20 entry fee (no symbol → 2 lots)
+
+    const result = engine.finalize(); // auto-close @ 100 → $20 exit fee
+    const closed = result.closedTrades;
+    expect(closed).toHaveLength(1);
+    expect(closed[0].commission).toBe(40);
+    expect(closed[0].pnl).toBeCloseTo(-40, 10);
+    expect(engine.getNetProfit()).toBeCloseTo(-40, 10);
+    expect(result.metrics.totalCommission).toBe(40);
+  });
+
+  it('margin liquidation charges the exit leg too', () => {
+    const engine = createEngine({
+      initialCapital: 10_000,
+      leverage: 2,
+      executionOverrides: { fee_model: 'per-lot', per_lot_fee: 0.01 },
+    });
+    engine.beginBar(makeBar(), 0);
+    // 1000 units @ 100 → notional 100k, margin 50k >> capital → stop-out on crash.
+    // SL sits below the crash bar's low so liquidation (not the bracket) closes.
+    engine.order('liq', 'buy', 1000, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 10, 140);
+    engine.beginBar(makeBar(), 1); // entry @ 100 → $10 entry fee (no symbol → 1000 lots)
+    engine.beginBar(makeBar({ open: 80, high: 82, low: 20, close: 30 }), 2); // crash → liquidation
+
+    const result = engine.finalize();
+    expect(result.stopOutCount).toBe(1);
+    const closed = result.closedTrades;
+    expect(closed).toHaveLength(1);
+    // Per-lot fee is price-independent: $10 entry + $10 liquidation exit
+    expect(closed[0].commission).toBeCloseTo(20, 10);
+    expect(closed[0].pnl).toBeCloseTo((closed[0].grossPnl ?? 0) - 20, 10);
+    expect(result.metrics.totalCommission).toBeCloseTo(20, 10);
+  });
 });

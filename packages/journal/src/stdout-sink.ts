@@ -9,6 +9,11 @@ import { RUN_EVENT_LEVEL_RANK } from './types.ts';
 
 // ── Level Mapping ────────────────────────────────────────────────────────────
 
+/** Strip IEEE-754 noise (3788.6800000000003 → 3788.68) without losing real precision. */
+function fmtNum(n: unknown): string {
+  return typeof n === 'number' && Number.isFinite(n) ? String(Number(n.toPrecision(12))) : String(n);
+}
+
 /** Map RunEventLevel to the existing LogLevel enum. */
 function toLogLevel(level: string): LogLevel {
   switch (level) {
@@ -117,7 +122,7 @@ export class StdoutSink implements RunSink {
         const qty = data.qty != null ? String(data.qty) : '';
         const sym = data.symbol ?? '';
         const orderType = data.type ?? '';
-        const price = data.price != null ? `@ ${data.price}` : '';
+        const price = data.price != null ? `@ ${fmtNum(data.price)}` : '';
         const reason = data.reason ? `"${data.reason}"` : '';
         const bits = [side, qty, sym, orderType, price].filter(Boolean);
         if (reason) bits.push(reason);
@@ -136,8 +141,8 @@ export class StdoutSink implements RunSink {
         const qtyStr = qty != null ? String(qty) : '';
         const sym = data.symbol ?? '';
         const price = data.price ?? data.avgFillPrice;
-        const priceStr = price != null ? `@ ${price}` : '';
-        const pnl = data.pnl != null ? `pnl=${data.pnl}` : '';
+        const priceStr = price != null ? `@ ${fmtNum(price)}` : '';
+        const pnl = data.pnl != null ? `pnl=${fmtNum(data.pnl)}` : '';
         const ids: string[] = [];
         if (data.orderId != null) ids.push(`entry: ${data.orderId}`);
         if (data.ticket != null) ids.push(`ticket: ${data.ticket}`);
@@ -187,8 +192,8 @@ export class StdoutSink implements RunSink {
         const qty = data.qty != null ? String(data.qty) : '';
         // Standardized `price` with legacy fallback `avgEntryPrice`
         const price = data.price ?? data.avgEntryPrice;
-        const priceStr = price != null ? `@ ${price}` : '';
-        const pnl = data.pnl != null ? `pnl=${data.pnl}` : '';
+        const priceStr = price != null ? `@ ${fmtNum(price)}` : '';
+        const pnl = data.pnl != null ? `pnl=${fmtNum(data.pnl)}` : '';
         const reason = data.reason ? `(${data.reason})` : '';
         return `${side} ${qty} ${priceStr} ${pnl} ${reason}`.replace(/\s+/g, ' ').trim();
       }

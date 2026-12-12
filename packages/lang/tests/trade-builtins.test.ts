@@ -268,6 +268,49 @@ describe('Trade Builtins', () => {
       }
     });
 
+    it.each([0, -1])('should reject explicit qty %i in closePosition with INVALID_PARAM and never call the broker', async (qty) => {
+      let called = false;
+      mockBroker.positionsData = [{ id: 'pos-1', qty: 4, side: 'buy', symbol: 'XAUUSD' }];
+      mockBroker.closePosition = async () => {
+        called = true;
+        return { success: true };
+      };
+      const closePosition = builtins().find(b => b.name === 'closePosition')!;
+
+      const result = await closePosition.handler([obj([
+        ['positionId', str('pos-1')],
+        ['qty', num(qty)],
+      ])], {} as any);
+
+      expect(called).toBe(false);
+      expect(result.kind).toBe('object');
+      if (result.kind === 'object') {
+        expect(result.fields.get('success')).toEqual({ kind: 'boolean', value: false });
+        const error = result.fields.get('error');
+        expect(error?.kind).toBe('object');
+        if (error?.kind === 'object') {
+          expect(error.fields.get('code')).toEqual({ kind: 'string', value: 'INVALID_PARAM' });
+        }
+      }
+    });
+
+    it('should default to the full position qty when qty is omitted', async () => {
+      let captured: any = null;
+      mockBroker.positionsData = [{ id: 'pos-1', qty: 4, side: 'buy', symbol: 'XAUUSD' }];
+      mockBroker.closePosition = async (p: any) => {
+        captured = p;
+        return { success: true };
+      };
+      const closePosition = builtins().find(b => b.name === 'closePosition')!;
+
+      await closePosition.handler([obj([
+        ['positionId', str('pos-1')],
+      ])], {} as any);
+
+      expect(captured).not.toBeNull();
+      expect(captured.qty).toBe(4);
+    });
+
     it('should merge array-form tags into metadata sent to broker.createOrder', async () => {
       let captured: any = null;
       mockBroker.createOrder = async (req: any) => {

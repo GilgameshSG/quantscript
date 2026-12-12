@@ -56,8 +56,10 @@ export interface EquityCurvePoint {
  * Metrics computed purely from fill/deal data.
  */
 export interface TradeMetrics {
-  /** Total number of opening (IN) trades. */
+  /** Total number of closing (OUT) trades — the same population win/loss stats count. */
   totalTrades: number;
+  /** Positions still holding quantity (net IN qty minus OUT qty per positionId). */
+  openPositions: number;
   /** Number of closing (OUT) trades with positive PnL. */
   winningTrades: number;
   /** Number of closing (OUT) trades with negative PnL. */
@@ -110,14 +112,14 @@ export interface RiskMetrics {
   maxDrawdownPct: number;
   /** Longest duration (in bars) between an equity peak and its recovery. */
   maxDrawdownDurationBars: number;
-  /** Annualized volatility of bar-level returns. */
-  volatility: number;
-  /** Annualized Sharpe ratio (assuming risk-free rate = 0). */
-  sharpeRatio: number;
-  /** Annualized Sortino ratio (downside deviation only). */
-  sortinoRatio: number;
-  /** Calmar ratio: annualized return / max drawdown. */
-  calmarRatio: number;
+  /** Annualized volatility of bar-level returns. Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  volatility: number | null;
+  /** Annualized Sharpe ratio (assuming risk-free rate = 0). Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  sharpeRatio: number | null;
+  /** Annualized Sortino ratio (downside deviation only). Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  sortinoRatio: number | null;
+  /** Calmar ratio: annualized return / max drawdown. Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  calmarRatio: number | null;
   /** Total return: (final equity - initial capital) / initial capital. */
   totalReturn: number;
   /** Compound annual growth rate (null if period < 1 year). */

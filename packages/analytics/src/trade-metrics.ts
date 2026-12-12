@@ -7,9 +7,11 @@ import type { TradeMetrics } from './types.ts';
 /**
  * Compute trade-level metrics from a list of fills/deals.
  *
- * Uses OUT fills (closing deals) for PnL-based metrics, and IN fills
- * (opening deals) for trade count. Trade duration is computed by pairing
- * IN and OUT fills via positionId.
+ * A "trade" is a closing (OUT) deal: totalTrades, winners/losers, win rate and
+ * all PnL statistics count the same population, so the headline figures never
+ * contradict each other. Still-open exposure is reported separately as
+ * `openPositions` (IN qty minus OUT qty per positionId). Trade duration is
+ * computed by pairing IN and OUT fills via positionId.
  *
  * @param fills Chronologically sorted fills/deals from the broker.
  * @returns Computed trade metrics.
@@ -57,7 +59,8 @@ export function computeTradeMetrics(fills: BrokerTrade[]): TradeMetrics {
   const avgDuration = computeAverageTradeDuration(inFills, outFills);
 
   return {
-    totalTrades: inFills.length,
+    totalTrades: totalOutFills,
+    openPositions: countOpenPositions(inFills, outFills),
     winningTrades: winners.length,
     losingTrades: losers.length,
     breakevenTrades: breakeven.length,
@@ -159,4 +162,27 @@ function computeAverageTradeDuration(
 
   if (durations.length === 0) return null;
   return durations.reduce((sum, d) => sum + d, 0) / durations.length;
+}
+
+/**
+ * Positions still holding quantity: net IN qty minus OUT qty per positionId.
+ * A partially closed position counts as open; fills without a positionId
+ * cannot be paired and are ignored.
+ */
+function countOpenPositions(inFills: BrokerTrade[], outFills: BrokerTrade[]): number {
+  const netQty = new Map<string, number>();
+  for (const fill of inFills) {
+    if (fill.positionId == null) continue;
+    netQty.set(fill.positionId, (netQty.get(fill.positionId) ?? 0) + fill.qty);
+  }
+  for (const fill of outFills) {
+    if (fill.positionId == null) continue;
+    netQty.set(fill.positionId, (netQty.get(fill.positionId) ?? 0) - fill.qty);
+  }
+  let open = 0;
+  for (const qty of netQty.values()) {
+    // Epsilon guards against float residue on fully closed positions.
+    if (qty > 1e-9) open++;
+  }
+  return open;
 }

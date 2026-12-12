@@ -18,7 +18,7 @@ function utcDayStart(timestamp: number): number {
  * days carrying no deals zero-filled — so a charting caller can plot it against a
  * continuous time axis without the axis compressing around trading gaps. The
  * series spans the candle range when one is supplied, extended as needed to
- * include every deal day, so the IN counts always sum to
+ * include every deal day, so the OUT counts always sum to
  * `computeTradeMetrics(fills).totalTrades` regardless of how the range is passed.
  *
  * Deals whose `entryType` is neither exactly 'IN' nor 'OUT' are counted in neither
