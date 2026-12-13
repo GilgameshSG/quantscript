@@ -1,0 +1,9 @@
+# Core files: changes need an owner review before merge.
+# packages/* and mybacktests/tools/* are synced from the private upstream,
+# so a merge here without an upstream fix would be overwritten at the next sync.
+
+/packages/          @erickoh75
+/mybacktests/tools/ @erickoh75
+/.github/           @erickoh75
+/AGENTS.md          @erickoh75
+/CLAUDE.md          @erickoh75
