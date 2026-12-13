@@ -57,6 +57,28 @@ write it in plain, simple English:
 The same rule applies to the title, the repro description, and any comment you
 add to an issue.
 
+### Writing the closing summary
+
+When you close an issue, add a short comment in the same plain, simple
+English. Say what changed from the user's point of view, or how it was fixed:
+
+- Short sentences. One idea each.
+- Everyday words. No internal names, no jargon, no code words.
+- Say what the user can see now, not how the code works.
+- Numbers instead of adjectives.
+- Keep the technical detail (file paths, function names, commit or PR links)
+  in the same comment, below the plain summary, where it can still be found.
+- If the issue was not fixed (for example, it turned out not to be a bug),
+  say that plainly and why.
+
+| Avoid | Use |
+| --- | --- |
+| "Fixed `linkState` guard in the refresh handler; cron now skips closed rows" | "Old strategies on the leaderboard update again. Profit numbers are no longer stuck at 8 December." |
+| "Render pipeline now clamps candle window to `deployment.createdAt`" | "A new strategy only shows results from after it started. The extra 25 days are gone." |
+
+If the fix is not yet verified against the reporter's repro, say so instead of
+calling it closed.
+
 Scope: this repo covers the SDK packages (lang, ta, sim-broker, data,
 analytics, journal), the backtest tooling, and the docs/examples. Problems
 with the hosted platform (quantscript.com) or DemoTrader can also be filed
