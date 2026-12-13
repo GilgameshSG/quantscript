@@ -93,8 +93,8 @@ event.onCandle((candle) => {
 
 ### C. Higher-Timeframe (HTF) Indicators
 - **Avoid forward-fill distortion:** Calling `ta.ema(h1.close, 20)` inside a 15m `event.onCandle` updates the EMA 4x per hour on repeated values.
-- **CLI `run1` only:** Compute HTF indicators inside the HTF `data.loadCandles(...)` callback (`data.loadCandles` is not converted by `qsto.mjs`).
-- **CLI + `.mjs` parity:** Self-aggregate closed HTF bars inside `event.onCandle` using `Math.floor(candle.time / htfSeconds)` and compute HTF indicators on completed buckets.
+- **Compute HTF indicators inside the feed callback:** `data.loadCandles(...)` declarations are ported by `qsto.mjs`, callback included; the callback runs once per closed secondary bar with its own streaming TA instance, and values align onto the primary timeline with the interpreter's visibility rule.
+- **CSV feed requirement:** Declare `symbol:` and `resolution_type:` explicitly (the parser also accepts `resolution` as a synonym); only `{SYMBOL}_{TF}[_{YYYY-MM}].parquet` names can infer them.
 
 ### D. Trailing Stops
 - Native `trailPoints` is internal to `SimEngine` (scaled by the symbol's point) and not exposed in `.qs` order helpers.
@@ -147,7 +147,7 @@ node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/my-strat_cli.jsonl
 
 ## 5. `qsto.mjs` Compatibility Rules
 
-1. **CLI-only features:** `data.loadCandles()`, `event.onFill()`, and `risk.*` are rejected by `qsto.mjs`. Comments and strings are masked before checking, so mentioning them in comments is safe.
+1. **CLI-only features:** `data.request()`, `ticks.*`, `event.onFill()`, and `risk.*` are rejected by `qsto.mjs`. `data.loadCandles()` feeds are ported (CSV feeds need explicit `symbol:` and `resolution_type:`). Comments and strings are masked before checking, so mentioning them in comments is safe.
 2. **Unconditional `ta.*` calls:** Call stateful `ta.*` indicators at the top of `event.onCandle` before any `if` branch, ternary, loop, or early `return;`. `qsto.mjs` emits a `qs2mjs: WARNING` when a stateful `ta.*` call may be skipped on some bars.
 3. **Workspace `--output` path:** `--output` must point inside a workspace that provides `@quantscript/*` (such as `mybacktests/qs/`), otherwise `qsto.mjs` refuses conversion with exit code `1` and writes no file.
 4. **Supported `broker()` options:** `per-lot`, `percent`, and `maker-taker` fee models, `slippage`, `leverage`, `swap_rates`, `swap_3day`, and `execution_strategy` (`bar-match-hedging` / `bar-match-netting`) are all wired in `qsto.mjs`.
