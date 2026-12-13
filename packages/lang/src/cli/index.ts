@@ -188,10 +188,30 @@ interface Run1Options {
   snapshotFreq?: 'daily' | 'monthly';
   /** Print a machine-readable summary JSON block after the report. */
   summaryJson?: boolean;
+  /** Input overrides from repeatable --input name=value flags (keyed by title or id). */
+  inputOverrides?: Record<string, string>;
   /** @deprecated Use jsonlNone instead. */
   noJournal?: boolean;
   /** @deprecated Use jsonlLevel instead. */
   journalLevel?: string;
+}
+
+/**
+ * Exit 2 when a --input key matched no input declared by the script, so a
+ * misspelled sweep axis fails loudly instead of silently running defaults.
+ */
+function rejectUnknownInputOverrides(interpreter: QuantScriptInterpreter): void {
+  const registry = interpreter.getInputRegistry();
+  const unknown = registry.getUnconsumedStringOverrides();
+  if (unknown.length === 0) return;
+  const available = registry.getDefinitions().map(def => def.title ?? def.id);
+  const hint = available.length > 0
+    ? `Available inputs: ${available.map(name => `"${name}"`).join(', ')}`
+    : 'This script declares no inputs.';
+  console.error(
+    `Error: unknown --input name${unknown.length > 1 ? 's' : ''} ${unknown.map(name => `"${name}"`).join(', ')}. ${hint}`,
+  );
+  process.exit(2);
 }
 
 async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
@@ -622,6 +642,10 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
     workerSecret: process.env.WORKER_SECRET ?? process.env.QUANTSCRIPT_WORKER_SECRET ?? '',
   }));
 
+  if (opts.inputOverrides && Object.keys(opts.inputOverrides).length > 0) {
+    interpreter.getInputRegistry().setStringOverrides(opts.inputOverrides);
+  }
+
   // ── Detect live script → downgrade to forwardtest mode ────────────────────
   if (isLiveScript) {
     interpreter.setModeOverride('forwardtest');
@@ -674,6 +698,8 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
 
     // Get FrameModel for renderer/report access
     const model = interpreter.getFrameModel();
+
+    if (result.errors === 0) rejectUnknownInputOverrides(interpreter);
 
     // ── Renderer mode (one-shot snapshot for forwardtest) ─────────────────────────
     if (useRenderer) {
@@ -827,6 +853,8 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
     // Get FrameModel for renderer/report access
     const model = interpreter.getFrameModel();
 
+    if (result.errors === 0) rejectUnknownInputOverrides(interpreter);
+
     // ── Renderer mode ───────────────────────────────────────────────────────
     if (useRenderer) {
       const registry = createDefaultRegistry();
@@ -855,7 +883,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
     // Build the backtest report and print it to console (human-readable).
     // The structured metrics are already in the JSONL via run.summary — no need
     // to duplicate the text report in the machine-readable journal.
-    const report = buildBacktestReport(model, series);
+    const report = buildBacktestReport(model, series, interpreter.getInputRegistry().getResolvedInputs());
     for (const line of report.lines) console.log(line);
 
     // Journal location — the JSONL file is the machine-readable record of the run
@@ -880,7 +908,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
         barCount: seriesBars.length,
         startTime: seriesBars.length > 0 ? new Date(seriesBars[0].time * 1000).toISOString() : null,
         endTime: seriesBars.length > 0 ? new Date(seriesBars[seriesBars.length - 1].time * 1000).toISOString() : null,
-        inputs: Object.fromEntries((model.outputs.inputs ?? []).map(inp => [inp.title ?? inp.id, inp.defval])),
+        inputs: interpreter.getInputRegistry().getResolvedInputs(),
       };
       console.log('=== SUMMARY JSON ===');
       console.log(JSON.stringify(summary));
@@ -940,7 +968,11 @@ interface BacktestReport {
  * The shared function produces the canonical Results / Risk / Account / Activity
  * sections; this wrapper adds the two sections that only the CLI has data for.
  */
-function buildBacktestReport(model: FrameModel, series: CandleSeries): BacktestReport {
+function buildBacktestReport(
+  model: FrameModel,
+  series: CandleSeries,
+  resolvedInputs?: Record<string, number | boolean | string | null>,
+): BacktestReport {
   const bars = series.candles;
   const symbol = series.instrument.symbol;
   const timeframe = series.timeframe;
@@ -959,12 +991,14 @@ function buildBacktestReport(model: FrameModel, series: CandleSeries): BacktestR
   if (hlineCount > 0) chartParts.push(`${hlineCount} hline${hlineCount !== 1 ? 's' : ''}`);
   if (shapeCount > 0) chartParts.push(`${shapeCount} trade_marker${shapeCount !== 1 ? 's' : ''}`);
 
-  // Script input labels
+  // Script input labels — show the values the run actually used, which differ
+  // from defval when --input overrides are supplied.
   const inputStrs: string[] = [];
   if (inputs && inputs.length > 0) {
     for (const inp of inputs) {
       const label = inp.title ?? inp.id;
-      inputStrs.push(`${label}=${inp.defval}`);
+      const value = resolvedInputs && label in resolvedInputs ? resolvedInputs[label] : inp.defval;
+      inputStrs.push(`${label}=${value}`);
     }
   }
 
@@ -1180,11 +1214,31 @@ if (snapshotFreqIdx !== -1 && snapshotFreqIdx + 1 < args.length) {
   if (v === 'daily' || v === 'monthly') snapshotFreqValue = v;
 }
 
+// --input name=value (repeatable; name is the input title or registered id)
+const inputOverrides: Record<string, string> = {};
+const inputFlagPositions: number[] = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] !== '--input') continue;
+  const raw = args[i + 1];
+  if (raw === undefined) {
+    console.error('Error: --input requires name=value');
+    process.exit(2);
+  }
+  const eq = raw.indexOf('=');
+  if (eq <= 0) {
+    console.error(`Invalid --input "${raw}": expected name=value`);
+    process.exit(2);
+  }
+  inputOverrides[raw.slice(0, eq).trim()] = raw.slice(eq + 1);
+  inputFlagPositions.push(i, i + 1);
+}
+
 // Remove named flags and their values from args to get clean positional args
 const flagPositions = new Set<number>();
 for (const [idx] of [[rendererIdx], [symbolIdx], [adapterIdx], [timeframeIdx], [barsIdx], [fileIdx], [fillFileIdx], [fromIdx], [toIdx], [pollIdx], [maxPollsIdx], [logLevelIdx], [loglevelIdx], [journalDirIdx], [journalNameIdx], [jsonlLevelIdx], [journalLevelIdx], [snapshotFreqIdx]]) {
   if (idx !== -1) { flagPositions.add(idx); flagPositions.add(idx + 1); }
 }
+for (const pos of inputFlagPositions) flagPositions.add(pos);
 // Boolean flags take no value — remove only the flag itself
 for (const idx of [quietIdx, jsonlNoneIdx, noJournalIdx, jsonlTradesIdx, jsonlFullIdx, summaryJsonIdx]) {
   if (idx !== -1) flagPositions.add(idx);
@@ -1221,6 +1275,8 @@ run1 options:
   --jsonl-level <level>   Minimum severity for JSONL journal entries (default: info)
   --snapshot-freq <freq>  Account snapshot frequency: daily (default) or monthly
   --summary-json          Print machine-readable summary JSON after the report
+  --input <name=value>    Override a script input (repeatable; name is the input
+                          title or its id, e.g. --input "Fast Length=20")
 
 Notes:
   run1: Executes once and exits. If mode({ type: "live" }), auto-downgrades to forwardtest (SimBroker).
@@ -1234,7 +1290,7 @@ Notes:
 switch (subcommand) {
   case 'run1':
     if (cleanArgs.length < 2) {
-      console.error('Usage: quantscript run1 <file.qs> [--symbol <ticker>] [--timeframe <tf>] [--bars <count>] [--adapter <name>] [--renderer <name>] [--poll <seconds>] [--max-polls <count>]');
+      console.error('Usage: quantscript run1 <file.qs> [--symbol <ticker>] [--timeframe <tf>] [--bars <count>] [--adapter <name>] [--renderer <name>] [--poll <seconds>] [--max-polls <count>] [--input <name=value>]...');
       process.exit(1);
     }
     run1Command(cleanArgs[1], {
@@ -1259,6 +1315,7 @@ switch (subcommand) {
       jsonlLevel: jsonlLevelValue,
       snapshotFreq: snapshotFreqValue,
       summaryJson: summaryJsonValue,
+      inputOverrides: Object.keys(inputOverrides).length > 0 ? inputOverrides : undefined,
     });
     break;
   default:

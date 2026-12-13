@@ -5,11 +5,9 @@
 // - MarkPriceFill: fill at mark price (for crypto futures)
 // - OrderBookFill: placeholder for L2 depth matching (future)
 
-import type { Candle } from '@quantscript/data';
-import type { Direction, Order, ExitOrder, Trade, StrategyConfig } from '../types.ts';
+import { getSymbolDefaults, type Candle } from '@quantscript/data';
+import type { Order, ExitOrder, Trade, StrategyConfig } from '../types.ts';
 import type { FillStrategy, FillResult, ExitResult } from './types.ts';
-
-const TICK_SIZE = 0.01; // Default tick size for slippage calculation
 
 // ── Exit/Trade Lookup Helpers ─────────────────────────────────────────────────────
 // Bracket exits are attached to a position by its unique ticket. entryId is
@@ -297,7 +295,7 @@ export class BarTouchFill implements FillStrategy {
       if (!trade) continue;
       // Trail from the exit-side series: longs exit at bid, shorts at ask.
       const xbar = trade.direction === 'buy' ? bidBar : askBar;
-      const trailAmount = (exit.trailPoints ?? exit.trailOffset ?? 0) * TICK_SIZE;
+      const trailAmount = (exit.trailPoints ?? exit.trailOffset ?? 0) * getSymbolDefaults(trade.symbol ?? '').point;
       if (trade.direction === 'buy') {
         const newStop = xbar.high - trailAmount;
         if (exit.trailingStopPrice == null || newStop > exit.trailingStopPrice) {
@@ -335,7 +333,7 @@ export class BarTouchFill implements FillStrategy {
     const xbar = this.execBar(bar, order.direction === 'buy' ? 'ask' : 'bid', config);
     switch (order.orderType) {
       case 'market':
-        return this.resolveMarketFillPrice(order.direction, xbar, config);
+        return this.resolveMarketFillPrice(order, xbar, config);
       case 'limit': {
         if (order.limitPrice == null) return null;
         if (order.direction === 'buy') {
@@ -357,10 +355,10 @@ export class BarTouchFill implements FillStrategy {
     }
   }
 
-  private resolveMarketFillPrice(direction: Direction, bar: Candle, config: StrategyConfig): number {
-    const slip = config.slippage * TICK_SIZE;
+  private resolveMarketFillPrice(order: Order, bar: Candle, config: StrategyConfig): number {
+    const slip = config.slippage * getSymbolDefaults(order.symbol ?? '').point;
     let price = bar.open;
-    price += direction === 'buy' ? slip : -slip;
+    price += order.direction === 'buy' ? slip : -slip;
     return Math.max(bar.low, Math.min(bar.high, price));
   }
 }

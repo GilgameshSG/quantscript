@@ -1,10 +1,8 @@
 // ── Bar Wake Fill ─────────────────────────────────────────────────────────────────
 
-import type { Candle } from '@quantscript/data';
-import type { Direction, Order, ExitOrder, Trade, StrategyConfig } from '../types.ts';
+import { getSymbolDefaults, type Candle } from '@quantscript/data';
+import type { Order, ExitOrder, Trade, StrategyConfig } from '../types.ts';
 import type { FillStrategy, FillResult, ExitResult } from './types.ts';
-
-const TICK_SIZE = 0.01; // Default tick size for slippage calculation
 
 // ── Exit/Trade Lookup Helpers ─────────────────────────────────────────────────────
 
@@ -202,7 +200,7 @@ export class BarWakeFill implements FillStrategy {
       const trade = resolveParentTrade(exit, maps);
       if (!trade) continue;
 
-      const trailAmount = (exit.trailPoints ?? exit.trailOffset ?? 0) * TICK_SIZE;
+      const trailAmount = (exit.trailPoints ?? exit.trailOffset ?? 0) * getSymbolDefaults(trade.symbol ?? '').point;
       const closePrice = bar.close;
 
       if (trade.direction === 'buy') {
@@ -223,7 +221,7 @@ export class BarWakeFill implements FillStrategy {
 
   private tryFillOrderAtClose(order: Order, bar: Candle, config: StrategyConfig): number | null {
     const closePrice = bar.close;
-    const slip = config.slippage * TICK_SIZE;
+    const slip = config.slippage * getSymbolDefaults(order.symbol ?? '').point;
 
     switch (order.orderType) {
       case 'market': {

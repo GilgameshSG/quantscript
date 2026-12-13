@@ -32,6 +32,9 @@ export interface InputDefinition {
 export class InputRegistry {
   private definitions: InputDefinition[] = [];
   private overrides = new Map<string, QSValue>();
+  private stringOverrides = new Map<string, string>();
+  private consumedStringOverrides = new Set<string>();
+  private resolved = new Map<string, QSValue>();
   private callCounters: Record<string, number> = {};
 
   setOverride(id: string, value: QSValue): void {
@@ -44,15 +47,52 @@ export class InputRegistry {
     }
   }
 
+  /**
+   * Raw CLI overrides (`--input name=value`). Values stay strings until an
+   * input with a matching title or id registers, so they can be coerced with
+   * the declared type and options.
+   */
+  setStringOverrides(overrides: Record<string, string>): void {
+    for (const [k, v] of Object.entries(overrides)) {
+      this.stringOverrides.set(k, v);
+    }
+  }
+
+  /** Raw override keys that never matched any registered input. */
+  getUnconsumedStringOverrides(): string[] {
+    return [...this.stringOverrides.keys()].filter(k => !this.consumedStringOverrides.has(k));
+  }
+
   register(def: InputDefinition): QSValue {
     this.definitions.push(def);
-    const override = this.overrides.get(def.id);
-    return override ?? def.defval;
+    const explicit = this.overrides.get(def.id);
+    const raw = explicit ? undefined : this.takeStringOverride(def);
+    const resolved = explicit ?? (raw !== undefined ? coerceOverride(def, raw) : def.defval);
+    this.resolved.set(def.id, resolved);
+    return resolved;
+  }
+
+  private takeStringOverride(def: InputDefinition): string | undefined {
+    const keys = def.title != null ? [def.title, def.id] : [def.id];
+    for (const key of keys) {
+      const raw = this.stringOverrides.get(key);
+      if (raw !== undefined) {
+        this.consumedStringOverrides.add(key);
+        return raw;
+      }
+    }
+    return undefined;
+  }
+
+  /** Record the value an input actually resolved to (after clamping/rounding). */
+  setResolved(id: string, value: QSValue): void {
+    this.resolved.set(id, value);
   }
 
   /** Reset definitions and call counters for a fresh execution, preserving overrides. */
   resetForExecution(): void {
     this.definitions = [];
+    this.resolved.clear();
     this.callCounters = {};
   }
 
@@ -65,8 +105,7 @@ export class InputRegistry {
     const out: Record<string, number | boolean | string | null> = {};
     for (const def of this.definitions) {
       const label = def.title ?? def.id;
-      const override = this.overrides.get(def.id);
-      const resolved = override ?? def.defval;
+      const resolved = this.resolved.get(def.id) ?? def.defval;
       if (resolved.kind === 'number' || resolved.kind === 'boolean' || resolved.kind === 'string') {
         out[label] = resolved.value;
       } else {
@@ -84,6 +123,41 @@ export class InputRegistry {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Coerce a `--input name=value` string using the input's declared type. */
+function coerceOverride(def: InputDefinition, raw: string): QSValue {
+  const label = def.title ?? def.id;
+  const invalid = (expected: string): never => {
+    throw new Error(`Invalid --input value "${raw}" for "${label}": expected ${expected}`);
+  };
+
+  switch (def.type) {
+    case 'int': {
+      const n = Number(raw);
+      if (raw.trim() === '' || !Number.isFinite(n) || !Number.isInteger(n)) invalid('an integer');
+      return qsNumber(n);
+    }
+    case 'float': {
+      const n = Number(raw);
+      if (raw.trim() === '' || !Number.isFinite(n)) invalid('a number');
+      return qsNumber(n);
+    }
+    case 'bool': {
+      const v = raw.trim().toLowerCase();
+      if (v === 'true' || v === '1') return qsBool(true);
+      if (v === 'false' || v === '0') return qsBool(false);
+      return invalid('true or false');
+    }
+    case 'string': {
+      if (def.options && def.options.length > 0 && !def.options.includes(raw)) {
+        throw new Error(
+          `Invalid --input value "${raw}" for "${label}": expected one of ${def.options.map(o => `"${o}"`).join(', ')}`,
+        );
+      }
+      return qsString(raw);
+    }
+  }
+}
 
 function argString(v: QSValue | undefined): string | undefined {
   if (!v || isNull(v)) return undefined;
@@ -137,8 +211,9 @@ export function createInputBuiltins(registry: InputRegistry): BuiltinDef[] {
         let n = toNumber(result);
         if (def.min_value !== undefined) n = Math.max(def.min_value, n);
         if (def.max_value !== undefined) n = Math.min(def.max_value, n);
-        if (type === 'int') return qsNumber(Math.round(n));
-        return qsNumber(n);
+        const final = type === 'int' ? qsNumber(Math.round(n)) : qsNumber(n);
+        registry.setResolved(def.id, final);
+        return final;
       }
 
       return result;
