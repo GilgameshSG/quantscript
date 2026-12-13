@@ -89,6 +89,10 @@ directly instead of a public issue.
 
 ## Submitting a pull request
 
+See [docs/qa-pr-workflow.md](docs/qa-pr-workflow.md) for how a fix moves from
+issue to merged PR: roles, review steps, and what happens when a change needs
+rework or is rejected.
+
 1. Fork the repo and create a branch from `main`.
 2. Make one focused change per PR. Link the issue it fixes
    (`Fixes #123`) so the repro and discussion stay in one place.
