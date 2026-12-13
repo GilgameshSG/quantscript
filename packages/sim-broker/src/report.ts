@@ -41,7 +41,7 @@ export interface BacktestReport {
   /** Full performance metrics (null when the run produced no trading). */
   metrics: PerformanceMetrics | null;
   /** Risk section, derived from metrics (null when no trading). */
-  risk: Record<string, number> | null;
+  risk: Record<string, number | null> | null;
   /** Account section: initial capital / final equity (null when no trading). */
   account: { initialCapital: number; finalEquity: number } | null;
   /** Activity section: order/fill/volume aggregation. */
@@ -125,7 +125,7 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
   // The mark-to-market max drawdown (realized + unrealized) is the true risk
   // measure; the realized-only figure only moves when positions close, so an
   // open basket sitting underwater is invisible to it.
-  const risk: Record<string, number> = {
+  const risk: Record<string, number | null> = {
     maxDrawdownOpen: m.maxDrawdownOpen,
     maxDrawdownOpenPercent: m.maxDrawdownOpenPercent,
     maxDrawdownClosed: m.maxDrawdownClosed,
@@ -140,10 +140,13 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
   lines.push(`Max Drawdown (open): ${m.maxDrawdownOpen.toFixed(2)} (${m.maxDrawdownOpenPercent.toFixed(2)}% of peak equity)`);
   lines.push(`Max Drawdown (closed): ${m.maxDrawdownClosed.toFixed(2)} (${m.maxDrawdownClosedPercent.toFixed(2)}% of peak equity)`);
   lines.push(`Max DD Duration: ${m.maxDrawdownDurationBars} bars`);
-  lines.push(`Sharpe Ratio: ${m.sharpeRatio.toFixed(3)}`);
-  lines.push(`Sortino Ratio: ${m.sortinoRatio.toFixed(3)}`);
-  lines.push(`Calmar (ann.): ${m.calmarRatio.toFixed(3)}`);
+  lines.push(`Sharpe Ratio: ${fmtOrNull(m.sharpeRatio, 3)}`);
+  lines.push(`Sortino Ratio: ${fmtOrNull(m.sortinoRatio, 3)}`);
+  lines.push(`Calmar (ann.): ${fmtOrNull(m.calmarRatio, 3)}`);
   lines.push(`Recovery Factor: ${m.recoveryFactor.toFixed(3)}`);
+  if (m.sharpeRatio == null) {
+    lines.push('  Annualised ratios (Sharpe, Sortino, Calmar) are omitted until the backtest covers at least 7 days.');
+  }
 
   // ── Multi-granularity comparison ─────────────────────────────────────────────
   if (m.daily || m.monthly) {
@@ -153,9 +156,9 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
     const hdr = padR('Metric', 18) + padL('Bar', 10) + padL('Daily', 10) + padL('Monthly', 10);
     lines.push(hdr);
 
-    const barSharpe = m.sharpeRatio.toFixed(2);
-    const barSortino = m.sortinoRatio.toFixed(2);
-    const barCalmar = m.calmarRatio.toFixed(2);
+    const barSharpe = fmtOrNull(m.sharpeRatio, 2);
+    const barSortino = fmtOrNull(m.sortinoRatio, 2);
+    const barCalmar = fmtOrNull(m.calmarRatio, 2);
     const barDD = m.maxDrawdownOpenPercent.toFixed(2) + '%';
     const barVol = '—';
 

@@ -103,6 +103,12 @@ const MISSING_FILE_SCRIPT = `candles({ adapter: "csv", file: "./does-not-exist.c
 plot(close);
 `;
 
+// The core CLI registers only csv/parquet — an online provider must fail fast
+// instead of producing a 0-bar, 0-trade report.
+const ONLINE_PROVIDER_SCRIPT = `mode({ type: "backtest", script_name: "Online Provider" });
+candles({ symbol: "BTCUSD", resolution: "1h", bars: 20, adapter: "demotrader.net" });
+`;
+
 async function runCli(scriptPath: string): Promise<{ code: number; output: string }> {
   try {
     const { stdout, stderr } = await execFileP(
@@ -123,6 +129,7 @@ describe('CLI run1: csv data source', () => {
     fs.writeFileSync(path.join(fixtureDir, 'BTCUSD_1h.csv'), PRIMARY_CSV);
     fs.writeFileSync(path.join(fixtureDir, 'windowed.qs'), WINDOWED_SCRIPT);
     fs.writeFileSync(path.join(fixtureDir, 'missing-file.qs'), MISSING_FILE_SCRIPT);
+    fs.writeFileSync(path.join(fixtureDir, 'online-provider.qs'), ONLINE_PROVIDER_SCRIPT);
   });
 
   afterAll(() => {
@@ -143,5 +150,12 @@ describe('CLI run1: csv data source', () => {
     const { code, output } = await runCli(path.join(fixtureDir, 'missing-file.qs'));
     expect(code).not.toBe(0);
     expect(output).toContain('Failed to load CSV data');
+  }, 180_000);
+
+  it('exits with an actionable error when an online provider is declared on the local CLI', async () => {
+    const { code, output } = await runCli(path.join(fixtureDir, 'online-provider.qs'));
+    expect(code).not.toBe(0);
+    expect(output).toContain('"demotrader.net" is not available in the local CLI');
+    expect(output).toContain('--adapter csv --file');
   }, 180_000);
 });

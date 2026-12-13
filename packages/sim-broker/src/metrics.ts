@@ -3,6 +3,18 @@
 import type { Trade, EquitySnapshot, PerformanceMetrics, AggregatedRiskMetrics } from './types.ts';
 
 /**
+ * Covered days below which annualised ratios (Sharpe, Sortino, Calmar) are
+ * reported as null instead of extrapolated. Annualising a few hours of returns
+ * produced absurd public figures — Sharpe 10.5 / Calmar 1427 on a 500-bar 5m
+ * window — so short runs report "n/a" until the span is meaningful. Same floor
+ * as MIN_ANNUALISATION_DAYS in @quantscript/analytics and the platform's roi.ts;
+ * keep the three in step.
+ */
+export const MIN_ANNUALISATION_DAYS = 7;
+
+const SECONDS_PER_DAY = 86400;
+
+/**
  * Compute comprehensive performance metrics from closed trades and equity history.
  * Pure function — no side effects.
  */
@@ -72,9 +84,18 @@ export function computeMetrics(
     if (realizedBalance < minimumBalance) minimumBalance = realizedBalance;
   }
 
+  // ── Covered span ─────────────────────────────────────────────────────────────
+  // Annualised ratios extrapolate whatever window they are given into a full
+  // year, so below MIN_ANNUALISATION_DAYS they are noise (and, on a short
+  // window, wildly inflated). Drawdown, P&L and trade stats stay valid.
+  const coveredSeconds = equityHistory.length >= 2
+    ? equityHistory[equityHistory.length - 1].time - equityHistory[0].time
+    : 0;
+  const annualizable = coveredSeconds / SECONDS_PER_DAY >= MIN_ANNUALISATION_DAYS;
+
   // ── Sharpe / Sortino (computed from per-trade returns for accuracy) ────────────
-  const sharpeRatio = computeSharpeRatio(closedTrades, initialCapital);
-  const sortinoRatio = computeSortinoRatio(closedTrades, initialCapital);
+  const sharpeRatio = annualizable ? computeSharpeRatio(closedTrades, initialCapital) : null;
+  const sortinoRatio = annualizable ? computeSortinoRatio(closedTrades, initialCapital) : null;
 
   if (totalTrades === 0) {
     return {
@@ -83,6 +104,7 @@ export function computeMetrics(
       maxDrawdownOpen, maxDrawdownOpenPercent,
       worstOpenPnl, minimumBalance, maxDrawdownDurationBars,
       sharpeRatio, sortinoRatio,
+      calmarRatio: annualizable ? 0 : null,
       totalCommission, totalSwap,
     };
   }
@@ -130,9 +152,11 @@ export function computeMetrics(
       annualizedReturnPct = totalReturnPct * (1 / years);
     }
   }
-  const calmarRatio = maxDrawdownOpenPercent > 0
-    ? (annualizedReturnPct / 100) / (maxDrawdownOpenPercent / 100)
-    : 0;
+  const calmarRatio = !annualizable
+    ? null
+    : maxDrawdownOpenPercent > 0
+      ? (annualizedReturnPct / 100) / (maxDrawdownOpenPercent / 100)
+      : 0;
   // Recovery factor: simple dollar-based ratio (net profit / max open DD $).
   const recoveryFactor = maxDrawdownOpen > 0 ? netProfit / maxDrawdownOpen : 0;
 
@@ -266,6 +290,13 @@ function computeAggregatedRiskMetrics(
   equityHistory: EquitySnapshot[],
   period: 'daily' | 'monthly',
 ): AggregatedRiskMetrics | null {
+  // A period-aggregated ratio is still an annualised figure: require the same
+  // covered-span floor before reporting one.
+  const coveredSeconds = equityHistory.length >= 2
+    ? equityHistory[equityHistory.length - 1].time - equityHistory[0].time
+    : 0;
+  if (coveredSeconds / SECONDS_PER_DAY < MIN_ANNUALISATION_DAYS) return null;
+
   const collapsed = collapseEquityCurve(equityHistory, period);
   if (collapsed.length < 3) return null;
 

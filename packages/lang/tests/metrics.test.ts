@@ -69,10 +69,11 @@ describe('floating max drawdown', () => {
   });
 
   it('anchors Calmar / recovery factor on floating DD, not realized', () => {
+    // Span ≥ 7 days so the annualised Calmar is reported (see the guard tests).
     const equityHistory = [
-      snap(0, 10000, 0),
-      snap(1, 8000, 0), // -2000 floating trough
-      snap(2, 11000, 1000),
+      snapAt(0, utcDate(2024, 1, 1), 10000, 0),
+      snapAt(1, utcDate(2024, 1, 5), 8000, 0), // -2000 floating trough
+      snapAt(2, utcDate(2024, 1, 9), 11000, 1000),
     ];
     const closedTrades = [trade(1, 1000, 2)];
 
@@ -91,7 +92,11 @@ describe('floating max drawdown', () => {
   });
 
   it('reports zero floating drawdown for a monotonic equity curve', () => {
-    const equityHistory = [snap(0, 10000, 0), snap(1, 10100, 100), snap(2, 10300, 300)];
+    const equityHistory = [
+      snapAt(0, utcDate(2024, 1, 1), 10000, 0),
+      snapAt(1, utcDate(2024, 1, 5), 10100, 100),
+      snapAt(2, utcDate(2024, 1, 9), 10300, 300),
+    ];
     const closedTrades = [trade(1, 100, 1), trade(2, 200, 2)];
 
     const m = computeMetrics(closedTrades, equityHistory, 10000);
@@ -105,13 +110,21 @@ describe('floating max drawdown', () => {
 
 describe('sortino ratio', () => {
   it('is zero with fewer than two trades', () => {
-    const m = computeMetrics([trade(1, 100, 1)], [snap(0, 10000, 0), snap(1, 10100, 100)], 10000);
+    const m = computeMetrics(
+      [trade(1, 100, 1)],
+      [snapAt(0, utcDate(2024, 1, 1), 10000, 0), snapAt(1, utcDate(2024, 1, 9), 10100, 100)],
+      10000,
+    );
     expect(m.sortinoRatio).toBe(0);
   });
 
   it('is zero when there are no losing trades', () => {
     const closedTrades = [trade(1, 100, 1), trade(2, 200, 2)];
-    const equityHistory = [snap(0, 10000, 0), snap(1, 10100, 100), snap(2, 10300, 300)];
+    const equityHistory = [
+      snapAt(0, utcDate(2024, 1, 1), 10000, 0),
+      snapAt(1, utcDate(2024, 1, 5), 10100, 100),
+      snapAt(2, utcDate(2024, 1, 9), 10300, 300),
+    ];
     const m = computeMetrics(closedTrades, equityHistory, 10000);
     expect(m.sortinoRatio).toBe(0);
   });
@@ -126,15 +139,53 @@ describe('sortino ratio', () => {
       trade(4, 900, 4),
     ];
     const equityHistory = [
-      snap(0, 10000, 0),
-      snap(1, 9990, -10),
-      snap(2, 10490, 490),
-      snap(3, 11190, 1190),
-      snap(4, 12090, 2090),
+      snapAt(0, utcDate(2024, 1, 1), 10000, 0),
+      snapAt(1, utcDate(2024, 1, 3), 9990, -10),
+      snapAt(2, utcDate(2024, 1, 5), 10490, 490),
+      snapAt(3, utcDate(2024, 1, 7), 11190, 1190),
+      snapAt(4, utcDate(2024, 1, 9), 12090, 2090),
     ];
     const m = computeMetrics(closedTrades, equityHistory, 10000);
-    expect(m.sortinoRatio).toBeGreaterThan(m.sharpeRatio);
+    expect(m.sortinoRatio).toBeGreaterThan(m.sharpeRatio!);
     expect(m.sortinoRatio).toBeGreaterThan(0);
+  });
+});
+
+describe('annualisation guard', () => {
+  it('nulls bar-level ratios when the equity span is under 7 days', () => {
+    // ~1.25 days of 5m-style data — the /labs 500-bar window case.
+    const equityHistory = [
+      snapAt(0, utcDate(2024, 1, 1, 0), 10000, 0),
+      snapAt(1, utcDate(2024, 1, 1, 8), 10200, 200),
+      snapAt(2, utcDate(2024, 1, 1, 16), 10050, 50), // floating dip keeps recovery factor defined
+      snapAt(3, utcDate(2024, 1, 2, 6), 10300, 300),
+    ];
+    const closedTrades = [trade(1, 100, 1), trade(2, 200, 2)];
+    const m = computeMetrics(closedTrades, equityHistory, 10000);
+
+    expect(m.sharpeRatio).toBeNull();
+    expect(m.sortinoRatio).toBeNull();
+    expect(m.calmarRatio).toBeNull();
+    expect(m.recoveryFactor).toBeGreaterThan(0); // non-annualised metrics stay valid
+    expect(m.daily).toBeNull();
+    expect(m.monthly).toBeNull();
+  });
+
+  it('reports ratios once the span covers at least 7 days', () => {
+    const equityHistory = [
+      snapAt(0, utcDate(2024, 1, 1), 10000, 0),
+      snapAt(1, utcDate(2024, 1, 5), 9900, -100),
+      snapAt(2, utcDate(2024, 1, 9), 10300, 300),
+    ];
+    const closedTrades = [trade(1, -100, 1), trade(2, 400, 2)];
+    const m = computeMetrics(closedTrades, equityHistory, 10000);
+
+    expect(m.sharpeRatio).not.toBeNull();
+    expect(m.sortinoRatio).not.toBeNull();
+    expect(m.calmarRatio).not.toBeNull();
+    expect(Number.isFinite(m.sharpeRatio!)).toBe(true);
+    expect(Number.isFinite(m.sortinoRatio!)).toBe(true);
+    expect(Number.isFinite(m.calmarRatio!)).toBe(true);
   });
 });
 
@@ -226,23 +277,27 @@ describe('aggregated risk metrics (daily / monthly)', () => {
   });
 
   it('computes daily metrics from multi-day equity history', () => {
-    // 5 days of data, one snapshot per day (last bar of each day)
+    // 9 days of data, one snapshot per day (last bar of each day)
     const equityHistory = [
       snapAt(0, utcDate(2024, 1, 1, 23), 10000, 0),    // Day 1 end
       snapAt(1, utcDate(2024, 1, 2, 23), 10200, 200),   // Day 2 end
       snapAt(2, utcDate(2024, 1, 3, 23), 10100, 100),   // Day 3 end
       snapAt(3, utcDate(2024, 1, 4, 23), 10400, 400),   // Day 4 end
       snapAt(4, utcDate(2024, 1, 5, 23), 10500, 500),   // Day 5 end
+      snapAt(5, utcDate(2024, 1, 6, 23), 10600, 600),   // Day 6 end
+      snapAt(6, utcDate(2024, 1, 7, 23), 10400, 400),   // Day 7 end
+      snapAt(7, utcDate(2024, 1, 8, 23), 10500, 500),   // Day 8 end
+      snapAt(8, utcDate(2024, 1, 9, 23), 10500, 500),   // Day 9 end
     ];
     const closedTrades = [trade(1, 500, 4)];
     const m = computeMetrics(closedTrades, equityHistory, 10000);
 
     expect(m.daily).not.toBeNull();
-    expect(m.daily!.periodsCount).toBe(5);
+    expect(m.daily!.periodsCount).toBe(9);
     // Total return = (10500 - 10000) / 10000 = 5%
     expect(m.daily!.totalReturn).toBeCloseTo(0.05, 5);
-    // Max DD: peak 10200 (day 2), trough 10100 (day 3) → 100 / 10200 ≈ 0.98%
-    expect(m.daily!.maxDrawdownPercent).toBeCloseTo(0.98, 0);
+    // Max DD: peak 10600 (day 6), trough 10400 (day 7) → 200 / 10600 ≈ 1.89%
+    expect(m.daily!.maxDrawdownPercent).toBeCloseTo(1.89, 1);
     // Sharpe should be positive (overall upward trend)
     expect(m.daily!.sharpeRatio).toBeGreaterThan(0);
   });
@@ -281,6 +336,11 @@ describe('aggregated risk metrics (daily / monthly)', () => {
       snapAt(4, utcDate(2024, 1, 3, 23), 10300, 300),
       // Day 4: new high
       snapAt(5, utcDate(2024, 1, 4, 23), 10800, 800),
+      // Days 5–8: extend past the 7-day annualisation floor
+      snapAt(6, utcDate(2024, 1, 5, 23), 10600, 600),
+      snapAt(7, utcDate(2024, 1, 6, 23), 10900, 900),
+      snapAt(8, utcDate(2024, 1, 7, 23), 10800, 800),
+      snapAt(9, utcDate(2024, 1, 8, 23), 11000, 1000),
     ];
     const closedTrades = [trade(1, 800, 5)];
     const m = computeMetrics(closedTrades, equityHistory, 10000);

@@ -539,17 +539,14 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
         process.exit(1);
       }
     } else {
-      // Unknown or unsupported provider — skip fetch
-      series = {
-        instrument: { symbol: '', displayName: '', assetClass: 'STOCKS' },
-        timeframe: effectiveTimeframe ?? '',
-        source: 'none',
-        candles: [],
-        fetchTime: Math.floor(Date.now() / 1000),
-      };
-      if (!useRenderer) {
-        log(`Unknown or unsupported provider "${effectiveProvider}" — skipping data fetch`, LogLevel.WARN, 'status');
-      }
+      // Unknown or unsupported provider — the local CLI can only read files.
+      // Fail fast: silently running with 0 bars produces a meaningless report.
+      console.error(
+        `Data provider "${effectiveProvider}" is not available in the local CLI — it reads candles from CSV/Parquet files only.\n` +
+        `  Local file:  candles({ adapter: "csv", file: "./data/BTCUSD_1h.csv" }), or --adapter csv --file <path>\n` +
+        `  Online feed: run the script in the Playground (https://www.quantscript.com/playground), which streams from demotrader.net and twelvedata.`,
+      );
+      process.exit(1);
     }
   } else {
     // No candles() declaration or incomplete parameters — start with empty data
@@ -928,7 +925,7 @@ interface BacktestReport {
   /** Full performance metrics (null when the run produced no trading). */
   metrics: PerformanceMetrics | null;
   /** Risk section, derived from metrics (null when no trading). */
-  risk: Record<string, number> | null;
+  risk: Record<string, number | null> | null;
   /** Account section: initial capital / final equity (null when no trading). */
   account: { initialCapital: number; finalEquity: number } | null;
   /** Resolved script inputs as label=value strings. */

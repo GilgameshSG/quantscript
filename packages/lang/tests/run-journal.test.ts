@@ -293,6 +293,15 @@ describe('StdoutSink', () => {
     expect(line).toContain('netProfit=345.6');
     expect(line).toContain('finalEquity=10345.6');
   });
+
+  it('strips IEEE-754 noise from run.summary netProfit/finalEquity', () => {
+    const line = lineFor('run.summary', {
+      metrics: { totalTrades: 8, netProfit: 543.6499999999978 },
+      finalEquity: 10543.649999999994,
+    });
+    expect(line).toContain('netProfit=543.65');
+    expect(line).toContain('finalEquity=10543.65');
+  });
 });
 
 // ── JsonlSink ──────────────────────────────────────────────────────────────────

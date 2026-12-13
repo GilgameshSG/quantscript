@@ -105,8 +105,8 @@ export class StdoutSink implements RunSink {
       case 'run.summary': {
         const metrics = (data.metrics ?? {}) as Record<string, unknown>;
         const trades = metrics.totalTrades != null ? `${metrics.totalTrades} trades` : '';
-        const pnl = metrics.netProfit != null ? `netProfit=${metrics.netProfit}` : '';
-        const equity = data.finalEquity != null ? `finalEquity=${data.finalEquity}` : '';
+        const pnl = metrics.netProfit != null ? `netProfit=${fmtNum(metrics.netProfit)}` : '';
+        const equity = data.finalEquity != null ? `finalEquity=${fmtNum(data.finalEquity)}` : '';
         return [trades, pnl, equity].filter(Boolean).join(', ');
       }
 

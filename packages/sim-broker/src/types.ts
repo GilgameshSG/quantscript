@@ -237,14 +237,15 @@ export interface PerformanceMetrics {
   minimumBalance: number;
   /** Longest time (in bars) spent below an equity peak before recovering. */
   maxDrawdownDurationBars: number;
-  /** Calmar ratio: annualized return / max drawdown (%). Consistent across bar/daily/monthly. */
-  calmarRatio: number;
+  /** Calmar ratio: annualized return / max drawdown (%). Null until the covered span reaches 7 days. */
+  calmarRatio: number | null;
   /** Recovery factor: net profit / max open drawdown ($) — simple dollar-based ratio. */
   recoveryFactor: number;
-  /** Sortino ratio from per-trade returns (downside deviation only), √252-scaled like sharpeRatio. */
-  sortinoRatio: number;
+  /** Sortino ratio from per-trade returns (downside deviation only), √252-scaled like sharpeRatio. Null until the covered span reaches 7 days. */
+  sortinoRatio: number | null;
   avgTrade: number;
-  sharpeRatio: number;
+  /** Annualized Sharpe ratio from per-trade returns (×√252). Null until the covered span reaches 7 days. */
+  sharpeRatio: number | null;
   percentProfitable: number;
   expectancy: number;
   /** Total commission across all closed trades (already netted into netProfit). */
