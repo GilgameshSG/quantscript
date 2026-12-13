@@ -36,6 +36,27 @@ tooling can route them, reproduce them, and verify a fix without follow-up
 questions. That is the quality bar - the bug report form asks for these
 fields directly.
 
+### Writing the problem summary
+
+The summary (the "What is wrong" field and the issue title) is the part
+everyone reads, and often the only part a non-technical reader sees. Always
+write it in plain, simple English:
+
+- Short sentences. One idea each.
+- Everyday words. No internal names, no jargon, no code words.
+- Say what the user can see, not how the code works.
+- Numbers instead of adjectives.
+- Keep the technical detail (file paths, function names, SQL, log lines) in
+  the repro and output sections, where the fix needs it.
+
+| Avoid | Use |
+| --- | --- |
+| "Leaderboard refresh cron returns errors for rows whose broker account `linkState` is `closed`" | "Three old strategies on the leaderboard cannot be updated, so their profit numbers are stuck at 8 December" |
+| "Performance report does not filter candles before the deployment creation time" | "A strategy started 2 minutes ago shows results from 25 days before it existed" |
+
+The same rule applies to the title, the repro description, and any comment you
+add to an issue.
+
 Scope: this repo covers the SDK packages (lang, ta, sim-broker, data,
 analytics, journal), the backtest tooling, and the docs/examples. Problems
 with the hosted platform (quantscript.com) or DemoTrader can also be filed
@@ -68,7 +89,8 @@ still land, and you will be credited in the issue.
 
 ## Style
 
-- Plain English, short sentences. Numbers over adjectives.
+- Plain English, short sentences. Numbers over adjectives. For bug reports,
+  see "Writing the problem summary" above.
 - Match the surrounding code style; no drive-by refactors.
 - Docs and examples must run as written - test any command you add.
 
