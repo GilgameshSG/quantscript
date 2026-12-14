@@ -53,9 +53,27 @@ const FAIL_CLOSED_MODES = new Set<string>(['live', 'forwardtest']);
 
 export class StatementExprEvaluator {
   private deps: EvalDeps;
+  // Context of the function/callback currently executing. Lets nested builtin
+  // calls inherit a caller-supplied frame (e.g. a secondary-feed callback's
+  // bar index) instead of rebuilding from runtimeCtx.currentFrameIndex.
+  private activeContext: ExecutionContext | null = null;
 
   constructor(deps: EvalDeps) {
     this.deps = deps;
+  }
+
+  private currentContext(): ExecutionContext {
+    return this.activeContext ?? this.deps.buildContext();
+  }
+
+  private async withCallContext<T>(ctx: ExecutionContext | undefined, body: () => Promise<T>): Promise<T> {
+    const prev = this.activeContext;
+    if (ctx) this.activeContext = ctx;
+    try {
+      return await body();
+    } finally {
+      this.activeContext = prev;
+    }
   }
 
   // ── Statement Execution ──────────────────────────────────────────────────
@@ -506,25 +524,27 @@ export class StatementExprEvaluator {
     const capturedEnv = env;
     const self = this;
     const fn: QSCallable = async (args, ctx) => {
-      const scope = capturedEnv.child();
-      for (let i = 0; i < stmt.params.length; i++) {
-        const param = stmt.params[i];
-        const val = args[i] ?? (param.default ? await self.evalExpr(param.default, capturedEnv) : qsNull());
-        scope.define(param.name, val, 'let');
-      }
-      if (Array.isArray(stmt.body)) {
-        try {
-          for (const s of stmt.body) {
-            await self.execStatement(s, scope);
-          }
-        } catch (e) {
-          if (e instanceof ReturnSignal) return e.value;
-          throw e;
+      return self.withCallContext(ctx, async () => {
+        const scope = capturedEnv.child();
+        for (let i = 0; i < stmt.params.length; i++) {
+          const param = stmt.params[i];
+          const val = args[i] ?? (param.default ? await self.evalExpr(param.default, capturedEnv) : qsNull());
+          scope.define(param.name, val, 'let');
         }
-        return qsNull();
-      } else {
-        return await self.evalExpr(stmt.body, scope);
-      }
+        if (Array.isArray(stmt.body)) {
+          try {
+            for (const s of stmt.body) {
+              await self.execStatement(s, scope);
+            }
+          } catch (e) {
+            if (e instanceof ReturnSignal) return e.value;
+            throw e;
+          }
+          return qsNull();
+        } else {
+          return await self.evalExpr(stmt.body, scope);
+        }
+      });
     };
     env.define(stmt.name, { kind: 'function', fn }, 'const');
   }
@@ -816,7 +836,7 @@ export class StatementExprEvaluator {
 
     // Array instance methods (delegated to builtins/array-methods.ts)
     if (obj.kind === 'array') {
-      const result = resolveArrayMemberAccess(obj.values, expr.property, () => this.deps.buildContext());
+      const result = resolveArrayMemberAccess(obj.values, expr.property, () => this.currentContext());
       if (result) return result;
 
       const idx = parseInt(expr.property, 10);
@@ -979,7 +999,7 @@ export class StatementExprEvaluator {
     }
 
     const positional = await this.evalCallArgs(expr.args, env);
-    const ctx = this.deps.buildContext();
+    const ctx = this.currentContext();
 
     try {
       const result = callee.fn(positional, ctx);
@@ -1068,7 +1088,7 @@ export class StatementExprEvaluator {
         const fn = env.get(dottedName);
         if (fn && fn.kind === 'function') {
           const positional = await this.evalCallArgs(expr.args, env);
-          const ctx = this.deps.buildContext();
+          const ctx = this.currentContext();
           try {
             const result = fn.fn(positional, ctx);
             return result instanceof Promise ? await result : result;
@@ -1119,24 +1139,27 @@ export class StatementExprEvaluator {
 
   private evalArrowFunction(expr: AST.ArrowFunctionExpr, env: Environment): QSValue {
     const capturedEnv = env;
+    const self = this;
     const fn: QSCallable = async (args, ctx) => {
-      const scope = capturedEnv.child();
-      for (let i = 0; i < expr.params.length; i++) {
-        scope.define(expr.params[i].name, args[i] ?? qsNull(), 'let');
-      }
-      if (Array.isArray(expr.body)) {
-        try {
-          for (const s of expr.body) {
-            await this.execStatement(s, scope);
-          }
-        } catch (e) {
-          if (e instanceof ReturnSignal) return e.value;
-          throw e;
+      return self.withCallContext(ctx, async () => {
+        const scope = capturedEnv.child();
+        for (let i = 0; i < expr.params.length; i++) {
+          scope.define(expr.params[i].name, args[i] ?? qsNull(), 'let');
         }
-        return qsNull();
-      } else {
-        return await this.evalExpr(expr.body, scope);
-      }
+        if (Array.isArray(expr.body)) {
+          try {
+            for (const s of expr.body) {
+              await self.execStatement(s, scope);
+            }
+          } catch (e) {
+            if (e instanceof ReturnSignal) return e.value;
+            throw e;
+          }
+          return qsNull();
+        } else {
+          return await self.evalExpr(expr.body, scope);
+        }
+      });
     };
     return { kind: 'function', fn };
   }
