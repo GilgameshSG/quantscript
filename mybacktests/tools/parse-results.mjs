@@ -65,6 +65,7 @@ let manifest = null;
 const snapshots = [];
 const basketCloses = [];
 const tradeFills = [];
+const tradeRejections = [];
 
 // Journals are append-mode: a file may contain several stacked runs.
 // Keep only the latest run (identified by the run_id of the last run.summary).
@@ -93,6 +94,9 @@ for (const o of kept) {
   }
   else if (o.type === 'trade.filled') {
     tradeFills.push({ barTime: o.bar_time, ...o.data });
+  }
+  else if (o.type === 'trade.rejected') {
+    tradeRejections.push({ barTime: o.bar_time, ...o.data });
   }
 }
 
@@ -219,6 +223,18 @@ if (!summary && report?.lines) {
     }
   };
 
+  const rejectedLine = get('Rejected');
+  if (rejectedLine) {
+    const totalMatch = rejectedLine.match(/^(\d+)/);
+    const reasonMatch = rejectedLine.match(/top reason: "([^"]*)"/);
+    summary.activity = {
+      rejected: {
+        total: totalMatch ? parseInt(totalMatch[1], 10) : 0,
+        topReason: reasonMatch ? reasonMatch[1] : null,
+      },
+    };
+  }
+
   // The .mjs pipeline emits run.report but no run.summary, so recover the
   // daily/monthly granularity sub-metrics from the report's own granularity block.
   const gIdx = report.lines.findIndex(l => l.includes('Risk Metrics by Granularity'));
@@ -282,6 +298,29 @@ if (summary) {
 // ── Resolve the definitive daily Max DD (open) from engine ──────────────────
 // All risk ratios (Calmar, P&L per unit DD) use the engine's daily-granularity value.
 const dailyMaxDD = summary?.metrics?.daily?.maxDrawdownPercent ?? summary?.metrics?.maxDrawdownOpenPercent ?? 0;
+
+function getRejectedStats() {
+  const eventCount = tradeRejections.length;
+  const summaryRejected = summary?.activity?.rejected;
+  const total = Math.max(eventCount, summaryRejected?.total ?? 0);
+  const reasons = {};
+  for (const r of tradeRejections) {
+    const reason = r.reason || 'unknown';
+    reasons[reason] = (reasons[reason] || 0) + 1;
+  }
+  if (Object.keys(reasons).length === 0 && total > 0) {
+    reasons[summaryRejected?.topReason || 'unknown'] = total;
+  }
+  const ranked = Object.entries(reasons).sort((a, b) => b[1] - a[1]);
+  return {
+    total,
+    eventCount,
+    summaryTotal: summaryRejected?.total ?? 0,
+    reasons,
+    topReason: ranked[0]?.[0] ?? null,
+    topCount: ranked[0]?.[1] ?? 0,
+  };
+}
 
 // ── Summary Table (at-a-glance) ──────────────────────────────────────────────
 if (summary) {
@@ -359,8 +398,10 @@ const months = Object.keys(byMonth).sort();
 if (months.length) {
   // Regime maps are BTCUSD-specific — never apply them to other symbols.
   const showRegime = (manifest?.symbol || '').toUpperCase().startsWith('BTC');
-  // Summary-level journals carry no trade.filled events; report "—", not "0".
+  // Summary-level journals carry no trade events; report "—", not "0".
   const hasFills = tradeFills.length > 0;
+  const hasRejected = tradeRejections.length > 0 || (summary?.activity?.rejected?.total ?? 0) > 0;
+  const hasTradeEvents = hasFills || hasRejected;
   out('\n═══ MONTHLY SUMMARY TABLE ═══');
   const head = '| Month | End Equity | Net P&L | Max DD% | Trades closed | Units |';
   const sep = '|-------|-----------|---------|---------|-------|-------|';
@@ -381,14 +422,28 @@ if (months.length) {
       const dd = monthPeak > 0 ? (monthPeak - s.equity) / monthPeak * 100 : 0;
       if (dd > worstIntraMonthDD) worstIntraMonthDD = dd;
     }
-    const fillCell = hasFills ? String(fills) : '—';
-    const unitsCell = hasFills ? lots.toFixed(2) : '—';
+    const fillCell = hasTradeEvents ? String(fills) : '—';
+    const unitsCell = hasTradeEvents ? lots.toFixed(2) : '—';
     const regimeCells = showRegime ? ` ${OHLC_REGIME[month] || ''} | ${LABELER_REGIME[month] || ''} |` : '';
     out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fillCell} | ${unitsCell} |${regimeCells}`);
     prevEquity = last.equity;
   }
-  if (!hasFills) {
+  if (!hasTradeEvents) {
     out('Note: no trade.filled events in this journal (summary-level) — per-month trade counts unavailable. Rerun with --jsonl-trades.');
+  } else if (!hasFills && hasRejected) {
+    out(`Note: 0 trade.filled events and ${getRejectedStats().total} rejected order(s) — every order request was rejected.`);
+  }
+}
+
+const rejectedStats = getRejectedStats();
+if (rejectedStats.total > 0) {
+  out('\n═══ REJECTED ORDERS ═══');
+  out(`Total rejected: ${rejectedStats.total}`);
+  if (rejectedStats.eventCount > 0) out(`trade.rejected events: ${rejectedStats.eventCount}`);
+  out('| Reason | Count |');
+  out('|--------|-------|');
+  for (const [reason, count] of Object.entries(rejectedStats.reasons).sort((a, b) => b[1] - a[1])) {
+    out(`| ${reason} | ${count} |`);
   }
 }
 
@@ -803,6 +858,10 @@ for (const raw of mdLines) {
   }
   if (l === '═══ MONTHLY SUMMARY TABLE ═══') {
     mdOut += '\n## Monthly Summary Table\n\n';
+    continue;
+  }
+  if (l === '═══ REJECTED ORDERS ═══') {
+    mdOut += '\n## Rejected Orders\n\n';
     continue;
   }
   if (l.startsWith('═══ BASKET CLOSE ANALYSIS')) {
