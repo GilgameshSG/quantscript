@@ -717,6 +717,98 @@ describe('Directory-based multi-file loading', () => {
   });
 });
 
+// ── Single-file metadata overrides and range filtering ─────────────────────
+
+describe('Single-file CSV metadata and range options', () => {
+  let tmpDir: string;
+  const HOUR = 3600;
+  const T0 = Math.floor(Date.UTC(2026, 7, 2, 0) / 1000);
+  const PLAIN_ROWS = [
+    'time,open,high,low,close,volume',
+    `${T0},1,2,0.5,1.5,10`,
+    `${T0 + HOUR},1.5,2.5,1,2,11`,
+    `${T0 + 2 * HOUR},2,3,1.5,2.5,12`,
+    `${T0 + 3 * HOUR},2.5,3.5,2,3,13`,
+  ].join('\n');
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'csv-single-test-'));
+    await fs.writeFile(path.join(tmpDir, 'XAUUSD_1h.csv'), PLAIN_ROWS + '\n');
+    await fs.writeFile(path.join(tmpDir, 'XAUUSD_1h_2026-08_12.csv'), PLAIN_ROWS + '\n');
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('D7: explicit symbol/timeframe override dated filename', async () => {
+    const plain = await fetchCandlesFromCsv({
+      filePath: path.join(tmpDir, 'XAUUSD_1h.csv'),
+      symbol: 'XAUUSD',
+      timeframe: '1h',
+    });
+    const dated = await fetchCandlesFromCsv({
+      filePath: path.join(tmpDir, 'XAUUSD_1h_2026-08_12.csv'),
+      symbol: 'XAUUSD',
+      timeframe: '1h',
+    });
+    for (const result of [plain, dated]) {
+      expect(result.instrument.symbol).toBe('XAUUSD');
+      expect(result.timeframe).toBe('1h');
+      expect(result.candles).toHaveLength(4);
+    }
+    expect(dated.candles).toEqual(plain.candles);
+  });
+
+  it('D8: filename inference strips dated suffixes', () => {
+    const plain = inferMetadataFromFilename('/data/XAUUSD_1h.csv');
+    expect(plain.symbol).toBe('XAUUSD');
+    expect(plain.timeframe).toBe('1h');
+    const monthly = inferMetadataFromFilename('/data/XAUUSD_1h_2026-08.csv');
+    expect(monthly.symbol).toBe('XAUUSD');
+    expect(monthly.timeframe).toBe('1h');
+    const dated = inferMetadataFromFilename('/data/XAUUSD_1h_2026-08_12.csv');
+    expect(dated.symbol).toBe('XAUUSD');
+    expect(dated.timeframe).toBe('1h');
+  });
+
+  it('D9: single file honors from/to range filtering', async () => {
+    const result = await fetchCandlesFromCsv({
+      filePath: path.join(tmpDir, 'XAUUSD_1h_2026-08_12.csv'),
+      symbol: 'XAUUSD',
+      timeframe: '1h',
+      from: T0 + HOUR,
+      to: T0 + 2 * HOUR,
+    });
+    expect(result.candles.map(c => c.time)).toEqual([T0 + HOUR, T0 + 2 * HOUR]);
+  });
+
+  it('D10: textContent honors symbol/timeframe and from/to', async () => {
+    const result = await fetchCandlesFromCsv({
+      textContent: PLAIN_ROWS,
+      symbol: 'XAUUSD',
+      timeframe: '1h',
+      from: T0 + HOUR,
+      to: T0 + 3 * HOUR,
+    });
+    expect(result.instrument.symbol).toBe('XAUUSD');
+    expect(result.timeframe).toBe('1h');
+    expect(result.candles).toHaveLength(3);
+  });
+
+  it('D11: streaming single file honors from/to', async () => {
+    const times: number[] = [];
+    for await (const c of streamCandlesFromCsv({
+      filePath: path.join(tmpDir, 'XAUUSD_1h_2026-08_12.csv'),
+      from: T0 + HOUR,
+      to: T0 + 2 * HOUR,
+    })) {
+      times.push(c.time);
+    }
+    expect(times).toEqual([T0 + HOUR, T0 + 2 * HOUR]);
+  });
+});
+
 // ── Group H: Streaming Fetch (streamCandlesFromCsv) ─────────────────────────
 
 describe('streamCandlesFromCsv', () => {

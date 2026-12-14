@@ -221,7 +221,10 @@ export function inferMetadataFromFilename(filePath: string): CsvCandleMetadata {
 
   // Extract basename
   const basename = filePath.replace(/^.*[\\/]/, '');
-  const match = basename.match(/^([A-Za-z0-9/]+?)(?:_([0-9]+[mhdwMDW]))?\.[Cc][Ss][Vv]$/);
+  // Dated chunk files carry a _YYYY-MM (or _YYYY-MM_DD) suffix that is not
+  // part of the symbol/timeframe identification (XAUUSD_1h_2026-08.csv).
+  const stripped = basename.replace(/_\d{4}-\d{2}(?:[_-]\d{2})?(?=\.[Cc][Ss][Vv]$)/, '');
+  const match = stripped.match(/^([A-Za-z0-9/]+?)(?:_([0-9]+[mhdwMDW]))?\.[Cc][Ss][Vv]$/);
 
   if (match) {
     result.symbol = match[1];
@@ -479,13 +482,23 @@ export function parseCsvText(
 export async function fetchCandlesFromCsv(
   options: CsvCandlesFetchOptions,
 ): Promise<CandleSeries> {
+  // The requested symbol/timeframe must win over comment/filename inference
+  // in every load path — a mislabeled timeframe silently corrupts
+  // cross-timeframe feed alignment downstream.
+  const metadata: CsvCandleMetadata = { ...options.metadata };
+  if (options.symbol && !metadata.symbol) metadata.symbol = options.symbol;
+  if (options.timeframe && !metadata.timeframe) metadata.timeframe = options.timeframe;
+  const opts = { ...options, metadata };
+
   // textContent takes precedence
   if (options.textContent !== undefined) {
-    return parseCsvText(options.textContent, {
-      columnMap: options.columnMap,
-      metadata: options.metadata,
-      log: options.log,
+    const series = parseCsvText(options.textContent, {
+      columnMap: opts.columnMap,
+      metadata: opts.metadata,
+      log: opts.log,
     });
+    series.candles = filterCandleRange(series.candles, opts);
+    return series;
   }
 
   if (options.filePath !== undefined) {
@@ -495,15 +508,17 @@ export async function fetchCandlesFromCsv(
         const fs = await loadNodeFsPromises();
         const stat = await fs.stat(options.filePath);
         if (stat.isDirectory()) {
-          return await fetchCandlesFromDirectory(options.filePath, options, fs);
+          return await fetchCandlesFromDirectory(options.filePath, opts, fs);
         }
         const text = await fs.readFile(options.filePath, 'utf-8');
-        return parseCsvText(text, {
-          columnMap: options.columnMap,
-          metadata: options.metadata,
-          log: options.log,
+        const series = parseCsvText(text, {
+          columnMap: opts.columnMap,
+          metadata: opts.metadata,
+          log: opts.log,
           filePath: options.filePath,
         });
+        series.candles = filterCandleRange(series.candles, opts);
+        return series;
       } catch (err: unknown) {
         if (err instanceof CsvAdapterError) throw err;
         const message = err instanceof Error ? err.message : String(err);
@@ -521,6 +536,26 @@ export async function fetchCandlesFromCsv(
   }
 
   throw new CsvAdapterError('Must provide filePath or textContent');
+}
+
+/** Apply the inclusive [from, to] range filter to parsed candles. */
+function filterCandleRange(
+  candles: Candle[],
+  options: Pick<CsvCandlesFetchOptions, 'from' | 'to'>,
+): Candle[] {
+  let filtered = candles;
+  if (options.from !== undefined) {
+    filtered = filtered.filter(c => c.time >= options.from!);
+  }
+  if (options.to !== undefined) {
+    filtered = filtered.filter(c => c.time <= options.to!);
+  }
+  if (filtered.length === 0) {
+    throw new CsvAdapterError(
+      `No candles remain after filtering to [${options.from ?? '-Inf'}, ${options.to ?? '+Inf'}]`,
+    );
+  }
+  return filtered;
 }
 
 // ── Directory-Based Multi-File Loading ──────────────────────────────────────
@@ -709,7 +744,7 @@ export async function* streamCandlesFromCsv(
 ): AsyncGenerator<Candle, void, void> {
   // textContent takes precedence
   if (options.textContent !== undefined) {
-    yield* streamCsvText(options.textContent, options);
+    yield* streamCsvTextInRange(options.textContent, options);
     return;
   }
 
@@ -723,7 +758,7 @@ export async function* streamCandlesFromCsv(
         return;
       }
       const text = await fs.readFile(options.filePath, 'utf-8');
-      yield* streamCsvText(text, options);
+      yield* streamCsvTextInRange(text, options);
       return;
     }
 
@@ -734,6 +769,25 @@ export async function* streamCandlesFromCsv(
   }
 
   throw new CsvAdapterError('Must provide filePath or textContent');
+}
+
+/** Stream a single CSV text body with inclusive [from, to] range filtering. */
+async function* streamCsvTextInRange(
+  text: string,
+  options: CsvCandlesFetchOptions,
+): AsyncGenerator<Candle, void, void> {
+  let yielded = 0;
+  for (const candle of streamCsvText(text, options)) {
+    if (options.from !== undefined && candle.time < options.from) continue;
+    if (options.to !== undefined && candle.time > options.to) continue;
+    yielded++;
+    yield candle;
+  }
+  if (yielded === 0) {
+    throw new CsvAdapterError(
+      `No candles remain after filtering to [${options.from ?? '-Inf'}, ${options.to ?? '+Inf'}]`,
+    );
+  }
 }
 
 /**

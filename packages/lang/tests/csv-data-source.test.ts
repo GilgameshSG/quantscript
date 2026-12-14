@@ -109,6 +109,28 @@ const ONLINE_PROVIDER_SCRIPT = `mode({ type: "backtest", script_name: "Online Pr
 candles({ symbol: "BTCUSD", resolution: "1h", bars: 20, adapter: "demotrader.net" });
 `;
 
+// No comment metadata in this CSV and a dated filename: the declaration's
+// symbol + resolution_type must label the loaded feed (QS-034).
+const PLAIN_SECONDARY_CSV = `time,open,high,low,close,volume
+1700000000,2000,2010,1990,2005,5
+1700003600,2005,2015,1995,2010,6
+1700007200,2010,2020,2000,2015,7
+1700010800,2015,2025,2005,2020,8
+1700014400,2020,2030,2010,2025,9
+1700018000,2025,2035,2015,2030,10
+`;
+
+const DATED_FEED_SCRIPT = `candles({ adapter: "csv", file: "./BTCUSD_1h.csv" });
+let h1 = data.loadCandles({
+  adapter: "csv",
+  file: "./XAUUSD_1h_2026-08_12.csv",
+  symbol: "XAUUSD",
+  resolution_type: "1h",
+  callback: (c) => ({ e: ta.ema(c.close, 2) }),
+});
+plot(close);
+`;
+
 async function runCli(scriptPath: string): Promise<{ code: number; output: string }> {
   try {
     const { stdout, stderr } = await execFileP(
@@ -127,7 +149,9 @@ describe('CLI run1: csv data source', () => {
   beforeAll(() => {
     fs.mkdirSync(fixtureDir, { recursive: true });
     fs.writeFileSync(path.join(fixtureDir, 'BTCUSD_1h.csv'), PRIMARY_CSV);
+    fs.writeFileSync(path.join(fixtureDir, 'XAUUSD_1h_2026-08_12.csv'), PLAIN_SECONDARY_CSV);
     fs.writeFileSync(path.join(fixtureDir, 'windowed.qs'), WINDOWED_SCRIPT);
+    fs.writeFileSync(path.join(fixtureDir, 'dated-feed.qs'), DATED_FEED_SCRIPT);
     fs.writeFileSync(path.join(fixtureDir, 'missing-file.qs'), MISSING_FILE_SCRIPT);
     fs.writeFileSync(path.join(fixtureDir, 'online-provider.qs'), ONLINE_PROVIDER_SCRIPT);
   });
@@ -141,8 +165,15 @@ describe('CLI run1: csv data source', () => {
     expect(output).toContain('Loading candles from CSV');
     // 6 file bars → 5 after from/to filter → 3 after bars trim
     expect(output).toContain('Loaded 3 candles for BTCUSD (1h) from CSV');
-    // Secondary feed loads the full file (no windowing declared)
-    expect(output).toContain("Loaded secondary feed 'btc': 6 bars (BTCUSD, 1h) from CSV");
+    // Secondary feed has no declared window: it inherits the primary range
+    // (3 bars), same as a directory/chunked file feed.
+    expect(output).toContain("Loaded secondary feed 'btc': 3 bars (BTCUSD, 1h) from CSV");
+    expect(code).toBe(0);
+  }, 180_000);
+
+  it('honors declared symbol and resolution_type for a dated single-file CSV feed', async () => {
+    const { code, output } = await runCli(path.join(fixtureDir, 'dated-feed.qs'));
+    expect(output).toContain("Loaded secondary feed 'h1': 6 bars (XAUUSD, 1h) from CSV");
     expect(code).toBe(0);
   }, 180_000);
 

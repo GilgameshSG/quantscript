@@ -128,11 +128,10 @@ export class SecondaryFeedManager {
         try {
           const formatLabel = req.provider === 'parquet' ? 'Parquet' : 'CSV';
           log(`Loading secondary feed '${req.varName}' from ${formatLabel}: ${req.file}...`, LogLevel.INFO, 'status');
-          // Declared symbol/timeframe narrow directory discovery to matching
-          // {SYMBOL}_{TIMEFRAME}_{YYYY-MM} chunks; the primary window (when
-          // the declaration doesn't pin its own range) limits which monthly
-          // files are read. Single-file loads ignore symbol/timeframe and the
-          // range is re-applied by the windowing filter below.
+          // Declared symbol/timeframe label the loaded series (and narrow
+          // directory discovery to matching {SYMBOL}_{TIMEFRAME}_{YYYY-MM}
+          // chunks); the primary window (when the declaration doesn't pin its
+          // own range) limits which monthly files and candles are read.
           const series = await fileAdapter.fetchCandlesFromFile({
             filePath: req.file,
             symbol: req.symbol || undefined,

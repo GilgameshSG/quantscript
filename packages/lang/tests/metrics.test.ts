@@ -323,6 +323,49 @@ describe('aggregated risk metrics (daily / monthly)', () => {
     expect(m.monthly!.sharpeRatio).toBeGreaterThan(0);
   });
 
+  it('monthly metrics are anchored at initialCapital so Month 1 P&L and DD count', () => {
+    // Month 1 ends down 6% from the $10,000 start; later months recover.
+    const equityHistory = [
+      snapAt(0, utcDate(2024, 1, 31, 23), 9400, -600),
+      snapAt(1, utcDate(2024, 2, 29, 23), 10200, 200),
+      snapAt(2, utcDate(2024, 3, 31, 23), 10100, 100),
+      snapAt(3, utcDate(2024, 4, 30, 23), 10500, 500),
+      snapAt(4, utcDate(2024, 5, 31, 23), 10042.56, 42.56),
+    ];
+    const closedTrades = [trade(1, 42.56, 5)];
+    const m = computeMetrics(closedTrades, equityHistory, 10000);
+
+    expect(m.monthly).not.toBeNull();
+    expect(m.monthly!.periodsCount).toBe(5);
+    // Total return matches net profit percent: (10042.56 - 10000) / 10000
+    expect(m.monthly!.totalReturn).toBeCloseTo(0.004256, 5);
+    expect(m.monthly!.totalReturn).toBeCloseTo(m.netProfitPercent / 100, 5);
+    expect(m.monthly!.totalReturn).toBeGreaterThan(0);
+    // Peak starts at initialCapital: Month 1 drawdown 10000 -> 9400 = 6%
+    expect(m.monthly!.maxDrawdownPercent).toBeCloseTo(6.0, 1);
+  });
+
+  it('monthly metrics keep the positive sign when Month 1 is the profitable month', () => {
+    // Month 1 gains 1%, later months give most of it back; net is still +0.15%.
+    const equityHistory = [
+      snapAt(0, utcDate(2024, 1, 31, 23), 10100, 100),
+      snapAt(1, utcDate(2024, 2, 29, 23), 10200, 200),
+      snapAt(2, utcDate(2024, 3, 31, 23), 10100, 100),
+      snapAt(3, utcDate(2024, 4, 30, 23), 10080, 80),
+      snapAt(4, utcDate(2024, 5, 31, 23), 10014.56, 14.56),
+    ];
+    const closedTrades = [trade(1, 14.56, 5)];
+    const m = computeMetrics(closedTrades, equityHistory, 10000);
+
+    expect(m.monthly).not.toBeNull();
+    expect(m.monthly!.totalReturn).toBeCloseTo(0.001456, 5);
+    expect(m.monthly!.totalReturn).toBeCloseTo(m.netProfitPercent / 100, 5);
+    expect(m.monthly!.totalReturn).toBeGreaterThan(0);
+    expect(m.monthly!.calmarRatio).toBeGreaterThan(0);
+    // Peak 10200 -> trough 10014.56 = 1.82%
+    expect(m.monthly!.maxDrawdownPercent).toBeCloseTo(1.82, 1);
+  });
+
   it('daily Max DD is ≤ bar-level Max DD (aggregation smooths intraday swings)', () => {
     // Multiple bars per day with a sharp intraday dip that recovers by day-end
     const equityHistory = [

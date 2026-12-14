@@ -161,8 +161,8 @@ export function computeMetrics(
   const recoveryFactor = maxDrawdownOpen > 0 ? netProfit / maxDrawdownOpen : 0;
 
   // ── Aggregated risk metrics (daily & monthly) ────────────────────────────────
-  const daily = computeAggregatedRiskMetrics(equityHistory, 'daily');
-  const monthly = computeAggregatedRiskMetrics(equityHistory, 'monthly');
+  const daily = computeAggregatedRiskMetrics(equityHistory, 'daily', initialCapital);
+  const monthly = computeAggregatedRiskMetrics(equityHistory, 'monthly', initialCapital);
 
   return {
     netProfit,
@@ -284,11 +284,14 @@ function collapseEquityCurve(
 
 /**
  * Compute risk metrics from a period-aggregated equity curve.
- * Returns null if there are fewer than 3 period-end points (need ≥2 returns).
+ * The curve is anchored at initialCapital before the first period so the first
+ * period's P&L and drawdown are included. Returns null if there are fewer than
+ * 3 period-end points.
  */
 function computeAggregatedRiskMetrics(
   equityHistory: EquitySnapshot[],
   period: 'daily' | 'monthly',
+  initialCapital: number,
 ): AggregatedRiskMetrics | null {
   // A period-aggregated ratio is still an annualised figure: require the same
   // covered-span floor before reporting one.
@@ -304,10 +307,14 @@ function computeAggregatedRiskMetrics(
   const n = collapsed.length;
 
   // ── Returns series ───────────────────────────────────────────────────────────
+  // The first period's return is measured from initialCapital to the first
+  // period-end — starting at collapsed[0] would drop Month 1 entirely.
   const returns: number[] = [];
-  for (let i = 1; i < n; i++) {
-    const prev = collapsed[i - 1].equity;
-    returns.push(prev !== 0 ? (collapsed[i].equity - prev) / Math.abs(prev) : 0);
+  let prevEquity = initialCapital;
+  for (let i = 0; i < n; i++) {
+    const equity = collapsed[i].equity;
+    returns.push(prevEquity !== 0 ? (equity - prevEquity) / Math.abs(prevEquity) : 0);
+    prevEquity = equity;
   }
   if (returns.length < 2) return null;
 
@@ -321,7 +328,9 @@ function computeAggregatedRiskMetrics(
     : 0;
 
   // ── Max drawdown ─────────────────────────────────────────────────────────────
-  let peak = collapsed[0].equity;
+  // Peak starts at initialCapital (virtual period 0), so a first-period decline
+  // is a real drawdown from the starting equity.
+  let peak = initialCapital;
   let maxDD = 0;
   let maxDDPct = 0;
   let maxDDDuration = 0;
@@ -329,11 +338,12 @@ function computeAggregatedRiskMetrics(
 
   for (let i = 0; i < n; i++) {
     const eq = collapsed[i].equity;
+    const periodIdx = i + 1;
     if (eq > peak) {
       peak = eq;
-      const duration = i - peakIdx;
+      const duration = periodIdx - peakIdx;
       if (duration > maxDDDuration) maxDDDuration = duration;
-      peakIdx = i;
+      peakIdx = periodIdx;
     }
     const dd = peak - eq;
     if (dd > maxDD) maxDD = dd;
@@ -341,7 +351,7 @@ function computeAggregatedRiskMetrics(
     if (ddPct > maxDDPct) maxDDPct = ddPct;
   }
   // Check trailing drawdown duration
-  const trailingDuration = (n - 1) - peakIdx;
+  const trailingDuration = n - peakIdx;
   if (trailingDuration > maxDDDuration) maxDDDuration = trailingDuration;
 
   // ── Annualized metrics ───────────────────────────────────────────────────────
@@ -354,8 +364,8 @@ function computeAggregatedRiskMetrics(
     : 0;
 
   // ── Total return & Calmar ────────────────────────────────────────────────────
-  const totalReturn = collapsed[0].equity > 0
-    ? (collapsed[n - 1].equity - collapsed[0].equity) / collapsed[0].equity
+  const totalReturn = initialCapital > 0
+    ? (collapsed[n - 1].equity - initialCapital) / initialCapital
     : 0;
   // Annualized return: totalReturn × (periodsPerYear / n)
   const annualizedReturn = totalReturn * (periodsPerYear / n);
