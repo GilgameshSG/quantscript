@@ -9,7 +9,7 @@ import {
   qsNumber, qsBool, qsString, qsNull,
   toString as qsToString, resolveValue,
 } from './environment.ts';
-import { QuantScriptRuntimeError, QuantScriptFailClosedError, QuantScriptAbortError, ExitSignal } from './errors.ts';
+import { QuantScriptRuntimeError, QuantScriptFailClosedError, QuantScriptUnknownFunctionError, QuantScriptAbortError, ExitSignal } from './errors.ts';
 import { LogLevel, logLevelName, type LogTag } from './logger.ts';
 import { syncStrategyProperties, classifyPlotPanes, type ChartData, InputRegistry, EventDispatcher } from './builtins/index.ts';
 import { extractObjectFields } from './builtins/types.ts';
@@ -1611,6 +1611,10 @@ export class QuantScriptInterpreter {
           // which stops the deployment rather than starting the next cycle.
           this.runtimeCtx.errorCount++;
           throw e;
+        }
+        if (e instanceof QuantScriptUnknownFunctionError) {
+          // Logged and counted at its origin; stop top-level execution.
+          break;
         }
         if (e instanceof QuantScriptRuntimeError) {
           this.logFn(`[ERR] ${e.message}`, LogLevel.ERROR);

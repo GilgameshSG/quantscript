@@ -164,3 +164,30 @@ describe('run.summary', () => {
     expect(events[endedIdx].data.tradeCount).toBe(trading.metrics.totalTrades);
   });
 });
+
+describe('rejected order reporting', () => {
+  it('counts trade.rejected events in run.summary activity with the top reason', async () => {
+    const REJECT_SCRIPT = `
+      mode({ mode_type: 'backtest', script_name: 'reject-test' });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
+      event.onCandle((frame) => {
+        if (candleIndex == 5) {
+          trade.buyStop({ symbol: "TEST", qty: 1, price: 105 });
+        }
+      });
+    `;
+    const { events } = await runWithJournal(REJECT_SCRIPT);
+    const rejected = events.filter(e => e.type === 'trade.rejected');
+    expect(rejected).toHaveLength(1);
+    expect(String(rejected[0].data.reason)).toContain('stopPrice is required for stop and stop_limit orders');
+
+    const summary = events.find(e => e.type === 'run.summary')!;
+    const activity = summary.data.activity as {
+      rejected: { total: number; topReason: string | null };
+      ordersPlaced: { total: number };
+    };
+    expect(activity.ordersPlaced.total).toBe(0);
+    expect(activity.rejected.total).toBe(1);
+    expect(activity.rejected.topReason).toContain('stopPrice is required for stop and stop_limit orders');
+  });
+});

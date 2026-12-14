@@ -359,6 +359,7 @@ export class SimBroker implements CanonicalBroker {
         equity: lastBar ? this.engine.getEquity(lastBar) : this.engine.getInitialCapital(),
       });
       if (!resolution.resolved) {
+        this.engine.recordRejectedOrder(resolution.error!);
         return { success: false, error: { code: 'VALIDATION_ERROR', message: resolution.error! } };
       }
       req.size = undefined; // Clear so validation sees only qty
@@ -368,6 +369,7 @@ export class SimBroker implements CanonicalBroker {
     const validation = validateQSOrderRequest(req);
     if (!validation.valid) {
       const msg = `Canonical validation failed: ${validation.errors.join('; ')}`;
+      this.engine.recordRejectedOrder(msg);
       return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
     }
 
@@ -388,6 +390,7 @@ export class SimBroker implements CanonicalBroker {
           stopLoss: req.stopLoss ?? null,
           takeProfit: req.takeProfit ?? null,
         });
+        this.engine.recordRejectedOrder(msg);
         return { success: false, error: { code: 'INVALID_STOP', message: msg } };
       }
     }

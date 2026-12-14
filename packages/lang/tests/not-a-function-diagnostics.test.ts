@@ -100,6 +100,21 @@ describe('not-a-function diagnostics', () => {
     expect(messages.some(m => m === 'Unknown function: myHelper()')).toBe(true);
   });
 
+  it('halts top-level execution on an unknown call before mode()', async () => {
+    const { result, messages } = await run(`
+      strategy({ name: "Test" });
+      mode({ type: "backtest", name: "Test" });
+      broker({ adapter: "sim", config: { initial_capital: 10000 } });
+      candles({ symbol: "XAUUSD", resolution: "15m", adapter: "parquet" });
+      console.log("reached");
+    `);
+    expect(result.errors).toBe(1);
+    expect(messages).toContain('Unknown function: strategy()');
+    expect(messages).not.toContain('reached');
+    expect(messages.filter(m => m.startsWith('Unknown function:'))).toHaveLength(1);
+    expect(messages.some(m => m === 'Unknown function: mode()')).toBe(false);
+  });
+
   it('stays silent for optional-chained calls on null', async () => {
     const { messages } = await run(`
       let obj = null;

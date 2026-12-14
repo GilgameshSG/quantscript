@@ -47,6 +47,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   // ── Activity Counters (order/fill/volume aggregation for the report) ─────────
   private activityOrders = { market: 0, limit: 0, stop: 0 };
+  private activityRejected = { total: 0, reasons: new Map<string, number>() };
   private activityFills = { market: 0, limit: 0, stop: 0, sl: 0, tp: 0 };
   private activityVolume = { lots: 0, units: 0, notional: 0 };
 
@@ -360,6 +361,25 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.runLogger?.emit('broker.warning', 'WARN', 'engine', { message, ...data });
   }
 
+  /** Record a rejected order placement for the run report counter. */
+  recordRejectedOrder(reason: string): void {
+    const key = reason || 'unknown';
+    this.activityRejected.total++;
+    this.activityRejected.reasons.set(key, (this.activityRejected.reasons.get(key) ?? 0) + 1);
+  }
+
+  private topRejectionReason(): string | null {
+    let top: string | null = null;
+    let topCount = 0;
+    for (const [reason, count] of this.activityRejected.reasons) {
+      if (count > topCount) {
+        top = reason;
+        topCount = count;
+      }
+    }
+    return top;
+  }
+
   /**
    * Current bid/ask derived from the last bar, mirroring SimBroker.getQuotes
    * (single-symbol engines; spread/candlePrice from config).
@@ -642,6 +662,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
           limit: this.activityOrders.limit,
           stop: this.activityOrders.stop,
         },
+        rejected: {
+          total: this.activityRejected.total,
+          topReason: this.topRejectionReason(),
+        },
         fills: {
           total: this.activityFills.market + this.activityFills.limit + this.activityFills.stop + this.activityFills.sl + this.activityFills.tp,
           market: this.activityFills.market,
@@ -693,6 +717,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.evenTradeCount = 0;
     this.totalSwapCharged = 0;
     this.activityOrders = { market: 0, limit: 0, stop: 0 };
+    this.activityRejected = { total: 0, reasons: new Map() };
     this.activityFills = { market: 0, limit: 0, stop: 0, sl: 0, tp: 0 };
     this.activityVolume = { lots: 0, units: 0, notional: 0 };
     // Reset risk state

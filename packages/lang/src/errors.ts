@@ -52,6 +52,19 @@ export class QuantScriptFailClosedError extends QuantScriptRuntimeError {
  * as a retryable error instead of being laundered into `null`, which would
  * otherwise trigger a misleading "method on null" fail-closed halt downstream.
  */
+/**
+ * A call to a name that has no builtin, namespace member, or declared function.
+ * Unlike a call on a null value (which stays a recoverable warning in backtest
+ * and indicator modes), this is always a bug: the call can never do anything,
+ * so execution stops instead of silently continuing with a null result.
+ */
+export class QuantScriptUnknownFunctionError extends QuantScriptRuntimeError {
+  constructor(message: string, frameIndex?: number) {
+    super(message, frameIndex);
+    this.name = 'QuantScriptUnknownFunctionError';
+  }
+}
+
 export class QuantScriptTransientError extends QuantScriptRuntimeError {
   constructor(message: string, frameIndex?: number) {
     super(message, frameIndex);

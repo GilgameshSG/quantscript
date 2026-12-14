@@ -273,13 +273,14 @@ export interface TradingResult {
   stopOutCount: number;
   /** Open positions auto-closed at the last bar because the data ended. */
   endOfDataAutoCloseCount: number;
-  /** Aggregate order/fill/volume counters for the backtest report. */
+  /** Aggregate order/rejection/fill/volume counters for the backtest report. */
   activity: ActivityStats;
 }
 
-/** Aggregate order/fill/volume counters for the backtest report. */
+/** Aggregate order/rejection/fill/volume counters for the backtest report. */
 export interface ActivityStats {
   ordersPlaced: { total: number; market: number; limit: number; stop: number };
+  rejected: { total: number; topReason: string | null };
   fills: { total: number; market: number; limit: number; stop: number; sl: number; tp: number };
   volume: { lots: number; units: number; notional: number };
 }

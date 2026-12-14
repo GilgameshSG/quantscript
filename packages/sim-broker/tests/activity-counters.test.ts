@@ -10,6 +10,7 @@
 //      "Volume: 0" while genuinely trading.
 import { describe, it, expect } from 'vitest';
 import { SimEngine } from '../src/sim-engine.ts';
+import { SimBroker } from '../src/sim-broker.ts';
 import type { Candle } from '@quantscript/data';
 import type { StrategyConfig } from '../src/types.ts';
 import { DEFAULT_STRATEGY_CONFIG } from '../src/types.ts';
@@ -87,5 +88,41 @@ describe('activity counters in netting mode', () => {
     expect(activity.fills.total).toBe(2);
     expect(activity.volume.units).toBeCloseTo(2, 8);
     expect(activity.volume.lots).toBeCloseTo(2, 8);
+  });
+});
+
+describe('activity rejection counters', () => {
+  it('counts rejections and reports the most common reason', () => {
+    const eng = createEngine();
+    eng.recordRejectedOrder('missing stopPrice');
+    eng.recordRejectedOrder('missing stopPrice');
+    eng.recordRejectedOrder('invalid size');
+    const { activity } = eng.finalize();
+
+    expect(activity.rejected.total).toBe(3);
+    expect(activity.rejected.topReason).toBe('missing stopPrice');
+  });
+
+  it('clears rejection counters on reset()', () => {
+    const eng = createEngine();
+    eng.recordRejectedOrder('missing stopPrice');
+    eng.reset();
+    const { activity } = eng.finalize();
+
+    expect(activity.rejected.total).toBe(0);
+    expect(activity.rejected.topReason).toBeNull();
+  });
+
+  it('SimBroker counts rejected buyStop orders and names the top reason', () => {
+    const broker = new SimBroker({ initialCapital: 20000, symbol: 'XAUUSD' });
+    broker.beginBar(makeBar({ open: 2000, high: 2010, low: 1990, close: 2000 }), 0);
+    const result = broker.trade.buyStop({ symbol: 'XAUUSD', qty: 1, price: 2010 } as any);
+
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe('VALIDATION_ERROR');
+    const { activity } = broker.finalize();
+    expect(activity.rejected.total).toBe(1);
+    expect(activity.rejected.topReason).toContain('stopPrice is required for stop and stop_limit orders');
+    expect(activity.ordersPlaced.total).toBe(0);
   });
 });
