@@ -1,18 +1,26 @@
 // General-purpose QuantScript backtest journal parser.
 // Usage:
-//   node mybacktests/tools/parse-results.mjs [--runs-dir <dir>]                   # latest journal in <dir> (default mybacktests/qs/runs/)
-//   node mybacktests/tools/parse-results.mjs path/to/journal.jsonl                 # specific journal
-//   node mybacktests/tools/parse-results.mjs --prefix sword-02c3 [--runs-dir <dir>] # latest matching prefix
+//   node temp/mybacktests/tools/parse-results.mjs [--runs-dir <dir>]                   # latest journal in <dir> (default temp/mybacktests/qs/runs/)
+//   node temp/mybacktests/tools/parse-results.mjs path/to/journal.jsonl                 # specific journal
+//   node temp/mybacktests/tools/parse-results.mjs --prefix sword-02c3 [--runs-dir <dir>] # latest matching prefix
 //
 // Outputs:
 //   - Console: human-readable report
 //   - Markdown: same content written to <journal-basename>.md alongside the journal
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { join, dirname, basename } from 'path';
+import { fileURLToPath } from 'url';
+import { getSymbolDefaults } from '@quantscript/data';
+import {
+  ANNUALISATION_FOOTNOTE,
+  FULL_YEAR_ANNUALISATION_DAYS,
+  classifyAnnualisation,
+  formatAnnualised,
+} from '@quantscript/analytics/annualisation';
 
 const args = process.argv.slice(2);
 const runsDirIdx = args.indexOf('--runs-dir');
-const outDir = runsDirIdx >= 0 ? args[runsDirIdx + 1] : 'mybacktests/qs/runs';
+const outDir = runsDirIdx >= 0 ? args[runsDirIdx + 1] : 'temp/mybacktests/qs/runs';
 
 // ── Resolve journal path ────────────────────────────────────────────────────
 // First positional arg is a journal path (flags and their values are skipped).
@@ -31,7 +39,7 @@ if (journalPathArg) {
   journalPath = journals[0].path;
 }
 
-console.log('Journal:', basename(journalPath));
+console.log('Journal:', journalPath.split('/').pop());
 const lines = readFileSync(journalPath, 'utf8').split('\n').filter(l => l.trim());
 
 // ── Output collector (console + markdown) ───────────────────────────────────
@@ -64,6 +72,7 @@ let summary = null;
 let manifest = null;
 const snapshots = [];
 const basketCloses = [];
+const fold3Closes = [];
 const tradeFills = [];
 const tradeRejections = [];
 
@@ -92,6 +101,9 @@ for (const o of kept) {
   else if (o.type === 'console.journal' && o.data?.message === 'BASKET_CLOSE') {
     basketCloses.push({ barTime: o.bar_time, ...o.data });
   }
+  else if (o.type === 'console.journal' && o.data?.message === 'FOLD3_CLOSE') {
+    fold3Closes.push({ barTime: o.bar_time, ...o.data });
+  }
   else if (o.type === 'trade.filled') {
     tradeFills.push({ barTime: o.bar_time, ...o.data });
   }
@@ -100,51 +112,79 @@ for (const o of kept) {
   }
 }
 
-// ── Regime context (constant maps — BTCUSD 5m, 2020-05 to 2026-07) ─────────
-// OHLC monthly regime from price structure (source: BTCUSD_ohlc_summary.md)
-const OHLC_REGIME = {
-  '2020-05':'STRONG_UP','2020-06':'DRIFT_DN','2020-07':'STRONG_UP','2020-08':'DRIFT_UP','2020-09':'TREND_DN',
-  '2020-10':'STRONG_UP','2020-11':'STRONG_UP','2020-12':'STRONG_UP',
-  '2021-01':'STRONG_UP','2021-02':'STRONG_UP','2021-03':'STRONG_UP','2021-04':'DRIFT_DN','2021-05':'STRONG_DN',
-  '2021-06':'TREND_DN','2021-07':'STRONG_UP','2021-08':'STRONG_UP','2021-09':'TREND_DN','2021-10':'STRONG_UP',
-  '2021-11':'TREND_DN','2021-12':'STRONG_DN',
-  '2022-01':'STRONG_DN','2022-02':'STRONG_UP','2022-03':'TREND_UP','2022-04':'STRONG_DN','2022-05':'STRONG_DN',
-  '2022-06':'STRONG_DN','2022-07':'STRONG_UP','2022-08':'STRONG_DN','2022-09':'DRIFT_DN','2022-10':'TREND_UP',
-  '2022-11':'STRONG_DN','2022-12':'DRIFT_DN',
-  '2023-01':'STRONG_UP','2023-02':'WIDE_CHOP','2023-03':'STRONG_UP','2023-04':'DRIFT_UP','2023-05':'TREND_DN',
-  '2023-06':'STRONG_UP','2023-07':'DRIFT_DN','2023-08':'STRONG_DN','2023-09':'DRIFT_UP','2023-10':'STRONG_UP',
-  '2023-11':'STRONG_UP','2023-12':'STRONG_UP',
-  '2024-01':'WIDE_CHOP','2024-02':'STRONG_UP','2024-03':'STRONG_UP','2024-04':'STRONG_DN','2024-05':'STRONG_UP',
-  '2024-06':'TREND_DN','2024-07':'DRIFT_UP','2024-08':'STRONG_DN','2024-09':'TREND_UP','2024-10':'STRONG_UP',
-  '2024-11':'STRONG_UP','2024-12':'DRIFT_DN',
-  '2025-01':'STRONG_UP','2025-02':'STRONG_DN','2025-03':'DRIFT_DN','2025-04':'STRONG_UP','2025-05':'STRONG_UP',
-  '2025-06':'DRIFT_UP','2025-07':'TREND_UP','2025-08':'TREND_DN','2025-09':'TREND_UP','2025-10':'DRIFT_DN',
-  '2025-11':'STRONG_DN','2025-12':'WIDE_CHOP',
-  '2026-01':'STRONG_DN','2026-02':'STRONG_DN','2026-03':'DRIFT_UP','2026-04':'STRONG_UP','2026-05':'DRIFT_DN',
-  '2026-06':'STRONG_DN','2026-07':'TREND_UP',
-};
-// Labeler dominant per-month regime (source: regime-index-btcusd-5m.json)
-const LABELER_REGIME = {
-  '2020-05':'','2020-06':'OSCI','2020-07':'OSCI','2020-08':'OSCI','2020-09':'OSCI',
-  '2020-10':'OSCI','2020-11':'OSCI','2020-12':'OSCI',
-  '2021-01':'OSCI','2021-02':'OSCI','2021-03':'OSCI','2021-04':'OSCI','2021-05':'OSCI',
-  '2021-06':'OSCI','2021-07':'OSCI','2021-08':'OSCI','2021-09':'OSCI','2021-10':'GRIN',
-  '2021-11':'OSCI','2021-12':'OSCI',
-  '2022-01':'OSCI','2022-02':'OSCI','2022-03':'OSCI','2022-04':'OSCI','2022-05':'OSCI',
-  '2022-06':'OSCI','2022-07':'OSCI','2022-08':'OSCI','2022-09':'OSCI','2022-10':'OSCI',
-  '2022-11':'SPIK','2022-12':'SPIK',
-  '2023-01':'SPIK','2023-02':'OSCI','2023-03':'GRIN','2023-04':'SPIK','2023-05':'SPIK',
-  '2023-06':'SPIK','2023-07':'SPIK','2023-08':'SPIK','2023-09':'SPIK','2023-10':'SPIK',
-  '2023-11':'OSCI','2023-12':'OSCI',
-  '2024-01':'OSCI','2024-02':'OSCI','2024-03':'OSCI','2024-04':'SPIK','2024-05':'SPIK',
-  '2024-06':'SPIK','2024-07':'OSCI','2024-08':'OSCI','2024-09':'OSCI','2024-10':'OSCI',
-  '2024-11':'SPIK','2024-12':'SPIK',
-  '2025-01':'SPIK','2025-02':'SPIK','2025-03':'SPIK','2025-04':'SPIK','2025-05':'GRIN',
-  '2025-06':'OSCI','2025-07':'OSCI','2025-08':'SPIK','2025-09':'SPIK','2025-10':'SPIK',
-  '2025-11':'OSCI','2025-12':'SPIK',
-  '2026-01':'SPIK','2026-02':'SPIK','2026-03':'SPIK','2026-04':'SPIK','2026-05':'SPIK',
-  '2026-06':'SPIK','2026-07':'SPIK',
-};
+// ── Regime context (dynamic loading based on journal's symbol/timeframe) ────
+// Loads regime data from mybacktests/ohlc/ for the symbol/timeframe in the manifest.
+// Two sources:
+// 1. OHLC summary markdown: {SYMBOL}_ohlc_summary.md → manual regime labels (STRONG_UP, DRIFT_DN, etc.)
+// 2. Regime index JSON: regime-index-{sym}-{tf}.json → labeler output (OSCI, GRIN, SPIK)
+const OHLC_DIR = join(dirname(dirname(dirname(fileURLToPath(import.meta.url)))), 'backtests', 'ohlc');
+
+function loadOhlcRegime(symbol, timeframe) {
+  const tf = timeframe.toLowerCase();
+  const summaryPath = join(OHLC_DIR, `${symbol}_ohlc_summary_${tf}.md`);
+  try {
+    const content = readFileSync(summaryPath, 'utf8');
+    const regime = {};
+    // Parse the Monthly Profile table: | Month | Regime | Ret% | ...
+    const lines = content.split('\n');
+    for (const line of lines) {
+      if (!line.startsWith('|')) continue;
+      const cells = line.split('|').map(c => c.trim()).filter(Boolean);
+      if (cells.length < 2) continue;
+      const month = cells[0];
+      if (!/^\d{4}-\d{2}$/.test(month)) continue;
+      regime[month] = cells[1];
+    }
+    return regime;
+  } catch {
+    return {};
+  }
+}
+
+function loadLabelerRegime(symbol, timeframe) {
+  const sym = symbol.toLowerCase();
+  const tf = timeframe.toLowerCase();
+  const indexPath = join(OHLC_DIR, `regime-index-${sym}-${tf}.json`);
+  try {
+    const data = JSON.parse(readFileSync(indexPath, 'utf8'));
+    const segments = data.segments || [];
+    const regime = {};
+    // Compute dominant regime per month from segments
+    for (const seg of segments) {
+      const start = new Date(seg.start);
+      const end = new Date(seg.end);
+      // Iterate through each month in the segment
+      let cur = new Date(start.getFullYear(), start.getMonth(), 1);
+      while (cur <= end) {
+        const month = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`;
+        // Count days in this month that fall within the segment
+        const monthStart = new Date(cur.getFullYear(), cur.getMonth(), 1);
+        const monthEnd = new Date(cur.getFullYear(), cur.getMonth() + 1, 0);
+        const segStart = start > monthStart ? start : monthStart;
+        const segEnd = end < monthEnd ? end : monthEnd;
+        const days = Math.floor((segEnd - segStart) / (24 * 3600 * 1000)) + 1;
+        if (!regime[month]) regime[month] = {};
+        regime[month][seg.regime] = (regime[month][seg.regime] || 0) + days;
+        cur.setMonth(cur.getMonth() + 1);
+      }
+    }
+    // Convert to dominant regime per month (abbreviated)
+    const result = {};
+    for (const [month, counts] of Object.entries(regime)) {
+      const dominant = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+      result[month] = dominant.slice(0, 4).toUpperCase();
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+// Load regime data based on manifest's symbol/timeframe
+const MANIFEST_SYMBOL = manifest?.symbol || null;
+const MANIFEST_TIMEFRAME = manifest?.timeframe || '5m';
+const OHLC_REGIME = MANIFEST_SYMBOL ? loadOhlcRegime(MANIFEST_SYMBOL, MANIFEST_TIMEFRAME) : {};
+const LABELER_REGIME = MANIFEST_SYMBOL ? loadLabelerRegime(MANIFEST_SYMBOL, MANIFEST_TIMEFRAME) : {};
 
 // ── Parse summary from run.report if run.summary is missing ─────────────────
 // The run.report contains a human-readable summary with all the key metrics.
@@ -162,6 +202,15 @@ if (!summary && report?.lines) {
     // Handle values like "-22410.52 (-22.41%)" — extract first number
     const m = v.match(/-?[\d,]+(\.\d+)?/);
     return m ? parseFloat(m[0].replace(/,/g, '')) : 0;
+  };
+  const parseMetricNumber = (v) => {
+    if (v == null) return null;
+    const cleaned = String(v).trim().replace(/\*$/, '');
+    if (!cleaned || /^[—–-]+$/.test(cleaned) || /^N\/A$/i.test(cleaned)) return null;
+    const m = cleaned.match(/-?[\d,]+(\.\d+)?/);
+    if (!m) return null;
+    const n = parseFloat(m[0].replace(/,/g, ''));
+    return Number.isFinite(n) ? n : null;
   };
   const getPct = (key) => {
     const v = get(key);
@@ -181,6 +230,7 @@ if (!summary && report?.lines) {
   const initialCapital = getNum('Initial Capital');
   const finalEquity = getNum('Final Equity');
   const maxDdOpenPct = getPct('Max Drawdown (open)');
+  const maxDdOpenDollars = getNum('Max Drawdown (open)');
   const maxDdClosedPct = getPct('Max Drawdown (closed)');
   
   // Parse period from "Period: 2020-05-01 -> 2026-07-01 (646768 bars)"
@@ -195,6 +245,16 @@ if (!summary && report?.lines) {
     }
   }
   
+  const sharpeText = get('Sharpe Ratio');
+  const sortinoText = get('Sortino Ratio');
+  const calmarText = get('Calmar (ann.)');
+  const ratioTexts = [sharpeText, sortinoText, calmarText];
+  const anyExtrapolatedMarker = ratioTexts.some(v => typeof v === 'string' && v.trim().endsWith('*'));
+  const allRatiosMissing = ratioTexts.every(v => parseMetricNumber(v) == null);
+  const spanWindow = startTime && endTime
+    ? classifyAnnualisation(new Date(startTime).getTime(), new Date(endTime).getTime())
+    : null;
+
   summary = {
     initialCapital,
     finalEquity,
@@ -206,6 +266,7 @@ if (!summary && report?.lines) {
       netProfit,
       netProfitPercent: netProfitPct,
       maxDrawdownOpenPercent: maxDdOpenPct,
+      maxDrawdownOpen: maxDdOpenDollars,
       maxDrawdownClosedPercent: maxDdClosedPct,
       winRate: getNum('Win Rate'),
       winningTrades: getNum('Winning Trades'),
@@ -216,9 +277,11 @@ if (!summary && report?.lines) {
       avgLoss: getNum('Avg Loss'),
       largestWin: getNum('Largest Win'),
       largestLoss: getNum('Largest Loss'),
-      sharpeRatio: getNum('Sharpe Ratio'),
-      sortinoRatio: getNum('Sortino Ratio'),
-      calmarRatio: getNum('Calmar (ann.)'),
+      sharpeRatio: parseMetricNumber(sharpeText),
+      sortinoRatio: parseMetricNumber(sortinoText),
+      calmarRatio: parseMetricNumber(calmarText),
+      annualisationStatus: spanWindow?.status ?? (anyExtrapolatedMarker ? 'extrapolated' : allRatiosMissing ? 'insufficient' : 'full'),
+      annualisationDays: spanWindow?.calendarDays ?? 0,
       minimumBalance: getNum('Minimum Balance'),
     }
   };
@@ -238,18 +301,23 @@ if (!summary && report?.lines) {
   // The .mjs pipeline emits run.report but no run.summary, so recover the
   // daily/monthly granularity sub-metrics from the report's own granularity block.
   const gIdx = report.lines.findIndex(l => l.includes('Risk Metrics by Granularity'));
-  if (gIdx >= 0) {
+  if (gIdx >= 0 && summary.metrics.annualisationStatus !== 'insufficient') {
     const rows = report.lines.slice(gIdx, gIdx + 12);
+    const parseCell = (v) => {
+      const text = String(v ?? '').trim();
+      const extrapolated = text.endsWith('*');
+      const cleaned = text.replace(/\*$/, '');
+      if (!cleaned || cleaned === '--' || cleaned === '—' || cleaned === '-' || /^N\/A$/i.test(cleaned)) {
+        return { value: null, extrapolated };
+      }
+      const n = parseFloat(cleaned.replace(/[%,dm]/g, ''));
+      return { value: Number.isFinite(n) ? n : null, extrapolated };
+    };
     const cell = (label) => {
       const line = rows.find(l => l.trim().startsWith(label));
       if (!line) return null;
       const parts = line.split(/\s{2,}/).map(s => s.trim());
-      const toNum = (v) => {
-        if (!v || v === '--' || v === '—' || v === '-') return null;
-        const n = parseFloat(String(v).replace(/[%,dm]/g, ''));
-        return isNaN(n) ? null : n;
-      };
-      return { bar: toNum(parts[1]), daily: toNum(parts[2]), monthly: toNum(parts[3]) };
+      return { bar: parseCell(parts[1]), daily: parseCell(parts[2]), monthly: parseCell(parts[3]) };
     };
     const dd = cell('Max DD');
     const sharpe = cell('Sharpe');
@@ -257,22 +325,28 @@ if (!summary && report?.lines) {
     const calmar = cell('Calmar');
     const vol = cell('Volatility');
     const periods = cell('Periods');
-    // The report prints volatility as a percentage (e.g. "14.2%"); the journal
-    // stores it as a fraction (0.142), which the renderers scale by 100.
-    const volDaily = vol?.daily != null ? vol.daily / 100 : 0;
-    const volMonthly = vol?.monthly != null ? vol.monthly / 100 : 0;
     if (dd) {
+      const statusFor = (cells) =>
+        cells.some((c) => c?.extrapolated)
+          ? 'extrapolated'
+          : summary.metrics.annualisationStatus;
       summary.metrics.daily = {
-        maxDrawdown: dd.daily, maxDrawdownPercent: dd.daily,
-        sharpeRatio: sharpe?.daily ?? 0, sortinoRatio: sortino?.daily ?? 0,
-        calmarRatio: calmar?.daily ?? 0, volatility: volDaily,
-        periodsCount: periods?.daily ?? 0,
+        maxDrawdown: dd.daily.value, maxDrawdownPercent: dd.daily.value,
+        sharpeRatio: sharpe?.daily.value ?? null, sortinoRatio: sortino?.daily.value ?? null,
+        calmarRatio: calmar?.daily.value ?? null,
+        volatility: vol?.daily.value != null ? vol.daily.value / 100 : null,
+        periodsCount: periods?.daily.value ?? 0,
+        annualisationStatus: statusFor([sharpe?.daily, sortino?.daily, calmar?.daily, vol?.daily]),
+        annualisationDays: summary.metrics.annualisationDays,
       };
       summary.metrics.monthly = {
-        maxDrawdown: dd.monthly, maxDrawdownPercent: dd.monthly,
-        sharpeRatio: sharpe?.monthly ?? 0, sortinoRatio: sortino?.monthly ?? 0,
-        calmarRatio: calmar?.monthly ?? 0, volatility: volMonthly,
-        periodsCount: periods?.monthly ?? 0,
+        maxDrawdown: dd.monthly.value, maxDrawdownPercent: dd.monthly.value,
+        sharpeRatio: sharpe?.monthly.value ?? null, sortinoRatio: sortino?.monthly.value ?? null,
+        calmarRatio: calmar?.monthly.value ?? null,
+        volatility: vol?.monthly.value != null ? vol.monthly.value / 100 : null,
+        periodsCount: periods?.monthly.value ?? 0,
+        annualisationStatus: statusFor([sharpe?.monthly, sortino?.monthly, calmar?.monthly, vol?.monthly]),
+        annualisationDays: summary.metrics.annualisationDays,
       };
     }
   }
@@ -284,8 +358,7 @@ if (!summary && report?.lines) {
 function formatDate(isoStr) {
   const d = new Date(isoStr);
   const day = d.getUTCDate();
-  // 11th/12th/13th, not 11st/12nd/13rd
-  const suffix = (day >= 11 && day <= 13) ? 'th' : (['th', 'st', 'nd', 'rd'][day % 10] || 'th');
+  const suffix = ['th', 'st', 'nd', 'rd'][day % 10] || 'th';
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${day}${suffix} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
@@ -295,9 +368,62 @@ if (summary) {
   periodStr = `Period: ${formatDate(summary.startTime)} - ${formatDate(summary.endTime)}`;
 }
 
-// ── Resolve the definitive daily Max DD (open) from engine ──────────────────
-// All risk ratios (Calmar, P&L per unit DD) use the engine's daily-granularity value.
-const dailyMaxDD = summary?.metrics?.daily?.maxDrawdownPercent ?? summary?.metrics?.maxDrawdownOpenPercent ?? 0;
+function summaryWindow(s) {
+  const status = s?.metrics?.annualisationStatus;
+  const days = s?.metrics?.annualisationDays;
+  if (
+    (status === 'insufficient' || status === 'extrapolated' || status === 'full') &&
+    Number.isFinite(days)
+  ) {
+    return { calendarDays: days, status };
+  }
+  const start = s?.startTime ? new Date(s.startTime).getTime() : NaN;
+  const end = s?.endTime ? new Date(s.endTime).getTime() : NaN;
+  if (Number.isFinite(start) && Number.isFinite(end)) {
+    return classifyAnnualisation(start, end);
+  }
+  return { calendarDays: 0, status: 'insufficient' };
+}
+
+function fmtAnnualisedValue(v, status, decimals = 2) {
+  if (v == null || Number.isNaN(v) || status === 'insufficient') return '—';
+  const text = Number.isFinite(v) ? v.toFixed(decimals) : (v > 0 ? '∞' : '-');
+  return formatAnnualised(text, status);
+}
+
+function fmtAnnualisedPercent(fraction, status, decimals = 1) {
+  if (fraction == null || !Number.isFinite(fraction) || status === 'insufficient') return '—';
+  return formatAnnualised(`${(fraction * 100).toFixed(decimals)}%`, status);
+}
+
+function annualisedReturnForSummary(s) {
+  const m = s?.metrics;
+  if (!m || !Number.isFinite(m.netProfitPercent) || (m.totalTrades ?? 0) <= 0) return null;
+  const w = summaryWindow(s);
+  if (w.status === 'insufficient' || w.calendarDays <= 0) return null;
+  return m.netProfitPercent * (FULL_YEAR_ANNUALISATION_DAYS / w.calendarDays);
+}
+
+function fmtAnnualisedPctValue(v, window, decimals = 2) {
+  if (v == null || !Number.isFinite(v) || window.status === 'insufficient') return '—';
+  return formatAnnualised(`${v.toFixed(decimals)}%`, window.status);
+}
+
+// ── Resolve the two authoritative drawdowns ─────────────────────────────────
+// Both are first-class and answer different questions; never drop either one.
+//   bar   = mark-to-market at every 5m bar → the OPERATIONAL number: the depth a
+//           basket float can reach between closes, i.e. what can trigger a broker
+//           margin stop-out. Also the only granularity that sees the float at all.
+//   daily = period-end sampled → the REPORTING number, comparable to how funds
+//           publish end-of-day / end-of-month drawdown snapshots.
+// A strategy that holds deep floats briefly (grid/martingale) can show daily DD far
+// below its bar DD — measured up to 7.0× apart in augrid (Strategy_AuGrid_9.md §10.10).
+const barMaxDD = summary?.metrics?.maxDrawdownOpenPercent ?? 0;
+const barMaxDDDollars = summary?.metrics?.maxDrawdownOpen ?? null;
+const dailyMaxDD = summary?.metrics?.daily?.maxDrawdownPercent ?? barMaxDD;
+const barCalmar = summary?.metrics?.calmarRatio ?? null;
+const ddSamplingRatio = dailyMaxDD > 0 ? barMaxDD / dailyMaxDD : 0;
+const overallWindow = summaryWindow(summary);
 
 function getRejectedStats() {
   const eventCount = tradeRejections.length;
@@ -331,34 +457,48 @@ if (summary) {
   const pf = m.profitFactor;
   const wr = m.winRate;
   const totalTr = m.totalTrades;
-  const sharpe = m.daily?.sharpeRatio ?? m.sharpeRatio;
-  const calmar = dailyMaxDD > 0 ? (netPnlPct / dailyMaxDD) : 0;
   const pnlPerDD = dailyMaxDD > 0 ? (netPnlPct / dailyMaxDD) : 0;
+
+  // Annualized return under the shared inclusive-calendar-date convention.
+  const annPct = annualisedReturnForSummary(summary);
 
   out('\n═══ SUMMARY ═══');
   out('| Metric | Value | Metric | Value |');
   out('|--------|-------|--------|-------|');
   out(`| Initial Capital | $${summary.initialCapital.toFixed(0)} | Final Equity | $${finalEq.toFixed(0)} |`);
-  out(`| Net P&L | $${netPnl.toFixed(0)} (${netPnlPct.toFixed(2)}%) | Profit Factor | ${pf == null ? 'inf' : pf.toFixed(2)} |`);
+  out(`| Net P&L | $${netPnl.toFixed(0)} (${netPnlPct.toFixed(2)}%) | Net P&L (ann.) | ${fmtAnnualisedPctValue(annPct, overallWindow)} |`);
+  out(`| Max Drawdown | ${dailyMaxDD.toFixed(2)}% | Profit Factor | ${pf == null ? 'inf' : pf.toFixed(2)} |`);
+  out(`| Max DD (bar, MTM) | ${barMaxDD.toFixed(2)}%${barMaxDDDollars != null ? ' = $' + barMaxDDDollars.toFixed(0) : ''} | daily→bar sampling | ${ddSamplingRatio.toFixed(1)}× |`);
   out(`| Win Rate | ${wr.toFixed(1)}% | Total Trades | ${totalTr} |`);
+  out('');
+  out('> "Max Drawdown" is daily (period-end sampling, standard fund reporting); "Max DD (bar, MTM)" is');
+  out('> mark-to-market at every bar — the operational depth that can trigger a stop-out. Quote both.');
+  if (overallWindow.status === 'extrapolated') out(`> ${ANNUALISATION_FOOTNOTE}`);
 }
 
 // ── Overall metrics from run.summary (4-column layout) ──────────────────────
 if (summary) {
   const m = summary.metrics;
-  const calmarDaily = dailyMaxDD > 0 ? (m.netProfitPercent / dailyMaxDD) : 0;
+  const calmarDaily = m.daily?.calmarRatio ?? m.calmarRatio ?? null;
   const sharpeDaily = m.daily?.sharpeRatio ?? m.sharpeRatio;
   const sortinoDaily = m.daily?.sortinoRatio ?? m.sortinoRatio;
+  const dailyRatioStatus = m.daily?.annualisationStatus ?? overallWindow.status;
   out('\n═══ OVERALL METRICS ═══');
   out('| Metric | Value | Metric | Value |');
   out('|--------|-------|--------|-------|');
   out(`| Net P&L | $${m.netProfit.toFixed(0)} (${m.netProfitPercent.toFixed(2)}%) | Max DD (closed) | ${m.maxDrawdownClosedPercent.toFixed(2)}% |`);
-  out(`| Max Drawdown | ${dailyMaxDD.toFixed(2)}% | Win Rate | ${m.winRate.toFixed(1)}% (${m.winningTrades}W / ${m.losingTrades}L) |`);
+  out(`| Max Drawdown | ${dailyMaxDD.toFixed(2)}% (daily) / ${barMaxDD.toFixed(2)}% (bar) | Win Rate | ${m.winRate.toFixed(1)}% (${m.winningTrades}W / ${m.losingTrades}L) |`);
   out(`| Profit Factor | ${m.profitFactor == null ? 'inf' : m.profitFactor.toFixed(2)} | Avg Win / Avg Loss | $${m.avgWin.toFixed(0)} / $${m.avgLoss.toFixed(0)} |`);
-  out(`| Largest Win / Loss | $${m.largestWin.toFixed(0)} / $${m.largestLoss.toFixed(0)} | Sharpe / Sortino (daily) | ${sharpeDaily.toFixed(2)} / ${sortinoDaily.toFixed(2)} |`);
-  out(`| Calmar | ${calmarDaily.toFixed(2)} | Total Trades | ${m.totalTrades} |`);
+  out(`| Largest Win / Loss | $${m.largestWin.toFixed(0)} / $${m.largestLoss.toFixed(0)} | Sharpe / Sortino (daily) | ${fmtAnnualisedValue(sharpeDaily, dailyRatioStatus)} / ${fmtAnnualisedValue(sortinoDaily, dailyRatioStatus)} |`);
+  out(`| Calmar (ann.) | ${fmtAnnualisedValue(calmarDaily, dailyRatioStatus)} (daily) / ${fmtAnnualisedValue(barCalmar, overallWindow.status)} (bar) | Total Trades | ${m.totalTrades} |`);
   out(`| Auto-close / Stop-outs | ${summary.endOfDataAutoCloseCount} / ${summary.stopOutCount} | Initial Capital | $${summary.initialCapital.toFixed(0)} |`);
   out(`| Final Equity | $${summary.finalEquity.toFixed(0)} | Minimum Balance | $${(m.minimumBalance ?? summary.initialCapital).toFixed(0)} |`);
+  out('');
+  out('> Sharpe/Sortino/Calmar use daily period-end returns, annualized (× √365). Max Drawdown is mark-to-market (open),');
+  out('> sampled daily for the headline and at every bar in parentheses — see RISK METRICS BY GRANULARITY.');
+  if (m.totalTrades === 0) out('> Annualised ratios need at least one closed trade.');
+  else if (overallWindow.status === 'insufficient') out('> Annualised ratios are omitted until the backtest covers at least 30 calendar days.');
+  else if (overallWindow.status === 'extrapolated') out(`> ${ANNUALISATION_FOOTNOTE}`);
 }
 
 // ── Multi-granularity risk metrics comparison ───────────────────────────────
@@ -366,17 +506,27 @@ if (summary && (summary.metrics.daily || summary.metrics.monthly)) {
   const m = summary.metrics;
   const d = m.daily;
   const mo = m.monthly;
+  const dStatus = d?.annualisationStatus ?? overallWindow.status;
+  const moStatus = mo?.annualisationStatus ?? overallWindow.status;
   out('\n═══ RISK METRICS BY GRANULARITY ═══');
   out('| Metric | Bar | Daily | Monthly |');
   out('|--------|-----|-------|---------|');
-  const fmt = (v, dec = 2) => v != null ? v.toFixed(dec) : '—';
   const fmtPct = (v, dec = 2) => v != null ? v.toFixed(dec) + '%' : '—';
   out(`| Max DD (%) | ${m.maxDrawdownOpenPercent.toFixed(2)}% | ${fmtPct(d?.maxDrawdownPercent)} | ${fmtPct(mo?.maxDrawdownPercent)} |`);
-  out(`| Sharpe | ${m.sharpeRatio.toFixed(2)} | ${fmt(d?.sharpeRatio)} | ${fmt(mo?.sharpeRatio)} |`);
-  out(`| Sortino | ${m.sortinoRatio.toFixed(2)} | ${fmt(d?.sortinoRatio)} | ${fmt(mo?.sortinoRatio)} |`);
-  out(`| Calmar | ${m.calmarRatio.toFixed(2)} | ${fmt(d?.calmarRatio)} | ${fmt(mo?.calmarRatio)} |`);
-  out(`| Volatility (ann.) | — | ${d ? (d.volatility * 100).toFixed(1) + '%' : '—'} | ${mo ? (mo.volatility * 100).toFixed(1) + '%' : '—'} |`);
+  out(`| Sharpe | ${fmtAnnualisedValue(m.sharpeRatio, overallWindow.status)} | ${fmtAnnualisedValue(d?.sharpeRatio, dStatus)} | ${fmtAnnualisedValue(mo?.sharpeRatio, moStatus)} |`);
+  out(`| Sortino | ${fmtAnnualisedValue(m.sortinoRatio, overallWindow.status)} | ${fmtAnnualisedValue(d?.sortinoRatio, dStatus)} | ${fmtAnnualisedValue(mo?.sortinoRatio, moStatus)} |`);
+  out(`| Calmar | ${fmtAnnualisedValue(m.calmarRatio, overallWindow.status)} | ${fmtAnnualisedValue(d?.calmarRatio, dStatus)} | ${fmtAnnualisedValue(mo?.calmarRatio, moStatus)} |`);
+  out(`| Volatility (ann.) | — | ${fmtAnnualisedPercent(d?.volatility, dStatus)} | ${fmtAnnualisedPercent(mo?.volatility, moStatus)} |`);
   out(`| Periods | every bar | ${d ? d.periodsCount + 'd' : '—'} | ${mo ? mo.periodsCount + 'm' : '—'} |`);
+  out('');
+  out('> All ratios annualized. Bar: per-trade returns × √252. Daily: period-end returns × √365. Monthly: × √12.');
+  out('> Bar Max DD = operational (what a stop-out sees). Daily Max DD = reporting (fund-comparable).');
+  out('> Calmar = annualized return / max DD %. Report both granularities; do not call either one "the" risk metric.');
+  if ([overallWindow.status, dStatus, moStatus].includes('insufficient')) {
+    out('> Annualised ratios are omitted until the backtest covers at least 30 calendar days.');
+  } else if ([overallWindow.status, dStatus, moStatus].includes('extrapolated')) {
+    out(`> ${ANNUALISATION_FOOTNOTE}`);
+  }
 }
 
 // ── Monthly equity table from account.snapshot ──────────────────────────────
@@ -395,23 +545,21 @@ for (const f of tradeFills) {
 }
 
 const months = Object.keys(byMonth).sort();
-if (months.length) {
-  // Regime maps are BTCUSD-specific — never apply them to other symbols.
-  const showRegime = (manifest?.symbol || '').toUpperCase().startsWith('BTC');
-  // Summary-level journals carry no trade events; report "—", not "0".
-  const hasFills = tradeFills.length > 0;
-  const hasRejected = tradeRejections.length > 0 || (summary?.activity?.rejected?.total ?? 0) > 0;
-  const hasTradeEvents = hasFills || hasRejected;
+const visibleMonths = months.filter(month => byMonth[month].snaps.length > 0);
+if (visibleMonths.length) {
+  const showOhlcRegime = visibleMonths.some(month => Boolean(OHLC_REGIME[month]));
+  const showLabelerRegime = visibleMonths.some(month => Boolean(LABELER_REGIME[month]));
+  const regimeHeaders = [
+    ...(showOhlcRegime ? ['OHLC Regime'] : []),
+    ...(showLabelerRegime ? ['Labeler'] : []),
+  ];
   out('\n═══ MONTHLY SUMMARY TABLE ═══');
-  const head = '| Month | End Equity | Net P&L | Max DD% | Trades closed | Units |';
-  const sep = '|-------|-----------|---------|---------|-------|-------|';
-  out(showRegime ? head + ' OHLC Regime | Labeler |' : head);
-  out(showRegime ? sep + '-------------|---------|' : sep);
+  out(`| Month | End Equity | Net P&L | Max DD% | Trades closed | Lots |${regimeHeaders.map(h => ` ${h} |`).join('')}`);
+  out(`|-------|-----------|---------|---------|-------|------|${regimeHeaders.map((h) => '-'.repeat(h.length + 2)).join('|')}${regimeHeaders.length ? '|' : ''}`);
 
   let prevEquity = summary ? summary.initialCapital : 100000;
-  for (const month of months) {
+  for (const month of visibleMonths) {
     const { snaps, fills, lots } = byMonth[month];
-    if (snaps.length === 0) continue;
     const last = snaps[snaps.length - 1];
     const monthPnl = last.equity - prevEquity;
     // Intra-month max DD: peak-to-trough within this month as % of peak
@@ -422,16 +570,12 @@ if (months.length) {
       const dd = monthPeak > 0 ? (monthPeak - s.equity) / monthPeak * 100 : 0;
       if (dd > worstIntraMonthDD) worstIntraMonthDD = dd;
     }
-    const fillCell = hasTradeEvents ? String(fills) : '—';
-    const unitsCell = hasTradeEvents ? lots.toFixed(2) : '—';
-    const regimeCells = showRegime ? ` ${OHLC_REGIME[month] || ''} | ${LABELER_REGIME[month] || ''} |` : '';
-    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fillCell} | ${unitsCell} |${regimeCells}`);
+    const regimeCells = [
+      ...(showOhlcRegime ? [OHLC_REGIME[month] || ''] : []),
+      ...(showLabelerRegime ? [LABELER_REGIME[month] || ''] : []),
+    ];
+    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fills} | ${lots.toFixed(2)} |${regimeCells.map(c => ` ${c} |`).join('')}`);
     prevEquity = last.equity;
-  }
-  if (!hasTradeEvents) {
-    out('Note: no trade.filled events in this journal (summary-level) — per-month trade counts unavailable. Rerun with --jsonl-trades.');
-  } else if (!hasFills && hasRejected) {
-    out(`Note: 0 trade.filled events and ${getRejectedStats().total} rejected order(s) — every order request was rejected.`);
   }
 }
 
@@ -496,6 +640,30 @@ if (basketCloses.length) {
   };
   emitRungTable(`TP FLATTENS BY RUNG (maxK) — P&L approximated @ ${bktTf}`, 'tp');
   emitRungTable(`FOLD FLATTENS BY RUNG (maxK) — P&L approximated @ ${bktTf}`, 'fold');
+  
+    // FOLD-3 partial fold breakdown by rung (curK at time of heuristic fold)
+    if (fold3Closes.length) {
+      const by3K = {};
+      for (const c of fold3Closes) {
+        const k = c.curK ?? -1;
+        if (!by3K[k]) by3K[k] = { n: 0, pnl: 0, score: 0, bars: 0, lots: 0 };
+        by3K[k].n++;
+        by3K[k].pnl += c.pnl ?? 0;
+        by3K[k].score += c.foldScore ?? 0;
+        by3K[k].bars += c.bars ?? 0;
+        by3K[k].lots += c.closedLots ?? 0;
+      }
+      const total3 = fold3Closes.length;
+      const sumPnl3 = fold3Closes.reduce((s, c) => s + (c.pnl ?? 0), 0);
+      out(`\n═══ FOLD-3 PARTIAL FOLDS BY RUNG (curK) — P&L approximated @ ${bktTf} ═══`);
+      out(`Total: ${total3} events, sum P&L $${sumPnl3.toFixed(0)}`);
+      out('| curK | Count | % | Sum P&L | Avg P&L | Avg foldScore | Avg closed lots | Avg bars |');
+      out('|------|-------|---|---------|---------|---------------|-----------------|----------|');
+      for (const k of Object.keys(by3K).map(Number).sort((a, b) => a - b)) {
+        const { n, pnl, score, bars, lots } = by3K[k];
+        out(`| ${k} | ${n} | ${(n / total3 * 100).toFixed(1)}% | $${pnl.toFixed(0)} | $${(pnl / n).toFixed(0)} | ${(score / n).toFixed(2)} | ${(lots / n).toFixed(2)} | ${(bars / n).toFixed(0)} |`);
+      }
+    }
 
   // Per-close detail for give-up events (if any)
   const giveups = basketCloses.filter(c => c.reason === 'economic_giveup' || c.reason === 'recovery_giveup');
@@ -536,52 +704,47 @@ if (tradeFills.length) {
     out(`| ${kind} | ${g.n} | $${g.pnl.toFixed(0)} | $${avg.toFixed(2)} | ${wr}% | $${g.best.toFixed(2)} | $${g.worst.toFixed(2)} |`);
   }
 
-  // Bracket fills by lot size (separate tables for TP and SL)
+  // Bracket fills by size (separate tables for TP and SL)
   const bracketTpFills = tradeFills.filter(f => f.kind === 'bracket_tp');
   const bracketSlFills = tradeFills.filter(f => f.kind === 'bracket_sl');
-  const costPerLot = 27; // spread ($25) + 2 × fee ($1) — must match strategy config
+  // Round-trip cost for `qty` base units: spread is in price units per unit,
+  // per-lot fees are charged on entry and exit against the symbol contract size.
+  const brokerConfig = manifest?.broker ?? null;
+  const costSymbol = manifest?.symbol ?? summary?.symbol ?? null;
+  const hasCostConfig = Boolean(brokerConfig && costSymbol);
+  const spread = Number(brokerConfig?.spread ?? 0);
+  const perLotFee = Number(brokerConfig?.perLotFee ?? 0);
+  const contractSize = costSymbol ? (getSymbolDefaults(costSymbol).contractSize || 1) : 1;
+  const costForQty = (qty) => spread * qty + 2 * perLotFee * (qty / contractSize);
 
-  if (bracketTpFills.length) {
-    out('\n═══ BRACKET TP FILLS BY SIZE (UNITS) ═══');
-    const byLot = {};
-    for (const f of bracketTpFills) {
-      const lot = f.qty ?? 0;
-      if (!byLot[lot]) byLot[lot] = { n: 0, pnl: 0 };
-      byLot[lot].n++;
-      byLot[lot].pnl += f.pnl ?? 0;
+  const emitBracketTable = (title, fills) => {
+    if (!fills.length) return;
+    out(`\n═══ ${title} ═══`);
+    const byQty = {};
+    for (const f of fills) {
+      const qty = f.qty ?? 0;
+      if (!byQty[qty]) byQty[qty] = { n: 0, pnl: 0 };
+      byQty[qty].n++;
+      byQty[qty].pnl += f.pnl ?? 0;
     }
-    out('| Units | Count | Sum P&L | Avg P&L | Eff% |');
-    out('|------|-------|---------|---------|------|');
-    for (const lot of Object.keys(byLot).map(Number).sort((a, b) => a - b)) {
-      const g = byLot[lot];
+    out(hasCostConfig ? '| Units | Count | Sum P&L | Avg P&L | Eff% |' : '| Units | Count | Sum P&L | Avg P&L |');
+    out(hasCostConfig ? '|------|-------|---------|---------|------|' : '|------|-------|---------|---------|');
+    for (const qty of Object.keys(byQty).map(Number).sort((a, b) => a - b)) {
+      const g = byQty[qty];
       const avg = g.pnl / g.n;
-      const cost = costPerLot * lot;
+      if (!hasCostConfig) {
+        out(`| ${qty.toFixed(2)} | ${g.n} | $${g.pnl.toFixed(0)} | $${avg.toFixed(2)} |`);
+        continue;
+      }
+      const cost = costForQty(qty);
       const gross = avg + cost;
       const eff = gross > 0 ? (cost / gross * 100).toFixed(1) : '-';
-      out(`| ${lot.toFixed(2)} | ${g.n} | $${g.pnl.toFixed(0)} | $${avg.toFixed(2)} | ${eff} |`);
+      out(`| ${qty.toFixed(2)} | ${g.n} | $${g.pnl.toFixed(0)} | $${avg.toFixed(2)} | ${eff} |`);
     }
-  }
+  };
 
-  if (bracketSlFills.length) {
-    out('\n═══ BRACKET SL FILLS BY SIZE (UNITS) ═══');
-    const byLot = {};
-    for (const f of bracketSlFills) {
-      const lot = f.qty ?? 0;
-      if (!byLot[lot]) byLot[lot] = { n: 0, pnl: 0 };
-      byLot[lot].n++;
-      byLot[lot].pnl += f.pnl ?? 0;
-    }
-    out('| Units | Count | Sum P&L | Avg P&L | Eff% |');
-    out('|------|-------|---------|---------|------|');
-    for (const lot of Object.keys(byLot).map(Number).sort((a, b) => a - b)) {
-      const g = byLot[lot];
-      const avg = g.pnl / g.n;
-      const cost = costPerLot * lot;
-      const gross = avg + cost;
-      const eff = gross > 0 ? (cost / gross * 100).toFixed(1) : '-';
-      out(`| ${lot.toFixed(2)} | ${g.n} | $${g.pnl.toFixed(0)} | $${avg.toFixed(2)} | ${eff} |`);
-    }
-  }
+  emitBracketTable('BRACKET TP FILLS BY SIZE (UNITS)', bracketTpFills);
+  emitBracketTable('BRACKET SL FILLS BY SIZE (UNITS)', bracketSlFills);
 
   // Side breakdown
   const bySide = {};
@@ -627,13 +790,14 @@ function generateInterpretation() {
   const m = summary?.metrics;
   if (!m) return '';
 
-  const netPnl = m.netProfit;
-  const netPnlPct = m.netProfitPercent;
+  const netPnl = m.netProfit ?? 0;
+  const netPnlPct = m.netProfitPercent ?? 0;
   const maxDd = dailyMaxDD;
-  const calmar = dailyMaxDD > 0 ? (netPnlPct / dailyMaxDD) : 0;
-  const pf = m.profitFactor;
-  const wr = m.winRate;
-  const totalTr = m.totalTrades;
+  const calmar = m.daily?.calmarRatio ?? m.calmarRatio ?? null;
+  const ratioWindow = summaryWindow(summary);
+  const pf = m.profitFactor ?? 0;
+  const wr = m.winRate ?? 0;
+  const totalTr = m.totalTrades ?? 0;
   const pnlPerDD = dailyMaxDD > 0 ? (netPnlPct / dailyMaxDD) : 0;
 
   // ── Source Strategy (from run.manifest — parser does not extract params) ─
@@ -683,12 +847,38 @@ function generateInterpretation() {
   // ── Performance Assessment ──────────────────────────────────────────────
   interp.push('### Performance Assessment');
   interp.push('');
+  // A zero-trade run has no ratios worth narrating. Printing "unprofitable" off
+  // a $0 P&L, or 0.00 for Calmar/PF/DD, reads as a performance verdict when the
+  // real cause is structural: the window never got past the strategy's warmup
+  // guard. Say that instead, and stop before the ratio sections.
+  if (totalTr === 0) {
+    const rej = getRejectedStats();
+    interp.push('**The strategy placed no trades over this period.** Final capital equals initial capital, so every return and risk ratio is undefined rather than zero.');
+    interp.push('');
+    if (rej.total > 0) {
+      interp.push(`- **${rej.total} order request(s) were rejected**, so no trade could be opened. Most common reason (${rej.topCount}): \`${rej.topReason}\`.`);
+      interp.push('- Fix the rejected order parameters named in the reason above, then re-run.');
+    } else {
+      interp.push('- This is almost always a **window too short to trade in**, not an unprofitable strategy. The warmup guard is keyed to the longest indicator lookback and `return`s early on every bar until it is satisfied (e.g. HTF EMA(600) ⇒ `candleIndex < 1205`). Until the delivered bar count exceeds that, no signal logic runs at all.');
+      interp.push('- Diagnostic: a run that is purely starved emits **zero** `console.journal` events — not even seed vetoes. If the journal has veto events but no fills, the guard was cleared and the cause is signal conditions instead.');
+      interp.push('- Fix: extend `--from` to include a lead-in of at least the longest lookback in bars, then read only the portion of the run inside the requested window.');
+    }
+    interp.push('');
+    return interp.join('\n');
+  }
   const verdict = netPnl > 0 ? 'profitable' : 'unprofitable';
-  const calmarDesc = calmar > 1.5 ? 'strong' : calmar > 0.7 ? 'acceptable' : calmar > 0 ? 'poor' : 'negative';
   interp.push(`The strategy is **${verdict}** over the backtest period, generating **$${netPnl.toFixed(0)} (${netPnlPct.toFixed(1)}%)** on $${summary.initialCapital.toFixed(0)} initial capital.`);
   interp.push('');
-  interp.push(`- **Risk-adjusted return**: Calmar ratio of **${calmar.toFixed(2)}** (${calmarDesc}), P&L/MaxDD ratio of **${Math.abs(pnlPerDD).toFixed(2)}** — the strategy ${netPnl >= 0 ? 'earns' : 'loses'} $${Math.abs(pnlPerDD).toFixed(2)} of cumulative P&L per dollar of peak drawdown risk.`);
-  interp.push(`- **Consistency**: Profit factor of **${pf == null ? 'inf' : pf.toFixed(2)}** with **${wr.toFixed(1)}%** win rate across ${totalTr} trades.`);
+  if (calmar != null) {
+    const calmarDesc = calmar > 1.5 ? 'strong' : calmar > 0.7 ? 'acceptable' : calmar > 0 ? 'poor' : 'negative';
+    interp.push(`- **Risk-adjusted return**: Calmar ratio of **${fmtAnnualisedValue(calmar, ratioWindow.status)}** (${calmarDesc}) — annualized return per unit of max drawdown. P&L/MaxDD ratio of **${Math.abs(pnlPerDD).toFixed(2)}** — cumulative P&L per dollar of peak drawdown risk.`);
+  } else {
+    interp.push(`- **Risk-adjusted return**: Calmar ratio is not shown — annualised ratios need at least 30 calendar days of data and at least one closed trade. P&L/MaxDD ratio of **${Math.abs(pnlPerDD).toFixed(2)}** — cumulative P&L per dollar of peak drawdown risk.`);
+  }
+  if (ratioWindow.status === 'extrapolated') {
+    interp.push(`- ${ANNUALISATION_FOOTNOTE}`);
+  }
+  interp.push(`- **Consistency**: Profit factor of **${pf.toFixed(2)}** with **${wr.toFixed(1)}%** win rate across ${totalTr} trades.`);
   interp.push(`- **Drawdown severity**: Max Drawdown of **${maxDd.toFixed(1)}%** (daily granularity). ${maxDd > 50 ? 'Severe drawdown — the strategy spends extended periods underwater, increasing margin pressure and stop-out risk.' : maxDd > 30 ? 'Significant drawdown — realistic for grid/martingale strategies but requires adequate capitalisation.' : 'Drawdown is within acceptable bounds for the strategy type.'}`);
   interp.push('');
 
@@ -760,8 +950,6 @@ function generateInterpretation() {
   }
 
   // ── Ideas to try next ───────────────────────────────────────────────────
-  interp.push('### Ideas to try next');
-  interp.push('');
   const ideas = [];
 
   if (basketCloses.length) {
@@ -800,7 +988,7 @@ function generateInterpretation() {
     if (wins.length && losses.length) {
       const avgWin = wins.reduce((a, f) => a + f.pnl, 0) / wins.length;
       const avgLoss = Math.abs(losses.reduce((a, f) => a + f.pnl, 0) / losses.length);
-      if (avgLoss > avgWin) {
+      if (avgLoss > avgWin && basketCloses.length) {
         ideas.push(`- **Fix the payoff asymmetry**: avg win $${avgWin.toFixed(2)} vs avg loss $${avgLoss.toFixed(2)} — needs higher per-basket TP, smaller rung size, or an earlier fold to flip expectancy.`);
       }
     }
@@ -820,13 +1008,20 @@ function generateInterpretation() {
     }
   }
 
-  // Generic parameter sweeps — actual values live in the source file, so the
-  // report only suggests WHAT to sweep, not the current numbers.
-  ideas.push('- **Sweep the core grid parameters** (gridStep / profitOffset / growthFactor) around their current values in the source file, and compare P&L/MaxDD ratios — not just net P&L.');
-  ideas.push('- **Tighten seed quality** (widen the RSI band, require an EMA slope, or add an ADX gate) so the grid opens fewer baskets into fresh adverse moves.');
+  // Grid-specific suggestions only apply to basket/grid strategies.
+  if (basketCloses.length) {
+    // Generic parameter sweeps — actual values live in the source file, so the
+    // report only suggests WHAT to sweep, not the current numbers.
+    ideas.push('- **Sweep the core grid parameters** (gridStep / profitOffset / growthFactor) around their current values in the source file, and compare P&L/MaxDD ratios — not just net P&L.');
+    ideas.push('- **Tighten seed quality** (widen the RSI band, require an EMA slope, or add an ADX gate) so the grid opens fewer baskets into fresh adverse moves.');
+  }
 
-  interp.push(ideas.join('\n'));
-  interp.push('');
+  if (ideas.length) {
+    interp.push('### Ideas to try next');
+    interp.push('');
+    interp.push(ideas.join('\n'));
+    interp.push('');
+  }
   return interp.join('\n');
 }
 
@@ -879,6 +1074,11 @@ for (const raw of mdLines) {
     mdOut += `\n## Fold Flattens by Rung (maxK)${tag ? ` _(${tag[1]})_` : ''}\n\n`;
     continue;
   }
+  if (l.startsWith('═══ FOLD-3 PARTIAL FOLDS BY RUNG (curK)')) {
+    const tag = l.match(/approximated @ (.+?)\)/);
+    mdOut += `\n## Fold-3 Partial Folds by Rung (curK)${tag ? ` _(${tag[1]})_` : ''}\n\n`;
+    continue;
+  }
   if (l === '═══ GIVE-UP EVENTS ═══') {
     mdOut += '\n## Give-Up Events\n\n';
     continue;
@@ -891,12 +1091,12 @@ for (const raw of mdLines) {
     mdOut += '\n## Trade Fill Analysis by Side\n\n';
     continue;
   }
-  if (l === '═══ BRACKET TP FILLS BY SIZE (UNITS) ═══') {
-    mdOut += '\n## Bracket TP Fills by Size (Units)\n\n';
+  if (l === '═══ BRACKET TP FILLS BY LOT SIZE ═══') {
+    mdOut += '\n## Bracket TP Fills by Lot Size\n\n';
     continue;
   }
-  if (l === '═══ BRACKET SL FILLS BY SIZE (UNITS) ═══') {
-    mdOut += '\n## Bracket SL Fills by Size (Units)\n\n';
+  if (l === '═══ BRACKET SL FILLS BY LOT SIZE ═══') {
+    mdOut += '\n## Bracket SL Fills by Lot Size\n\n';
     continue;
   }
   if (l === '═══ FILL P&L RECONCILIATION ═══') {
@@ -927,6 +1127,7 @@ if (interpretationText) {
   } else if (summary) {
     // Synthesise from engine's structured run.summary
     const m = summary.metrics;
+    const status = summaryWindow(summary).status;
     mdOut += `Script: ${journalBase}\n`;
     mdOut += `Period: ${summary.startTime?.substring(0, 10)} -> ${summary.endTime?.substring(0, 10)}\n`;
     mdOut += `Net Profit: ${m.netProfit.toFixed(2)} (${m.netProfitPercent.toFixed(2)}%)\n`;
@@ -935,25 +1136,52 @@ if (interpretationText) {
     mdOut += `Win Rate: ${m.winRate.toFixed(1)}%\n`;
     mdOut += `Max Drawdown (open): ${m.maxDrawdownOpenPercent.toFixed(2)}%\n`;
     mdOut += `Max Drawdown (closed): ${m.maxDrawdownClosedPercent.toFixed(2)}%\n`;
-    mdOut += `Sharpe Ratio: ${m.sharpeRatio.toFixed(2)}\n`;
-    mdOut += `Sortino Ratio: ${m.sortinoRatio.toFixed(2)}\n`;
-    mdOut += `Calmar: ${m.calmarRatio.toFixed(2)}\n`;
+    mdOut += `Sharpe Ratio: ${fmtAnnualisedValue(m.sharpeRatio, status, 2)}\n`;
+    mdOut += `Sortino Ratio: ${fmtAnnualisedValue(m.sortinoRatio, status, 2)}\n`;
+    mdOut += `Calmar: ${fmtAnnualisedValue(m.calmarRatio, status, 2)}\n`;
     mdOut += `Initial Capital: ${summary.initialCapital.toFixed(2)}\n`;
     mdOut += `Final Equity: ${summary.finalEquity.toFixed(2)}\n`;
+    if ((m.totalTrades ?? 0) === 0) {
+      mdOut += '  Annualised ratios need at least one closed trade.\n';
+    } else if (status === 'insufficient') {
+      mdOut += '  Annualised ratios are omitted until the backtest covers at least 30 calendar days.\n';
+    } else if (status === 'extrapolated') {
+      mdOut += `  ${ANNUALISATION_FOOTNOTE}\n`;
+    }
   }
   // Append granularity breakdown from engine data (only if report doesn't already include it)
   const m = summary?.metrics;
   const reportHasGranularity = report?.lines?.some(l => l.includes('Risk Metrics by Granularity'));
   if (!reportHasGranularity && (m?.daily || m?.monthly)) {
+    const status = summaryWindow(summary).status;
+    const dStatus = m.daily?.annualisationStatus ?? status;
+    const moStatus = m.monthly?.annualisationStatus ?? status;
+    const num = (v, dec = 2) => (v != null && Number.isFinite(v) ? v.toFixed(dec) : '—');
+    const ann = (v, st, dec = 2) => fmtAnnualisedValue(v, st, dec);
     mdOut += '\n━━━ Risk Metrics by Granularity ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n';
     mdOut += `Metric                   Bar     Daily   Monthly\n`;
-    mdOut += `Max DD (%)     ${(m.maxDrawdownOpenPercent ?? 0).toFixed(2).padStart(7)}%  ${(m.daily?.maxDrawdownPercent ?? 0).toFixed(2).padStart(7)}%  ${(m.monthly?.maxDrawdownPercent ?? 0).toFixed(2).padStart(7)}%\n`;
-    mdOut += `Sharpe         ${(m.sharpeRatio ?? 0).toFixed(2).padStart(7)}    ${(m.daily?.sharpeRatio ?? 0).toFixed(2).padStart(5)}    ${(m.monthly?.sharpeRatio ?? 0).toFixed(2).padStart(5)}\n`;
-    mdOut += `Sortino        ${(m.sortinoRatio ?? 0).toFixed(2).padStart(7)}    ${(m.daily?.sortinoRatio ?? 0).toFixed(2).padStart(5)}    ${(m.monthly?.sortinoRatio ?? 0).toFixed(2).padStart(5)}\n`;
-    mdOut += `Calmar         ${(m.calmarRatio ?? 0).toFixed(2).padStart(7)}    ${(m.daily?.calmarRatio ?? 0).toFixed(2).padStart(5)}    ${(m.monthly?.calmarRatio ?? 0).toFixed(2).padStart(5)}\n`;
+    mdOut += `Max DD (%)     ${num(m.maxDrawdownOpenPercent).padStart(7)}%  ${num(m.daily?.maxDrawdownPercent).padStart(7)}%  ${num(m.monthly?.maxDrawdownPercent).padStart(7)}%\n`;
+    mdOut += `Sharpe         ${ann(m.sharpeRatio, status, 2).padStart(7)}    ${ann(m.daily?.sharpeRatio, dStatus, 2).padStart(5)}    ${ann(m.monthly?.sharpeRatio, moStatus, 2).padStart(5)}\n`;
+    mdOut += `Sortino        ${ann(m.sortinoRatio, status, 2).padStart(7)}    ${ann(m.daily?.sortinoRatio, dStatus, 2).padStart(5)}    ${ann(m.monthly?.sortinoRatio, moStatus, 2).padStart(5)}\n`;
+    mdOut += `Calmar (ann.)  ${ann(m.calmarRatio, status, 2).padStart(7)}    ${ann(m.daily?.calmarRatio, dStatus, 2).padStart(5)}    ${ann(m.monthly?.calmarRatio, moStatus, 2).padStart(5)}\n`;
     const dVol = m.daily?.volatility, mVol = m.monthly?.volatility;
-    mdOut += `Vol (ann.)          —  ${dVol ? (dVol * 100).toFixed(1).padStart(4) + '%' : '    —'}  ${mVol ? (mVol * 100).toFixed(1).padStart(4) + '%' : '    —'}\n`;
+    const dVolText = dVol != null && Number.isFinite(dVol)
+      ? formatAnnualised(`${(dVol * 100).toFixed(1)}%`, dStatus)
+      : '    —';
+    const mVolText = mVol != null && Number.isFinite(mVol)
+      ? formatAnnualised(`${(mVol * 100).toFixed(1)}%`, moStatus)
+      : '    —';
+    mdOut += `Vol (ann.)          —  ${dVolText.padStart(5)}  ${mVolText.padStart(7)}\n`;
     mdOut += `Periods       every bar  ${(m.daily ? m.daily.periodsCount + 'd' : '—').padStart(7)}  ${(m.monthly ? m.monthly.periodsCount + 'm' : '—').padStart(7)}\n`;
+    mdOut += '\n  All ratios annualized. Bar: per-trade returns × √252. Daily: period-end returns × √365. Monthly: × √12.\n';
+    mdOut += '  Calmar = annualized return / max DD %. Daily values are the authoritative risk metrics.\n';
+    if ((m.totalTrades ?? 0) === 0) {
+      mdOut += '  Annualised ratios need at least one closed trade.\n';
+    } else if ([status, dStatus, moStatus].includes('insufficient')) {
+      mdOut += '  Annualised ratios are omitted until the backtest covers at least 30 calendar days.\n';
+    } else if ([status, dStatus, moStatus].includes('extrapolated')) {
+      mdOut += `  ${ANNUALISATION_FOOTNOTE}\n`;
+    }
   }
   mdOut += '```\n';
 }
