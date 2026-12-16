@@ -1,8 +1,8 @@
 // General-purpose QuantScript backtest journal parser.
 // Usage:
-//   node temp/mybacktests/tools/parse-results.mjs [--runs-dir <dir>]                   # latest journal in <dir> (default temp/mybacktests/qs/runs/)
-//   node temp/mybacktests/tools/parse-results.mjs path/to/journal.jsonl                 # specific journal
-//   node temp/mybacktests/tools/parse-results.mjs --prefix sword-02c3 [--runs-dir <dir>] # latest matching prefix
+//   node mybacktests/tools/parse-results.mjs [--runs-dir <dir>]                   # latest journal in <dir> (default mymybacktests/qs/runs/)
+//   node mybacktests/tools/parse-results.mjs path/to/journal.jsonl                 # specific journal
+//   node mybacktests/tools/parse-results.mjs --prefix sword-02c3 [--runs-dir <dir>] # latest matching prefix
 //
 // Outputs:
 //   - Console: human-readable report
@@ -20,7 +20,7 @@ import {
 
 const args = process.argv.slice(2);
 const runsDirIdx = args.indexOf('--runs-dir');
-const outDir = runsDirIdx >= 0 ? args[runsDirIdx + 1] : 'temp/mybacktests/qs/runs';
+const outDir = runsDirIdx >= 0 ? args[runsDirIdx + 1] : 'mymybacktests/qs/runs';
 
 // ── Resolve journal path ────────────────────────────────────────────────────
 // First positional arg is a journal path (flags and their values are skipped).
@@ -879,7 +879,7 @@ function generateInterpretation() {
     interp.push(`- ${ANNUALISATION_FOOTNOTE}`);
   }
   interp.push(`- **Consistency**: Profit factor of **${pf.toFixed(2)}** with **${wr.toFixed(1)}%** win rate across ${totalTr} trades.`);
-  interp.push(`- **Drawdown severity**: Max Drawdown of **${maxDd.toFixed(1)}%** (daily granularity). ${maxDd > 50 ? 'Severe drawdown — the strategy spends extended periods underwater, increasing margin pressure and stop-out risk.' : maxDd > 30 ? 'Significant drawdown — realistic for grid/martingale strategies but requires adequate capitalisation.' : 'Drawdown is within acceptable bounds for the strategy type.'}`);
+  interp.push(`- **Drawdown severity**: Max Drawdown of **${maxDd.toFixed(1)}%** (daily granularity). ${maxDd > 50 ? 'Severe drawdown — the strategy spends extended periods underwater, increasing margin pressure and stop-out risk.' : maxDd > 30 ? (basketCloses.length ? 'Significant drawdown — realistic for grid/martingale strategies but requires adequate capitalisation.' : 'Significant drawdown — requires adequate capitalisation.') : 'Drawdown is within acceptable bounds for the strategy type.'}`);
   interp.push('');
 
   // ── Basket Behavior Analysis ────────────────────────────────────────────
@@ -1091,12 +1091,12 @@ for (const raw of mdLines) {
     mdOut += '\n## Trade Fill Analysis by Side\n\n';
     continue;
   }
-  if (l === '═══ BRACKET TP FILLS BY LOT SIZE ═══') {
-    mdOut += '\n## Bracket TP Fills by Lot Size\n\n';
+  if (l === '═══ BRACKET TP FILLS BY SIZE (UNITS) ═══') {
+    mdOut += '\n## Bracket TP Fills by Size (Units)\n\n';
     continue;
   }
-  if (l === '═══ BRACKET SL FILLS BY LOT SIZE ═══') {
-    mdOut += '\n## Bracket SL Fills by Lot Size\n\n';
+  if (l === '═══ BRACKET SL FILLS BY SIZE (UNITS) ═══') {
+    mdOut += '\n## Bracket SL Fills by Size (Units)\n\n';
     continue;
   }
   if (l === '═══ FILL P&L RECONCILIATION ═══') {
