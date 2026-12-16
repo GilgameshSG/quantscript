@@ -1,6 +1,6 @@
 // General-purpose QuantScript backtest journal parser.
 // Usage:
-//   node mybacktests/tools/parse-results.mjs [--runs-dir <dir>]                   # latest journal in <dir> (default mymybacktests/qs/runs/)
+//   node mybacktests/tools/parse-results.mjs [--runs-dir <dir>]                   # latest journal in <dir> (default mybacktests/qs/runs/)
 //   node mybacktests/tools/parse-results.mjs path/to/journal.jsonl                 # specific journal
 //   node mybacktests/tools/parse-results.mjs --prefix sword-02c3 [--runs-dir <dir>] # latest matching prefix
 //
@@ -20,7 +20,7 @@ import {
 
 const args = process.argv.slice(2);
 const runsDirIdx = args.indexOf('--runs-dir');
-const outDir = runsDirIdx >= 0 ? args[runsDirIdx + 1] : 'mymybacktests/qs/runs';
+const outDir = runsDirIdx >= 0 ? args[runsDirIdx + 1] : 'mybacktests/qs/runs';
 
 // ── Resolve journal path ────────────────────────────────────────────────────
 // First positional arg is a journal path (flags and their values are skipped).
