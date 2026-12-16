@@ -197,6 +197,8 @@ export interface BrokerOrder {
   type: BrokerOrderType;
   /** Requested quantity in base units. */
   qty: number;
+  /** Original requested lots, when available for reporting. */
+  lots?: number;
   /** Quantity filled so far in base units. */
   filledQty: number;
   /** Limit price (if applicable). */
@@ -240,6 +242,8 @@ export interface BrokerPosition {
   side: BrokerPositionSide;
   /** Total open quantity in base units. */
   qty: number;
+  /** Remaining open lots, when available for reporting. */
+  lots?: number;
   /** Average entry price. */
   avgPrice: number;
   /** Current market price used for PnL calculation. */
@@ -309,6 +313,8 @@ export interface BrokerTrade {
   price: number;
   /** Executed quantity. */
   qty: number;
+  /** Broker lots for the entire fill, when available for reporting. */
+  lots?: number;
   /** Commission charged for this fill, as a POSITIVE cost magnitude (deduct it). */
   commission: number;
   /** Swap for this fill, SIGNED: negative = the broker charged it, positive = the
