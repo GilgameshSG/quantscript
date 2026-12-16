@@ -574,6 +574,13 @@ export {
   measureBarsPerYear,
   computeBenchmarkMetrics,
   computeDailyDealCounts,
+  MIN_ANNUALISATION_DAYS,
+  FULL_YEAR_ANNUALISATION_DAYS,
+  ANNUALISATION_FOOTNOTE,
+  coveredCalendarDays,
+  classifyAnnualisation,
+  classifyAnnualisationSeconds,
+  formatAnnualised,
 } from '@quantscript/analytics';
 export type {
   PerformanceInput,
@@ -584,4 +591,6 @@ export type {
   BenchmarkMetrics,
   DailyDealCounts,
   EquityCurveBasis,
+  AnnualisationStatus,
+  AnnualisationWindow,
 } from '@quantscript/analytics';

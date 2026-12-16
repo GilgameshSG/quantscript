@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { getTradeBuiltins, createSelectionState } from '../src/builtins/trade.ts';
+import { withArgGuard } from '../src/builtins/types.ts';
 import type { CanonicalBroker } from '@quantscript/sim-broker';
 import type { QSValue } from '../src/environment.ts';
 
@@ -160,6 +161,13 @@ describe('Trade Builtins', () => {
     expect(selection.accountInfo).toBeNull();
     expect(selection.instrumentCache).toBeDefined();
     expect(selection.latestQuotes).toBeDefined();
+  });
+
+  it('cancelOrder rejects a bare string with an error naming { orderId }', () => {
+    const cancelOrder = builtins().find(b => b.name === 'cancelOrder')!;
+    const guarded = withArgGuard(cancelOrder);
+    expect(() => guarded([{ kind: 'string', value: 'ord-1' }], {} as any))
+      .toThrow('trade.cancelOrder() expects a single object argument, e.g. trade.cancelOrder({ orderId })');
   });
 
   describe('reason → order metadata wiring', () => {

@@ -6,6 +6,7 @@ import * as T from './lexer.ts';
 import type * as AST from './ast.ts';
 import { tokenize } from './lexer.ts';
 import { DATA_REQUEST_DATASETS } from './data-request.ts';
+import { brokerConfigKeyError } from './strategy-config.ts';
 
 // ── QuantScript Parser ───────────────────────────────────────────────────────
 
@@ -67,6 +68,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.RParen);
         this.optionalSemi();
         brokerDecls.push({ type: 'BrokerDeclaration', args });
+        this.checkBrokerConfigKeys(args);
       } else if (this.lookaheadMatches(T.RiskKw)) {
         this.consumeTok(T.RiskKw);
         this.consumeTok(T.LParen);
@@ -966,6 +968,23 @@ class QuantScriptParser extends EmbeddedActionsParser {
       `Parse error: ${declName}() does not accept named-arg syntax (got '${named.name}:'). ` +
       `Use object syntax: ${shape}`
     );
+  }
+
+  /**
+   * Refuse unknown broker() config keys at parse time so a misspelled key
+   * fails before any candles are loaded. simEngineConfigFromObject throws the
+   * same error for hosts that bypass the parser.
+   */
+  private checkBrokerConfigKeys(args: AST.CallArg[]): void {
+    const objArg = args.find(a => a.type === 'PositionalArg' && a.value.type === 'ObjectLiteral');
+    if (!objArg || objArg.type !== 'PositionalArg' || objArg.value.type !== 'ObjectLiteral') return;
+    for (const prop of objArg.value.properties) {
+      if (prop.key !== 'config' || prop.value.type !== 'ObjectLiteral') continue;
+      for (const cfgProp of prop.value.properties) {
+        const message = brokerConfigKeyError(cfgProp.key);
+        if (message) this.argErrors.push(`Parse error: ${message}`);
+      }
+    }
   }
 
   // Expression-call arguments: positional only. A named-arg pattern is still

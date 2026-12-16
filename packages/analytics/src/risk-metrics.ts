@@ -2,18 +2,11 @@
 // Computes risk-adjusted performance metrics from an equity curve.
 
 import type { EquityCurvePoint, RiskMetrics } from './types.ts';
+import {
+  FULL_YEAR_ANNUALISATION_DAYS,
+  classifyAnnualisationSeconds,
+} from './annualisation.ts';
 import { parseTimeframeToSeconds } from '@quantscript/data';
-
-/**
- * Covered days below which annualised figures (volatility, Sharpe, Sortino,
- * Calmar) are reported as null instead of extrapolated. Annualising a few
- * hours of equity noise produced absurd public numbers (Sharpe -51, Calmar
- * -1148 on 7 hourly bars). Same convention as the platform's roi.ts
- * MIN_ANNUALISATION_DAYS — keep the two in step.
- */
-export const MIN_ANNUALISATION_DAYS = 7;
-
-const SECONDS_PER_DAY = 86400;
 
 /**
  * Compute risk-adjusted performance metrics from a reconstructed equity curve.
@@ -30,9 +23,9 @@ const SECONDS_PER_DAY = 86400;
  *   `timeframe`, which is correct only when the curve really is sampled at that
  *   timeframe.
  * @returns Risk metrics, or null if insufficient data. Annualised fields
- *   (volatility, Sharpe, Sortino, Calmar) are null until the curve's covered
- *   span reaches MIN_ANNUALISATION_DAYS; drawdown and total return are always
- *   reported.
+ *   (volatility, Sharpe, Sortino, Calmar) are null below 30 covered UTC
+ *   calendar dates and marked provisional until 365; drawdown and total return
+ *   are always reported.
  */
 export function computeRiskMetrics(
   equityCurve: EquityCurvePoint[],
@@ -83,11 +76,11 @@ export function computeRiskMetrics(
   const maxDDDuration = computeMaxDrawdownDuration(equityCurve);
 
   // ── Covered span ────────────────────────────────────────────────────────────
-  const totalSeconds = equityCurve[n - 1].time - equityCurve[0].time;
-  const years = totalSeconds / SECONDS_PER_YEAR;
-  const annualizable = totalSeconds / SECONDS_PER_DAY >= MIN_ANNUALISATION_DAYS;
+  const window = classifyAnnualisationSeconds(equityCurve[0].time, equityCurve[n - 1].time);
+  const years = window.calendarDays / FULL_YEAR_ANNUALISATION_DAYS;
+  const annualizable = window.status !== 'insufficient';
 
-  // ── Annualized metrics (null until the span covers MIN_ANNUALISATION_DAYS) ──
+  // ── Annualized metrics (null below 30 covered UTC calendar dates) ───────────
   const volatility = annualizable ? stdReturn * Math.sqrt(barsPerYear) : null;
   const sharpeRatio = !annualizable ? null : stdReturn > 0
     ? (meanReturn / stdReturn) * Math.sqrt(barsPerYear)
@@ -102,15 +95,17 @@ export function computeRiskMetrics(
     ? (finalEquity - initialCapital) / initialCapital
     : 0;
 
-  // CAGR: only meaningful if period >= 1 year
-  const cagr = years >= 1 && initialCapital > 0 && finalEquity > 0
+  // CAGR: only meaningful once the period covers a full calendar year
+  const cagr = window.status === 'full' && initialCapital > 0 && finalEquity > 0 && years > 0
     ? Math.pow(finalEquity / initialCapital, 1 / years) - 1
     : null;
 
   // ── Calmar ratio ────────────────────────────────────────────────────────────
   // annualizedReturn is a ratio (e.g. 0.50 = 50%), maxDDPct is a percentage
   // (e.g. 5 = 5%). Convert both to the same basis so the result is dimensionless.
-  const annualizedReturn = totalReturn * (barsPerYear / n);
+  const annualizedReturn = window.calendarDays > 0
+    ? totalReturn * (FULL_YEAR_ANNUALISATION_DAYS / window.calendarDays)
+    : 0;
   const calmarRatio = !annualizable ? null : maxDDPct > 0 ? annualizedReturn / (maxDDPct / 100) : 0;
 
   return {
@@ -124,6 +119,8 @@ export function computeRiskMetrics(
     calmarRatio,
     totalReturn,
     cagr,
+    annualisationStatus: window.status,
+    annualisationDays: window.calendarDays,
     barsCount: n,
     barsPerYear,
   };

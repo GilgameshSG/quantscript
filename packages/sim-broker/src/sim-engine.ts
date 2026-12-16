@@ -516,7 +516,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         this.logDebug(
           `[TE bar ${barIndex}] LIQUIDATION (${liquidation.reason}): ` +
           `ticket ${closedLeg.seqId} "${closedLeg.entryId}" ` +
-          `${closedLeg.direction} @ ${liquidation.liquidationPrice.toFixed(2)}`
+          `${closedLeg.direction} @ ${this.formatPrice(liquidation.liquidationPrice, closedLeg.symbol)}`
         );
         this.runLogger?.emit('position.closed', 'WARN', 'engine', {
           ticket: closedLeg.seqId,
@@ -775,7 +775,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         const legQty = closedLeg.closeQty ?? closedLeg.qty;
         this.emitEvent('exit_filled', barIndex, entryId, closedLeg.direction, fillPrice, legQty,
           `External close "${entryId}" at ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
-        this.logDebug(`[TE] External fill: close "${entryId}" ${closedLeg.direction} ${legQty} @ ${fillPrice.toFixed(2)}`);
+        this.logDebug(`[TE] External fill: close "${entryId}" ${closedLeg.direction} ${legQty} @ ${this.formatPrice(fillPrice, closedLeg.symbol)}`);
       }
       return;
     }
@@ -791,7 +791,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       this.cash -= (fillPrice * qty) * (direction === 'buy' ? 1 : -1) + commission;
       this.emitEvent('entry_filled', barIndex, entryId, direction, fillPrice, qty,
         `External pyramid "${entryId}" ${direction} +${qty} @ ${fillPrice.toFixed(2)}, total: ${totalQty}`);
-      this.logDebug(`[TE] External fill: pyramid "${entryId}" ${direction} +${qty} @ ${fillPrice.toFixed(2)}, total: ${totalQty}`);
+      this.logDebug(`[TE] External fill: pyramid "${entryId}" ${direction} +${qty} @ ${this.formatPrice(fillPrice, sameTrade.symbol)}, total: ${totalQty}`);
       return;
     }
 
@@ -799,7 +799,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.openTrade(entryId, direction, fillPrice, qty, barIndex, commission, undefined);
     this.emitEvent('entry_filled', barIndex, entryId, direction, fillPrice, qty,
       `External open "${entryId}" ${direction} ${qty} @ ${fillPrice.toFixed(2)}`);
-    this.logDebug(`[TE] External fill: open "${entryId}" ${direction} ${qty} @ ${fillPrice.toFixed(2)}`);
+    this.logDebug(`[TE] External fill: open "${entryId}" ${direction} ${qty} @ ${this.formatPrice(fillPrice)}`);
   }
 
   /**
@@ -873,7 +873,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
     this.emitEvent('exit_filled', exitBar, entryId, direction, exitPrice, qty,
       `External close "${entryId}" at ${exitPrice.toFixed(2)}, PnL: ${netPnl.toFixed(2)}`);
-    this.logDebug(`[TE] External close: "${entryId}" ${direction} ${qty} @ ${exitPrice.toFixed(2)}, PnL: ${netPnl.toFixed(2)}`);
+    this.logDebug(`[TE] External close: "${entryId}" ${direction} ${qty} @ ${this.formatPrice(exitPrice, symbol)}, PnL: ${netPnl.toFixed(2)}`);
   }
 
   // ── Risk Management API (called by risk.* builtins) ────────────────────
@@ -1154,7 +1154,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
           this.addActivityFill('market', closedLeg.symbol, closedLeg.closeQty ?? closedLeg.qty, fillPrice);
           this.emitEvent('exit_filled', barIndex, closedLeg.entryId, closedLeg.direction, fillPrice, closedLeg.closeQty ?? closedLeg.qty,
             `Closed ticket ${closedLeg.seqId} ${closedLeg.direction} "${closedLeg.entryId}" at ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
-          this.logDebug(`[TE bar ${barIndex}] FILL close ticket ${closedLeg.seqId} "${closedLeg.entryId}" ${closedLeg.direction} ${closedLeg.closeQty ?? closedLeg.qty} @ ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+          this.logDebug(`[TE bar ${barIndex}] FILL close ticket ${closedLeg.seqId} "${closedLeg.entryId}" ${closedLeg.direction} ${closedLeg.closeQty ?? closedLeg.qty} @ ${this.formatPrice(fillPrice, closedLeg.symbol)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
           this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
             kind: 'close',
             ticket: closedLeg.seqId,
@@ -1190,7 +1190,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.addActivityFill(order.orderType, order.symbol, qty, fillPrice);
     this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, qty,
       `Opened ${order.direction} "${order.id}" at ${fillPrice.toFixed(2)}, qty: ${qty}`);
-    this.logDebug(`[TE bar ${barIndex}] FILL entry "${order.id}" ${order.direction} ${qty} @ ${fillPrice.toFixed(2)}`);
+    this.logDebug(`[TE bar ${barIndex}] FILL entry "${order.id}" ${order.direction} ${qty} @ ${this.formatPrice(fillPrice, order.symbol)}`);
     if (order.stopLoss != null || order.takeProfit != null) {
       this.createBracketExits(order, hedgeTrade, barIndex, fillPrice);
     }
@@ -1219,7 +1219,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         this.addActivityFill(order.orderType, closedLeg.symbol, legQty, fillPrice);
         this.emitEvent('exit_filled', barIndex, closedLeg.entryId, closedLeg.direction, fillPrice, legQty,
           `Netting close ticket ${closedLeg.seqId} ${closedLeg.direction} "${closedLeg.entryId}" @ ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
-        this.logDebug(`[TE bar ${barIndex}] FILL netting close ticket ${closedLeg.seqId} "${closedLeg.entryId}" ${closedLeg.direction} ${legQty} @ ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+        this.logDebug(`[TE bar ${barIndex}] FILL netting close ticket ${closedLeg.seqId} "${closedLeg.entryId}" ${closedLeg.direction} ${legQty} @ ${this.formatPrice(fillPrice, closedLeg.symbol ?? order.symbol)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
         this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
           kind: 'netting_close',
           ticket: closedLeg.seqId,
@@ -1241,7 +1241,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       this.addActivityFill(order.orderType, order.symbol, remainingQty, fillPrice);
       this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, remainingQty,
         `Opened ${order.direction} "${order.id}" at ${fillPrice.toFixed(2)}, qty: ${remainingQty}`);
-      this.logDebug(`[TE bar ${barIndex}] FILL entry "${order.id}" ${order.direction} ${remainingQty} @ ${fillPrice.toFixed(2)}`);
+      this.logDebug(`[TE bar ${barIndex}] FILL entry "${order.id}" ${order.direction} ${remainingQty} @ ${this.formatPrice(fillPrice, order.symbol)}`);
       if (order.stopLoss != null || order.takeProfit != null) {
         this.createBracketExits(order, netTrade, barIndex, fillPrice);
       }
@@ -1281,7 +1281,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   private createBracketExits(order: Order, trade: Trade, barIndex: number, refPrice: number | null): void {
     const exitDirection: Direction = trade.direction === 'buy' ? 'sell' : 'buy';
     const rejectAtFill = (leg: 'SL' | 'TP', level: number): void => {
-      const msg = `Bracket ${leg} ${level.toFixed(2)} rejected at fill for ${trade.direction} "${order.id}" @ ${refPrice!.toFixed(2)}: ` +
+      const msg = `Bracket ${leg} ${this.formatPrice(level, trade.symbol)} rejected at fill for ${trade.direction} "${order.id}" @ ${this.formatPrice(refPrice!, trade.symbol)}: ` +
         (trade.direction === 'buy'
           ? (leg === 'SL' ? 'stopLoss must be below fill price' : 'takeProfit must be above fill price')
           : (leg === 'SL' ? 'stopLoss must be above fill price' : 'takeProfit must be below fill price')) +
@@ -1325,7 +1325,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
           seqId: this.nextSeqId++,
         };
         this.pendingExits.push(exit);
-        this.logDebug(`[TE] Bracket SL created for "${trade.entryId}" @ ${order.stopLoss.toFixed(2)}`);
+        this.logDebug(`[TE] Bracket SL created for "${trade.entryId}" @ ${this.formatPrice(order.stopLoss, trade.symbol)}`);
       }
     }
 
@@ -1355,7 +1355,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
           seqId: this.nextSeqId++,
         };
         this.pendingExits.push(exit);
-        this.logDebug(`[TE] Bracket TP created for "${trade.entryId}" @ ${order.takeProfit.toFixed(2)}`);
+        this.logDebug(`[TE] Bracket TP created for "${trade.entryId}" @ ${this.formatPrice(order.takeProfit, trade.symbol)}`);
       }
     }
   }
@@ -1370,7 +1370,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // triggered on the same coarse bar). A second close would double-credit
     // cash, double-push into closedTrades, and overwrite the real exit.
     if (trade.status === 'closed') {
-      this.logWarn(`[TE bar ${barIndex}] Duplicate close ignored for ticket ${trade.seqId} "${trade.entryId}" (already closed @ ${trade.exitPrice?.toFixed(2)})`);
+      this.logWarn(`[TE bar ${barIndex}] Duplicate close ignored for ticket ${trade.seqId} "${trade.entryId}" (already closed @ ${trade.exitPrice != null ? this.formatPrice(trade.exitPrice, trade.symbol) : 'n/a'})`);
       return null;
     }
     // Guard: zero-qty close is a no-op.
@@ -1527,7 +1527,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         this.addActivityVolume(closedLeg.symbol, legQty, result.fillPrice);
         this.emitEvent('exit_filled', barIndex, closedLeg.entryId, closedLeg.direction, result.fillPrice, legQty,
           `Exit "${result.exit.id}" triggered at ${result.fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
-        this.logDebug(`[TE bar ${barIndex}] EXIT "${result.exit.id}" for "${closedLeg.entryId}" @ ${result.fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
+        this.logDebug(`[TE bar ${barIndex}] EXIT "${result.exit.id}" for "${closedLeg.entryId}" @ ${this.formatPrice(result.fillPrice, closedLeg.symbol)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
         this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
           kind: result.exit.id.startsWith('bracket-sl:') ? 'bracket_sl' : 'bracket_tp',
           ticket: closedLeg.seqId,
@@ -1631,6 +1631,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   private logNotice(message: string): void {
     if (this.logFn) this.logFn(message, LogLevel.NOTICE, 'trade');
+  }
+
+  private formatPrice(price: number, symbol?: string): string {
+    return price.toFixed(getSymbolDefaults(symbol ?? '').digits);
   }
 
   private logDebug(message: string): void {

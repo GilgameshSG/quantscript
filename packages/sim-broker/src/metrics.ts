@@ -1,18 +1,28 @@
 // ── Performance Metrics Calculator ─────────────────────────────────────────────────
 
 import type { Trade, EquitySnapshot, PerformanceMetrics, AggregatedRiskMetrics } from './types.ts';
+import {
+  FULL_YEAR_ANNUALISATION_DAYS,
+  classifyAnnualisationSeconds,
+  type AnnualisationWindow,
+} from '@quantscript/analytics';
+export {
+  MIN_ANNUALISATION_DAYS,
+  FULL_YEAR_ANNUALISATION_DAYS,
+  ANNUALISATION_FOOTNOTE,
+} from '@quantscript/analytics';
 
-/**
- * Covered days below which annualised ratios (Sharpe, Sortino, Calmar) are
- * reported as null instead of extrapolated. Annualising a few hours of returns
- * produced absurd public figures — Sharpe 10.5 / Calmar 1427 on a 500-bar 5m
- * window — so short runs report "n/a" until the span is meaningful. Same floor
- * as MIN_ANNUALISATION_DAYS in @quantscript/analytics and the platform's roi.ts;
- * keep the three in step.
- */
-export const MIN_ANNUALISATION_DAYS = 7;
+function emptyWindow(): AnnualisationWindow {
+  return { calendarDays: 0, status: 'insufficient' };
+}
 
-const SECONDS_PER_DAY = 86400;
+function windowFor(equityHistory: EquitySnapshot[]): AnnualisationWindow {
+  if (equityHistory.length < 2) return emptyWindow();
+  return classifyAnnualisationSeconds(
+    equityHistory[0].time,
+    equityHistory[equityHistory.length - 1].time,
+  );
+}
 
 /**
  * Compute comprehensive performance metrics from closed trades and equity history.
@@ -86,12 +96,10 @@ export function computeMetrics(
 
   // ── Covered span ─────────────────────────────────────────────────────────────
   // Annualised ratios extrapolate whatever window they are given into a full
-  // year, so below MIN_ANNUALISATION_DAYS they are noise (and, on a short
-  // window, wildly inflated). Drawdown, P&L and trade stats stay valid.
-  const coveredSeconds = equityHistory.length >= 2
-    ? equityHistory[equityHistory.length - 1].time - equityHistory[0].time
-    : 0;
-  const annualizable = coveredSeconds / SECONDS_PER_DAY >= MIN_ANNUALISATION_DAYS;
+  // year, so below 30 covered UTC calendar dates they are noise (and, on a
+  // short window, wildly inflated). Drawdown, P&L and trade stats stay valid.
+  const window = windowFor(equityHistory);
+  const annualizable = window.status !== 'insufficient';
 
   // ── Sharpe / Sortino (computed from per-trade returns for accuracy) ────────────
   const sharpeRatio = annualizable ? computeSharpeRatio(closedTrades, initialCapital) : null;
@@ -103,8 +111,10 @@ export function computeMetrics(
       maxDrawdownClosed, maxDrawdownClosedPercent,
       maxDrawdownOpen, maxDrawdownOpenPercent,
       worstOpenPnl, minimumBalance, maxDrawdownDurationBars,
-      sharpeRatio, sortinoRatio,
-      calmarRatio: annualizable ? 0 : null,
+      // No closed trades means no return observations: ratios are N/A regardless of span.
+      sharpeRatio: null, sortinoRatio: null, calmarRatio: null,
+      annualisationStatus: window.status,
+      annualisationDays: window.calendarDays,
       totalCommission, totalSwap,
     };
   }
@@ -142,16 +152,10 @@ export function computeMetrics(
 
   // ── Risk ratios anchored on max drawdown ──────────────────────────────────────────
   // Calmar: annualized return / max DD % — consistent with daily/monthly Calmar.
-  const n = equityHistory.length;
   const totalReturnPct = initialCapital > 0 ? (netProfit / initialCapital) * 100 : 0;
-  let annualizedReturnPct = 0;
-  if (n >= 2) {
-    const totalSeconds = equityHistory[n - 1].time - equityHistory[0].time;
-    const years = totalSeconds / (365.25 * 24 * 3600);
-    if (years > 0) {
-      annualizedReturnPct = totalReturnPct * (1 / years);
-    }
-  }
+  const annualizedReturnPct = window.calendarDays > 0
+    ? totalReturnPct * (FULL_YEAR_ANNUALISATION_DAYS / window.calendarDays)
+    : 0;
   const calmarRatio = !annualizable
     ? null
     : maxDrawdownOpenPercent > 0
@@ -196,6 +200,8 @@ export function computeMetrics(
     totalSwap,
     daily,
     monthly,
+    annualisationStatus: window.status,
+    annualisationDays: window.calendarDays,
   };
 }
 
@@ -294,11 +300,9 @@ function computeAggregatedRiskMetrics(
   initialCapital: number,
 ): AggregatedRiskMetrics | null {
   // A period-aggregated ratio is still an annualised figure: require the same
-  // covered-span floor before reporting one.
-  const coveredSeconds = equityHistory.length >= 2
-    ? equityHistory[equityHistory.length - 1].time - equityHistory[0].time
-    : 0;
-  if (coveredSeconds / SECONDS_PER_DAY < MIN_ANNUALISATION_DAYS) return null;
+  // 30-covered-calendar-date floor before reporting one.
+  const window = windowFor(equityHistory);
+  if (window.status === 'insufficient') return null;
 
   const collapsed = collapseEquityCurve(equityHistory, period);
   if (collapsed.length < 3) return null;
@@ -367,8 +371,8 @@ function computeAggregatedRiskMetrics(
   const totalReturn = initialCapital > 0
     ? (collapsed[n - 1].equity - initialCapital) / initialCapital
     : 0;
-  // Annualized return: totalReturn × (periodsPerYear / n)
-  const annualizedReturn = totalReturn * (periodsPerYear / n);
+  // Annualized return scales linearly by the shared inclusive calendar-day rule.
+  const annualizedReturn = totalReturn * (FULL_YEAR_ANNUALISATION_DAYS / window.calendarDays);
   const calmarRatio = maxDDPct > 0 ? annualizedReturn / (maxDDPct / 100) : 0;
 
   return {
@@ -381,6 +385,8 @@ function computeAggregatedRiskMetrics(
     volatility,
     totalReturn,
     periodsCount: n,
+    annualisationStatus: window.status,
+    annualisationDays: window.calendarDays,
   };
 }
 
@@ -406,16 +412,18 @@ function emptyMetrics(initialCapital: number): PerformanceMetrics {
     worstOpenPnl: 0,
     minimumBalance: initialCapital,
     maxDrawdownDurationBars: 0,
-    calmarRatio: 0,
+    calmarRatio: null,
     recoveryFactor: 0,
-    sortinoRatio: 0,
+    sortinoRatio: null,
     avgTrade: 0,
-    sharpeRatio: 0,
+    sharpeRatio: null,
     percentProfitable: 0,
     expectancy: 0,
     totalCommission: 0,
     totalSwap: 0,
     daily: null,
     monthly: null,
+    annualisationStatus: 'insufficient',
+    annualisationDays: 0,
   };
 }

@@ -80,6 +80,18 @@ export function withLazySeries(
   return result;
 }
 
+let _indicatorSeriesIdCounter = 0;
+const _indicatorSeriesIds = new WeakMap<IndicatorState, number>();
+
+function indicatorSeriesId(state: IndicatorState, channel: number): string {
+  let id = _indicatorSeriesIds.get(state);
+  if (id === undefined) {
+    id = ++_indicatorSeriesIdCounter;
+    _indicatorSeriesIds.set(state, id);
+  }
+  return `indicator:${id}:${channel}`;
+}
+
 /**
  * Stateful variant of withLazySeries.  Reads historical values from the
  * indicator's circular history buffer instead of recomputing.  Falls back to
@@ -104,6 +116,9 @@ function withLazySeriesFromState(
     },
     length: Infinity,
     currentFrame: -1,
+    // Stable identity per (state, channel) so downstream chained indicators
+    // reuse their cached state instead of re-seeding every bar.
+    _columnId: indicatorSeriesId(state, channel),
   } as unknown as Series<QSValue>;
 
   if (result.kind === 'number' || result.kind === 'boolean') {
@@ -269,7 +284,9 @@ function replaySeed(
   for (let i = barIdx; i >= 0; i--) {
     const v = s.get(i);
     if (!v || isNull(v)) continue;
-    result = inst.update(toNumber(v));
+    const n = toNumber(v);
+    if (Number.isNaN(n)) continue;
+    result = inst.update(n);
   }
   return result;
 }
@@ -284,7 +301,9 @@ function replaySeedHL(
   for (let i = barIdx; i >= 0; i--) {
     const h = hS.get(i), l = lS.get(i);
     if (!h || !l || isNull(h) || isNull(l)) continue;
-    result = inst.update(toNumber(h), toNumber(l));
+    const hn = toNumber(h), ln = toNumber(l);
+    if (Number.isNaN(hn) || Number.isNaN(ln)) continue;
+    result = inst.update(hn, ln);
   }
   return result;
 }
@@ -300,7 +319,9 @@ function replaySeedHLC(
   for (let i = barIdx; i >= 0; i--) {
     const h = hS.get(i), l = lS.get(i), c = cS.get(i);
     if (!h || !l || !c || isNull(h) || isNull(l) || isNull(c)) continue;
-    result = inst.update(toNumber(h), toNumber(l), toNumber(c));
+    const hn = toNumber(h), ln = toNumber(l), cn = toNumber(c);
+    if (Number.isNaN(hn) || Number.isNaN(ln) || Number.isNaN(cn)) continue;
+    result = inst.update(hn, ln, cn);
   }
   return result;
 }
@@ -317,7 +338,9 @@ function replaySeedHLCV(
   for (let i = barIdx; i >= 0; i--) {
     const h = hS.get(i), l = lS.get(i), c = cS.get(i), v = vS.get(i);
     if (!h || !l || !c || !v || isNull(h) || isNull(l) || isNull(c) || isNull(v)) continue;
-    result = inst.update(toNumber(h), toNumber(l), toNumber(c), toNumber(v));
+    const hn = toNumber(h), ln = toNumber(l), cn = toNumber(c), vn = toNumber(v);
+    if (Number.isNaN(hn) || Number.isNaN(ln) || Number.isNaN(cn) || Number.isNaN(vn)) continue;
+    result = inst.update(hn, ln, cn, vn);
   }
   return result;
 }
@@ -327,7 +350,10 @@ export function computeSMA(series: Series<QSValue>, len: number, offset: number)
   let sum = 0, count = 0;
   for (let i = offset; i < offset + len; i++) {
     const v = series.get(i);
-    if (v && !isNull(v)) { sum += toNumber(v); count++; }
+    if (v && !isNull(v)) {
+      const n = toNumber(v);
+      if (!Number.isNaN(n)) { sum += n; count++; }
+    }
   }
   return count >= len ? qsNumber(sum / count) : qsNumber(NaN);
 }

@@ -258,6 +258,50 @@ export const BROKER_CONFIG_KEYS = [
   'swap_year_days', 'swap_rates',
 ] as const;
 
+function editDistance(a: string, b: string): number {
+  const row = new Array<number>(b.length + 1);
+  for (let j = 0; j <= b.length; j++) row[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const above = row[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      row[j] = Math.min(above + 1, row[j - 1] + 1, diagonal + cost);
+      diagonal = above;
+    }
+  }
+  return row[b.length];
+}
+
+function closestBrokerConfigKey(key: string): string | undefined {
+  let best: string | undefined;
+  let bestDistance = Infinity;
+  for (const candidate of BROKER_CONFIG_KEYS) {
+    const distance = editDistance(key, candidate);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best && bestDistance <= Math.max(1, Math.floor(key.length / 3)) ? best : undefined;
+}
+
+/**
+ * Message for a broker() config key the platform does not read, or null when
+ * the key is accepted. Removed commission keys return null here because
+ * simEngineConfigFromObject throws a dedicated migration error for them.
+ */
+export function brokerConfigKeyError(key: string): string | null {
+  if ((BROKER_CONFIG_KEYS as readonly string[]).includes(key)) return null;
+  if (key === 'commission' || key === 'commission_type') return null;
+  const suggestion = closestBrokerConfigKey(key);
+  const hint = suggestion
+    ? `did you mean "${suggestion}"?`
+    : `known keys: ${BROKER_CONFIG_KEYS.join(', ')}`;
+  return `Unknown broker config key "${key}" \u2014 ${hint}`;
+}
+
 /**
  * Normalize declaration arguments into a flat key-value map.
  *
@@ -524,9 +568,8 @@ export function simEngineConfigFromFields(fields: Record<string, unknown>): Part
 
 /**
  * Map a broker() `config: { ... }` object to the SimEngine axes it sets.
- * Unknown keys are ignored here (declaration-level strictness is the caller's
- * job); the removed `commission` keys throw, because a silently absent fee is
- * worse than no run at all.
+ * Unknown keys throw with a did-you-mean hint, as do the removed `commission`
+ * keys (a silently ignored key changes costs without any signal).
  */
 export function simEngineConfigFromObject(configObj: unknown): Partial<StrategyConfig> {
   const config: Partial<StrategyConfig> = {};
@@ -622,6 +665,11 @@ export function simEngineConfigFromObject(configObj: unknown): Partial<StrategyC
       case 'fill_timeframe':
         if (typeof val === 'string') config.fillTimeframe = val;
         break;
+      case 'allocated_capital':
+        // Read by brokerConfigFromFields on the live path; nothing for SimEngine.
+        break;
+      default:
+        throw new Error(brokerConfigKeyError(propKey) ?? `Unknown broker config key "${propKey}"`);
     }
   }
 

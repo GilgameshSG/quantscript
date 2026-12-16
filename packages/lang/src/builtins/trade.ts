@@ -1139,6 +1139,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
     name: 'cancelOrder', namespace: 'trade',
     params: ['params'],
     argStyle: 'object',
+    argExample: '{ orderId }',
     handler: async (args) => {
       const fields = extractObjectFields(args[0] ?? qsNull());
       const orderId = strVal(fields.orderId);

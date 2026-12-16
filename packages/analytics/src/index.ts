@@ -21,6 +21,7 @@ export type {
 
 export type { BrokerTrade, BrokerOrderSide } from './broker-trade.ts';
 
+export * from './annualisation.ts';
 export { reconstructEquityCurve, computeIntraBarMaxDrawdown } from './equity-curve.ts';
 export { computeTradeMetrics } from './trade-metrics.ts';
 export { computeRiskMetrics, computeBarsPerYear, measureBarsPerYear } from './risk-metrics.ts';

@@ -5,6 +5,7 @@ import {
   extractRiskConfig,
   extractModeConfig,
   extractSimEngineConfigFromBrokerDecl,
+  simEngineConfigFromObject,
   mergeDataConfigs,
   extractDataConfig,
   extractTicksConfig,
@@ -239,6 +240,51 @@ describe('broker("sim") SimEngine config', () => {
     const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
     expect(config.initialCapital).toBeUndefined();
     expect(config.executionStrategy).toBeUndefined();
+  });
+
+  it('rejects an unknown config key at parse time with a did-you-mean hint', () => {
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
+      broker({ adapter: "sim", config: {
+        initial_capital: 10000,
+        fee_model: "per-lot",
+        per_lot_fee: 7,
+        swap_model: "interest",
+        swap_long: -10,
+        swap_short: -10
+      } });`;
+    const { ast, errors } = parse(source);
+    expect(ast).not.toBeNull();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('Unknown broker config key "swap_model"');
+    expect(errors[0]).toContain('did you mean "swap_mode"');
+  });
+
+  it('accepts swap_mode and maps it to the SimEngine config', () => {
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
+      broker({ adapter: "sim", config: {
+        initial_capital: 10000,
+        swap_mode: "interest",
+        swap_long: -10,
+        swap_short: -10
+      } });`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    expect(config.swapMode).toBe('interest');
+    expect(config.swapLong).toBe(-10);
+    expect(config.swapShort).toBe(-10);
+  });
+
+  it('rejects an unknown config key in a plain object with a did-you-mean hint', () => {
+    expect(() =>
+      simEngineConfigFromObject({ initial_capital: 10000, swap_model: 'interest' }),
+    ).toThrow(/Unknown broker config key "swap_model".*did you mean "swap_mode"/);
+  });
+
+  it('accepts allocated_capital in a plain config object', () => {
+    expect(simEngineConfigFromObject({ allocated_capital: 5000 })).toEqual({});
   });
 });
 

@@ -22,6 +22,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@quantscript/analytics": "^0.2.0",
     "@quantscript/data": "^0.2.0",
     "@quantscript/journal": "^0.2.0"
   },

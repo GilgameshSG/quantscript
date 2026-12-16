@@ -468,6 +468,12 @@ export class SimBroker implements CanonicalBroker {
   // ── Order Management ────────────────────────────────────────────────────────────
 
   private cancelOrderSync(params: SimCancelOrderParams): QSTradeResult {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      throw new Error('trade.cancelOrder() expects a single object argument, e.g. trade.cancelOrder({ orderId })');
+    }
+    if (typeof params.orderId !== 'string' || params.orderId.length === 0) {
+      return { success: false, error: { code: 'INVALID_PARAM', message: 'orderId is required' } };
+    }
     const existing = this.findPendingOrder(params.orderId);
     if (!existing) {
       return { success: false, error: { code: 'NOT_FOUND', message: `Order ${params.orderId} not found or not pending` } };

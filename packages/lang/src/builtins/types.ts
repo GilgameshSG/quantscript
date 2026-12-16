@@ -27,6 +27,8 @@ export interface BuiltinDef {
   deprecated?: string;
   /** Argument style enforced at call time by withArgGuard(). Defaults to 'positional'. */
   argStyle?: BuiltinArgStyle;
+  /** Example object literal shown in the argStyle='object' error message. Defaults to '{ ... }'. */
+  argExample?: string;
 }
 
 /** Create a BuiltinDef factory bound to a specific namespace. */
@@ -42,9 +44,9 @@ export function createBuiltinFactory(namespace: string) {
  * Throw a clear error unless the call passes exactly one object argument.
  * Used by object-param builtins (trade orders, data.loadCandles).
  */
-export function assertObjectParam(fullName: string, args: QSValue[]): void {
+export function assertObjectParam(fullName: string, args: QSValue[], example = '{ ... }'): void {
   if (args.length !== 1 || resolveValue(args[0]).kind !== 'object') {
-    throw new Error(`${fullName}() expects a single object argument, e.g. ${fullName}({ ... })`);
+    throw new Error(`${fullName}() expects a single object argument, e.g. ${fullName}(${example})`);
   }
 }
 
@@ -59,7 +61,7 @@ export function withArgGuard(builtin: BuiltinDef): QSCallable {
   const fullName = `${builtin.namespace}.${builtin.name}`;
   const handler = builtin.handler;
   return (args, ctx) => {
-    assertObjectParam(fullName, args);
+    assertObjectParam(fullName, args, builtin.argExample);
     return handler(args, ctx);
   };
 }

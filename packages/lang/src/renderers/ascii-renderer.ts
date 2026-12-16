@@ -5,6 +5,7 @@
 
 import type { Renderer, ExecutionResult } from './types.ts';
 import type { PlotData, HLineData } from '../builtins/chart.ts';
+import { formatAnnualised } from '@quantscript/analytics';
 
 // ── ANSI Color Helpers ──────────────────────────────────────────────────────────
 
@@ -521,7 +522,7 @@ export class AsciiRenderer implements Renderer {
     const lines = [
       row('Total trades', String(m.totalTrades), '', 'Win rate', formatPct(m.winRate), colorForValue(m.winRate - 50)),
       row('Net profit', formatCurrency(m.netProfit), colorForValue(m.netProfit), 'Max drawdown', formatCurrency(m.maxDrawdownClosed), colorForValue(m.maxDrawdownClosed)),
-      row('Profit factor', m.profitFactor.toFixed(2), colorForValue(m.profitFactor - 1), 'Sharpe ratio', m.sharpeRatio != null ? m.sharpeRatio.toFixed(3) : '—', colorForValue(m.sharpeRatio ?? 0)),
+      row('Profit factor', m.profitFactor.toFixed(2), colorForValue(m.profitFactor - 1), 'Sharpe ratio', formatAnnualised(m.sharpeRatio != null ? m.sharpeRatio.toFixed(3) : null, m.annualisationStatus), colorForValue(m.sharpeRatio ?? 0)),
       row('Avg win', formatCurrency(m.avgWin), colorForValue(m.avgWin), 'Avg loss', formatCurrency(m.avgLoss), colorForValue(m.avgLoss)),
       row('Largest win', formatCurrency(m.largestWin), colorForValue(m.largestWin), 'Largest loss', formatCurrency(m.largestLoss), colorForValue(m.largestLoss)),
       row('Expectancy', formatCurrency(m.expectancy), colorForValue(m.expectancy), 'Net profit %', formatPct(m.netProfitPercent), colorForValue(m.netProfitPercent)),

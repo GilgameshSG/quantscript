@@ -217,3 +217,43 @@ describe('ADX', () => {
     expect(last).toBeLessThan(30);
   });
 });
+
+// ── Chained indicators: skip upstream warmup NaN (QS-039) ────────────────────
+describe('Moving averages skip NaN inputs', () => {
+  it('SMA ignores NaN warmup values and seeds from valid inputs', () => {
+    const ind = new SMA(3);
+    expect(ind.update(NaN)).toBeNaN();
+    expect(ind.update(NaN)).toBeNaN();
+    expect(ind.update(10)).toBeNaN();
+    expect(ind.update(20)).toBeNaN();
+    expect(ind.update(30)).toBeCloseTo(20, 10); // (10+20+30)/3
+    expect(ind.update(40)).toBeCloseTo(30, 10); // (20+30+40)/3
+    // A later NaN is skipped without disturbing the running window.
+    expect(ind.update(NaN)).toBeCloseTo(30, 10);
+    expect(ind.update(50)).toBeCloseTo(40, 10); // (30+40+50)/3
+  });
+
+  it('EMA ignores NaN warmup values and seeds from valid inputs', () => {
+    const ind = new EMA(3);
+    expect(ind.update(NaN)).toBeNaN();
+    expect(ind.update(NaN)).toBeNaN();
+    expect(ind.update(10)).toBeNaN();
+    expect(ind.update(20)).toBeNaN();
+    expect(ind.update(30)).toBeCloseTo(20, 10); // seed SMA
+    expect(ind.update(40)).toBeCloseTo(30, 10); // (40-20)*0.5+20
+    expect(ind.update(NaN)).toBeCloseTo(30, 10);
+    expect(ind.update(50)).toBeCloseTo(40, 10);
+  });
+
+  it('RMA ignores NaN warmup values and seeds from valid inputs', () => {
+    const ind = new RMA(3);
+    expect(ind.update(NaN)).toBeNaN();
+    expect(ind.update(NaN)).toBeNaN();
+    expect(ind.update(10)).toBeNaN();
+    expect(ind.update(20)).toBeNaN();
+    expect(ind.update(30)).toBeCloseTo(20, 10); // seed SMA
+    expect(ind.update(40)).toBeCloseTo(80 / 3, 10); // (40 + 20*2)/3
+    expect(ind.update(NaN)).toBeCloseTo(80 / 3, 10);
+    expect(ind.update(50)).toBeCloseTo((50 + (80 / 3) * 2) / 3, 10);
+  });
+});

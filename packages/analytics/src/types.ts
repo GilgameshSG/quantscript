@@ -3,6 +3,7 @@
 
 import type { BrokerTrade } from './broker-trade.ts';
 import type { Candle } from '@quantscript/data';
+import type { AnnualisationStatus } from './annualisation.ts';
 
 // ── Input ──────────────────────────────────────────────────────────────────────
 
@@ -112,18 +113,22 @@ export interface RiskMetrics {
   maxDrawdownPct: number;
   /** Longest duration (in bars) between an equity peak and its recovery. */
   maxDrawdownDurationBars: number;
-  /** Annualized volatility of bar-level returns. Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  /** Annualized volatility of bar-level returns. Null below 30 covered UTC calendar dates; marked provisional until 365. */
   volatility: number | null;
-  /** Annualized Sharpe ratio (assuming risk-free rate = 0). Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  /** Annualized Sharpe ratio (assuming risk-free rate = 0). Null below 30 covered UTC calendar dates; marked provisional until 365. */
   sharpeRatio: number | null;
-  /** Annualized Sortino ratio (downside deviation only). Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  /** Annualized Sortino ratio (downside deviation only). Null below 30 covered UTC calendar dates; marked provisional until 365. */
   sortinoRatio: number | null;
-  /** Calmar ratio: annualized return / max drawdown. Null until the covered span reaches MIN_ANNUALISATION_DAYS. */
+  /** Calmar ratio: annualized return / max drawdown. Null below 30 covered UTC calendar dates; marked provisional until 365. */
   calmarRatio: number | null;
   /** Total return: (final equity - initial capital) / initial capital. */
   totalReturn: number;
-  /** Compound annual growth rate (null if period < 1 year). */
+  /** Compound annual growth rate (null if the period covers less than 365 UTC calendar dates). */
   cagr: number | null;
+  /** Display status of annualised fields: insufficient (<30 dates), extrapolated (30–364), full (365+). */
+  annualisationStatus: AnnualisationStatus;
+  /** Inclusive UTC calendar dates covered by the equity curve. */
+  annualisationDays: number;
   /** Number of bars used in the computation. */
   barsCount: number;
   /** Number of bars per year for annualization. */

@@ -364,6 +364,52 @@ describe('SimBroker bulk operations', () => {
   });
 });
 
+describe('SimBroker cancelOrder validation', () => {
+  it('rejects a bare string id the same way as the CLI', () => {
+    const broker = createBroker();
+    expect(() => (broker.trade.cancelOrder as any)('ord-1'))
+      .toThrow('trade.cancelOrder() expects a single object argument, e.g. trade.cancelOrder({ orderId })');
+  });
+
+  it('returns INVALID_PARAM when orderId is missing', () => {
+    const broker = createBroker();
+    const result = (broker.trade.cancelOrder as any)({});
+    expect(result).toEqual({
+      success: false,
+      error: { code: 'INVALID_PARAM', message: 'orderId is required' },
+    });
+  });
+});
+
+describe('SimBroker TE debug price precision', () => {
+  it('formats EURUSD fill and bracket prices with 5 decimals', () => {
+    const logs: string[] = [];
+    const broker = new SimBroker({
+      initialCapital: 10000,
+      spread: 0.0002,
+      symbol: 'EURUSD',
+      position: new HedgingPosition(),
+      fill: new BarTouchFill(),
+      fee: new PerLotFee({ perLot: 3 }),
+      margin: new NoMargin(),
+      log: (message) => logs.push(message),
+    });
+
+    broker.trade.buy({
+      symbol: 'EURUSD',
+      size: { lots: 0.1 },
+      stopLoss: 1.08,
+      takeProfit: 1.11,
+    });
+    broker.beginBar(makeBar({ open: 1.086, high: 1.087, low: 1.085, close: 1.086 }), 0);
+
+    const te = logs.filter(line => line.startsWith('[TE'));
+    expect(te.find(line => line.includes('FILL entry'))).toMatch(/@ 1\.086[0-9]{2}$/);
+    expect(te.find(line => line.includes('Bracket SL created'))).toMatch(/@ 1\.08000$/);
+    expect(te.find(line => line.includes('Bracket TP created'))).toMatch(/@ 1\.11000$/);
+  });
+});
+
 // ── Symbol Info ──────────────────────────────────────────────────────────────────
 
 describe('SimBroker symbolInfo', () => {

@@ -9,6 +9,11 @@
 // This module is pure computation — no I/O, no journal dependency.
 
 import type { TradingResult, PerformanceMetrics, ActivityStats, AggregatedRiskMetrics } from './types.ts';
+import {
+  ANNUALISATION_FOOTNOTE,
+  formatAnnualised,
+  type AnnualisationStatus,
+} from '@quantscript/analytics';
 
 // ── Public Types ─────────────────────────────────────────────────────────────────
 
@@ -66,8 +71,12 @@ function padL(s: string, width: number): string {
   return s.length >= width ? s : ' '.repeat(width - s.length) + s;
 }
 
-function fmtOrNull(v: number | undefined | null, decimals: number): string {
-  return v != null ? v.toFixed(decimals) : '—';
+function fmtAnnual(
+  v: number | null | undefined,
+  decimals: number,
+  status: AnnualisationStatus,
+): string {
+  return formatAnnualised(v != null ? v.toFixed(decimals) : null, status);
 }
 
 // ── Main ─────────────────────────────────────────────────────────────────────────
@@ -140,12 +149,19 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
   lines.push(`Max Drawdown (open): ${m.maxDrawdownOpen.toFixed(2)} (${m.maxDrawdownOpenPercent.toFixed(2)}% of peak equity)`);
   lines.push(`Max Drawdown (closed): ${m.maxDrawdownClosed.toFixed(2)} (${m.maxDrawdownClosedPercent.toFixed(2)}% of peak equity)`);
   lines.push(`Max DD Duration: ${m.maxDrawdownDurationBars} bars`);
-  lines.push(`Sharpe Ratio: ${fmtOrNull(m.sharpeRatio, 3)}`);
-  lines.push(`Sortino Ratio: ${fmtOrNull(m.sortinoRatio, 3)}`);
-  lines.push(`Calmar (ann.): ${fmtOrNull(m.calmarRatio, 3)}`);
+  lines.push(`Sharpe Ratio: ${fmtAnnual(m.sharpeRatio, 3, m.annualisationStatus)}`);
+  lines.push(`Sortino Ratio: ${fmtAnnual(m.sortinoRatio, 3, m.annualisationStatus)}`);
+  lines.push(`Calmar (ann.): ${fmtAnnual(m.calmarRatio, 3, m.annualisationStatus)}`);
   lines.push(`Recovery Factor: ${m.recoveryFactor.toFixed(3)}`);
   if (m.sharpeRatio == null) {
-    lines.push('  Annualised ratios (Sharpe, Sortino, Calmar) are omitted until the backtest covers at least 7 days.');
+    if (m.totalTrades === 0) {
+      lines.push('  Annualised ratios need at least one closed trade.');
+    } else if (m.annualisationStatus === 'insufficient') {
+      lines.push('  Annualised ratios (Sharpe, Sortino, Calmar) are omitted until the backtest covers at least 30 calendar days.');
+    }
+  }
+  if (m.annualisationStatus === 'extrapolated' && m.sharpeRatio != null) {
+    lines.push(`  ${ANNUALISATION_FOOTNOTE}`);
   }
 
   // ── Multi-granularity comparison ─────────────────────────────────────────────
@@ -156,23 +172,25 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
     const hdr = padR('Metric', 18) + padL('Bar', 10) + padL('Daily', 10) + padL('Monthly', 10);
     lines.push(hdr);
 
-    const barSharpe = fmtOrNull(m.sharpeRatio, 2);
-    const barSortino = fmtOrNull(m.sortinoRatio, 2);
-    const barCalmar = fmtOrNull(m.calmarRatio, 2);
+    const barSharpe = fmtAnnual(m.sharpeRatio, 2, m.annualisationStatus);
+    const barSortino = fmtAnnual(m.sortinoRatio, 2, m.annualisationStatus);
+    const barCalmar = fmtAnnual(m.calmarRatio, 2, m.annualisationStatus);
     const barDD = m.maxDrawdownOpenPercent.toFixed(2) + '%';
     const barVol = '—';
 
-    const dSharpe = fmtOrNull(m.daily?.sharpeRatio, 2);
-    const dSortino = fmtOrNull(m.daily?.sortinoRatio, 2);
-    const dCalmar = fmtOrNull(m.daily?.calmarRatio, 2);
+    const dStatus = m.daily?.annualisationStatus ?? m.annualisationStatus;
+    const dSharpe = m.daily ? fmtAnnual(m.daily.sharpeRatio, 2, dStatus) : '—';
+    const dSortino = m.daily ? fmtAnnual(m.daily.sortinoRatio, 2, dStatus) : '—';
+    const dCalmar = m.daily ? fmtAnnual(m.daily.calmarRatio, 2, dStatus) : '—';
     const dDD = m.daily ? m.daily.maxDrawdownPercent.toFixed(2) + '%' : '—';
-    const dVol = m.daily ? (m.daily.volatility * 100).toFixed(1) + '%' : '—';
+    const dVol = m.daily ? formatAnnualised((m.daily.volatility * 100).toFixed(1) + '%', dStatus) : '—';
 
-    const mSharpe = fmtOrNull(m.monthly?.sharpeRatio, 2);
-    const mSortino = fmtOrNull(m.monthly?.sortinoRatio, 2);
-    const mCalmar = fmtOrNull(m.monthly?.calmarRatio, 2);
+    const mStatus = m.monthly?.annualisationStatus ?? m.annualisationStatus;
+    const mSharpe = m.monthly ? fmtAnnual(m.monthly.sharpeRatio, 2, mStatus) : '—';
+    const mSortino = m.monthly ? fmtAnnual(m.monthly.sortinoRatio, 2, mStatus) : '—';
+    const mCalmar = m.monthly ? fmtAnnual(m.monthly.calmarRatio, 2, mStatus) : '—';
     const mDD = m.monthly ? m.monthly.maxDrawdownPercent.toFixed(2) + '%' : '—';
-    const mVol = m.monthly ? (m.monthly.volatility * 100).toFixed(1) + '%' : '—';
+    const mVol = m.monthly ? formatAnnualised((m.monthly.volatility * 100).toFixed(1) + '%', mStatus) : '—';
 
     lines.push(padR('Max DD (%)', 18) + padL(barDD, 10) + padL(dDD, 10) + padL(mDD, 10));
     lines.push(padR('Sharpe', 18) + padL(barSharpe, 10) + padL(dSharpe, 10) + padL(mSharpe, 10));
@@ -183,6 +201,10 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
     lines.push('');
     lines.push('  All ratios annualized. Bar: per-trade returns × √252. Daily: period-end returns × √365. Monthly: × √12.');
     lines.push('  Calmar = annualized return / max DD %. Daily values are the authoritative risk metrics.');
+    const anyExtrapolated =
+      [m.annualisationStatus, m.daily?.annualisationStatus, m.monthly?.annualisationStatus]
+        .some((s) => s === 'extrapolated');
+    if (anyExtrapolated) lines.push(`  ${ANNUALISATION_FOOTNOTE}`);
   }
 
   // ── Account ─────────────────────────────────────────────────────────────────

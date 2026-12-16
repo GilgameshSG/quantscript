@@ -1,5 +1,7 @@
 // ── Trading Engine Type Definitions ─────────────────────────────────────────────
 
+import type { AnnualisationStatus } from '@quantscript/analytics';
+
 // ── Enums / Union Types ──────────────────────────────────────────────────────────
 
 export type Direction = 'buy' | 'sell';
@@ -201,6 +203,10 @@ export interface AggregatedRiskMetrics {
   totalReturn: number;
   /** Number of periods used in the computation. */
   periodsCount: number;
+  /** Display status of annualised fields: insufficient (<30 dates), extrapolated (30–364), full (365+). */
+  annualisationStatus: AnnualisationStatus;
+  /** Inclusive UTC calendar dates covered by the equity history. */
+  annualisationDays: number;
 }
 
 // ── Performance Metrics ──────────────────────────────────────────────────────────
@@ -237,15 +243,19 @@ export interface PerformanceMetrics {
   minimumBalance: number;
   /** Longest time (in bars) spent below an equity peak before recovering. */
   maxDrawdownDurationBars: number;
-  /** Calmar ratio: annualized return / max drawdown (%). Null until the covered span reaches 7 days. */
+  /** Calmar ratio: annualized return / max drawdown (%). Null below 30 covered UTC calendar dates or with no trades. */
   calmarRatio: number | null;
   /** Recovery factor: net profit / max open drawdown ($) — simple dollar-based ratio. */
   recoveryFactor: number;
-  /** Sortino ratio from per-trade returns (downside deviation only), √252-scaled like sharpeRatio. Null until the covered span reaches 7 days. */
+  /** Sortino ratio from per-trade returns (downside deviation only), √252-scaled like sharpeRatio. Null below 30 covered UTC calendar dates or with no trades. */
   sortinoRatio: number | null;
   avgTrade: number;
-  /** Annualized Sharpe ratio from per-trade returns (×√252). Null until the covered span reaches 7 days. */
+  /** Annualized Sharpe ratio from per-trade returns (×√252). Null below 30 covered UTC calendar dates or with no trades. */
   sharpeRatio: number | null;
+  /** Display status of annualised fields: insufficient (<30 dates), extrapolated (30–364), full (365+). */
+  annualisationStatus: AnnualisationStatus;
+  /** Inclusive UTC calendar dates covered by the equity history. */
+  annualisationDays: number;
   percentProfitable: number;
   expectancy: number;
   /** Total commission across all closed trades (already netted into netProfit). */

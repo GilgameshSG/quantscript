@@ -52,6 +52,10 @@ export class EMA {
 
   /** Feed the next value and return the current EMA (or NaN if not yet ready). */
   update(val: number): number {
+    if (Number.isNaN(val)) {
+      // Skip missing/upstream-warmup values without poisoning the recursion.
+      return this.count >= this.period ? this.value : NaN;
+    }
     this.count++;
     if (this.count <= this.period) {
       // Seed phase: accumulate for SMA

@@ -45,6 +45,10 @@ export class SMA {
 
   /** Feed the next value and return the current SMA (or NaN if not yet ready). */
   update(value: number): number {
+    if (Number.isNaN(value)) {
+      // Skip missing/upstream-warmup values without poisoning the running sum.
+      return this.count >= this.period ? this.sum / this.period : NaN;
+    }
     const idx = this.count % this.period;
     if (this.count >= this.period) {
       this.sum -= this.buffer[idx];
