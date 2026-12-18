@@ -1179,19 +1179,28 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     const resolution = this.strategy.position.resolveOpposingOrder(this.openTrades, order);
 
     if (resolution === 'reject') {
+      this.recordRejectedOrder('position model');
+      this.emitBrokerWarning(
+        `order("${order.id}") rejected at fill: ${this.strategy.position.model} position model does not allow this entry`,
+        { orderId: order.id, side: order.direction, qty, price: fillPrice, barIndex, reason: 'position-model' },
+      );
       this.logDebug(`[TE bar ${barIndex}] order("${order.id}") rejected by position model`);
       return;
     }
 
     if (resolution === 'close') {
       // Netting: opposing order closes/reduces existing position(s)
-      this.resolveNettingEntry(order, fillPrice, qty, barIndex, entryCommission);
+      this.resolveNettingEntry(order, fillPrice, qty, bar, barIndex, entryCommission);
       return;
     }
 
     // resolution === 'hedge': open new position alongside existing ones
-    if (!this.cashCoversEntry(order.direction, fillPrice, qty, entryCommission)) {
+    if (!this.cashCoversEntry(order.direction, fillPrice, qty, entryCommission, order.symbol)) {
       this.rejectForInsufficientCash(order, fillPrice, qty, barIndex);
+      return;
+    }
+    if (!this.marginCoversEntry(order, fillPrice, qty, bar)) {
+      this.rejectForInsufficientMargin(order, fillPrice, qty, bar, barIndex);
       return;
     }
     const hedgeTrade = this.openTrade(order.id, order.direction, fillPrice, qty, barIndex, entryCommission, order.comment, order.symbol);
@@ -1209,7 +1218,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    * Closes opposing trades in order (default: FIFO) until order qty is consumed.
    * Any remaining qty opens a new position in the order's direction.
    */
-  private resolveNettingEntry(order: Order, fillPrice: number, qty: number, barIndex: number, commission: number): void {
+  private resolveNettingEntry(order: Order, fillPrice: number, qty: number, bar: Candle, barIndex: number, commission: number): void {
     const opposingTrades = this.openTrades.filter(t => t.direction !== order.direction);
     const selected = this.strategy.position.selectTradesToClose(opposingTrades, qty, 'FIFO');
 
@@ -1245,8 +1254,12 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
     // Any remaining qty opens a new position in the order's direction
     if (remainingQty > 0) {
-      if (!this.cashCoversEntry(order.direction, fillPrice, remainingQty, commission)) {
+      if (!this.cashCoversEntry(order.direction, fillPrice, remainingQty, commission, order.symbol)) {
         this.rejectForInsufficientCash(order, fillPrice, remainingQty, barIndex);
+        return;
+      }
+      if (!this.marginCoversEntry(order, fillPrice, remainingQty, bar)) {
+        this.rejectForInsufficientMargin(order, fillPrice, remainingQty, bar, barIndex);
         return;
       }
       const netTrade = this.openTrade(order.id, order.direction, fillPrice, remainingQty, barIndex, commission, order.comment, order.symbol);
@@ -1260,17 +1273,54 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     }
   }
 
-  /** Cash-only accounts must cover the full notional + fee; MT5 rejects with retcode 10019 (no money). */
-  private cashCoversEntry(direction: Direction, price: number, qty: number, commission: number): boolean {
-    if (this.strategy.margin.model !== 'none' || direction !== 'buy') return true;
-    return price * qty + commission <= this.cash;
+  /** Cash-only accounts must cover the full notional + fee on buys; MT5 rejects with retcode 10019 (no money). */
+  private cashCoversEntry(direction: Direction, price: number, qty: number, commission: number, symbol?: string): boolean {
+    if (this.strategy.margin.model !== 'none') return true;
+    if (direction === 'buy') return price * qty + commission <= this.cash;
+    // Spot accounts can only sell what they hold — no naked shorts.
+    let held = 0;
+    for (const t of this.openTrades) {
+      if (t.symbol !== symbol) continue;
+      held += t.direction === 'buy' ? t.qty : -t.qty;
+    }
+    return qty <= held;
   }
 
   private rejectForInsufficientCash(order: Order, price: number, qty: number, barIndex: number): void {
-    this.recordRejectedOrder('insufficient cash');
+    const isSell = order.direction === 'sell';
+    this.recordRejectedOrder(isSell ? 'insufficient holdings' : 'insufficient cash');
     this.emitBrokerWarning(
-      `order("${order.id}") rejected at fill: cash-only account cannot cover ${qty} @ ${this.formatPrice(price, order.symbol)} (cash ${this.cash.toFixed(2)})`,
-      { orderId: order.id, side: order.direction, qty, price, cash: this.cash, barIndex, reason: 'insufficient-cash' },
+      isSell
+        ? `order("${order.id}") rejected at fill: cash-only account cannot sell ${qty} ${order.symbol ?? ''} it does not hold`
+        : `order("${order.id}") rejected at fill: cash-only account cannot cover ${qty} @ ${this.formatPrice(price, order.symbol)} (cash ${this.cash.toFixed(2)})`,
+      { orderId: order.id, side: order.direction, qty, price, cash: this.cash, barIndex, reason: isSell ? 'insufficient-holdings' : 'insufficient-cash' },
+    );
+  }
+
+  /** Leveraged accounts must fit the new position's margin into free margin (equity - used margin). */
+  private marginCoversEntry(order: Order, fillPrice: number, qty: number, bar: Candle): boolean {
+    if (this.strategy.margin.model === 'none') return true;
+    const leverage = this.config.leverage ?? 1;
+    let usedMargin = 0;
+    for (const t of this.openTrades) {
+      usedMargin += this.strategy.margin.calculateMargin(t, bar.close, leverage);
+    }
+    const required = this.strategy.margin.calculateMargin({ qty } as Trade, fillPrice, leverage);
+    return usedMargin + required <= this.getAccountEquity(bar);
+  }
+
+  private rejectForInsufficientMargin(order: Order, price: number, qty: number, bar: Candle, barIndex: number): void {
+    const leverage = this.config.leverage ?? 1;
+    let usedMargin = 0;
+    for (const t of this.openTrades) {
+      usedMargin += this.strategy.margin.calculateMargin(t, bar.close, leverage);
+    }
+    const required = this.strategy.margin.calculateMargin({ qty } as Trade, price, leverage);
+    const freeMargin = this.getAccountEquity(bar) - usedMargin;
+    this.recordRejectedOrder('insufficient margin');
+    this.emitBrokerWarning(
+      `order("${order.id}") rejected at fill: required margin ${required.toFixed(2)} exceeds free margin ${freeMargin.toFixed(2)}`,
+      { orderId: order.id, side: order.direction, qty, price, requiredMargin: required, freeMargin, barIndex, reason: 'insufficient-margin' },
     );
   }
 

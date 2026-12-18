@@ -147,19 +147,20 @@ describe('SimEngine two-sided fee charging', () => {
       executionOverrides: { fee_model: 'per-lot', per_lot_fee: 0.01 },
     });
     engine.beginBar(makeBar(), 0);
-    // 1000 units @ 100 → notional 100k, margin 50k >> capital → stop-out on crash.
+    // 150 units @ 100 → notional 15k, margin 7.5k fits capital 10k at entry;
+    // the crash to 30 drives equity negative → stop-out.
     // SL sits below the crash bar's low so liquidation (not the bracket) closes.
-    engine.order('liq', 'buy', 1000, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 10, 140);
-    engine.beginBar(makeBar(), 1); // entry @ 100 → $10 entry fee (no symbol → 1000 lots)
+    engine.order('liq', 'buy', 150, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 10, 140);
+    engine.beginBar(makeBar(), 1); // entry @ 100 → $1.50 entry fee (no symbol → 150 lots)
     engine.beginBar(makeBar({ open: 80, high: 82, low: 20, close: 30 }), 2); // crash → liquidation
 
     const result = engine.finalize();
     expect(result.stopOutCount).toBe(1);
     const closed = result.closedTrades;
     expect(closed).toHaveLength(1);
-    // Per-lot fee is price-independent: $10 entry + $10 liquidation exit
-    expect(closed[0].commission).toBeCloseTo(20, 10);
-    expect(closed[0].pnl).toBeCloseTo((closed[0].grossPnl ?? 0) - 20, 10);
-    expect(result.metrics.totalCommission).toBeCloseTo(20, 10);
+    // Per-lot fee is price-independent: $1.50 entry + $1.50 liquidation exit
+    expect(closed[0].commission).toBeCloseTo(3, 10);
+    expect(closed[0].pnl).toBeCloseTo((closed[0].grossPnl ?? 0) - 3, 10);
+    expect(result.metrics.totalCommission).toBeCloseTo(3, 10);
   });
 });

@@ -158,9 +158,10 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       // Leverage 2 + small capital so a deep crash stops the position out
       const eng = engine({ initialCapital: 10_000, leverage: 2 });
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      // 1000 units @ ~100 → notional 100k, margin 50k >> capital → stop-out on crash.
+      // 150 units @ ~100 → notional 15k, margin 7.5k fits capital 10k at entry;
+      // the crash to 30 drives equity negative → stop-out.
       // SL sits below the crash bar's low so the liquidation (not the bracket) closes.
-      eng.order('liq', 'buy', 1000, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 10, 140);
+      eng.order('liq', 'buy', 150, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 10, 140);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       expect(eng.getOpenTrades()).toHaveLength(1);
       expect(eng.getPendingExits()).toHaveLength(2);

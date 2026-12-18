@@ -103,21 +103,22 @@ describe('cash-only affordability (issue #74)', () => {
     expect(result.finalEquity).toBeCloseTo(120, 10);
   });
 
-  it('netting: close legs execute, but an unaffordable residual is rejected', () => {
+  it('netting: close legs execute, but a naked-short residual is rejected', () => {
     const engine = createEngine({ executionStrategy: 'crypto-spot' });
     engine.beginBar(makeBar(0), 0);
-    engine.order('S', 'sell', 1, 'fixed');
-    engine.beginBar(makeBar(1), 1); // S opens short, cash 200
-    engine.order('B', 'buy', 3, 'fixed');
-    engine.beginBar(makeBar(2), 2); // B nets 1 against S (cash 100), residual 2 costs 200 > 100
+    engine.order('B', 'buy', 1, 'fixed');
+    engine.beginBar(makeBar(1), 1); // B fills, cash 0, long 1
+    engine.order('S', 'sell', 3, 'fixed');
+    engine.beginBar(makeBar(2), 2); // S nets 1 against B (cash 100), residual 2 would be a naked short
 
     const result = engine.finalize();
-    expect(result.closedTrades).toHaveLength(1); // S closed at 100, pnl 0
+    expect(result.closedTrades).toHaveLength(1); // B closed at 100, pnl 0
     expect(result.activity.rejected.total).toBe(1);
-    expect(result.activity.rejected.topReason).toBe('insufficient cash');
+    expect(result.activity.rejected.topReason).toBe('insufficient holdings');
     expect(result.finalEquity).toBeCloseTo(100, 10);
     for (const snap of result.equityCurve) {
       expect(snap.cash).toBeGreaterThanOrEqual(0);
+      expect(snap.positionSize).toBeGreaterThanOrEqual(0);
     }
   });
 
