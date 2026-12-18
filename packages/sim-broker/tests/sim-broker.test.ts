@@ -385,7 +385,7 @@ describe('SimBroker TE debug price precision', () => {
   it('formats EURUSD fill and bracket prices with 5 decimals', () => {
     const logs: string[] = [];
     const broker = new SimBroker({
-      initialCapital: 10000,
+      initialCapital: 20000,
       spread: 0.0002,
       symbol: 'EURUSD',
       position: new HedgingPosition(),

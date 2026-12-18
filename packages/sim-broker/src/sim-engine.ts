@@ -109,9 +109,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       this.strategy = BarMatchHedging;
     }
 
-    // Apply individual axis overrides from mode() params (fill_model, fee_model, margin_model)
+    // Apply individual axis overrides from mode() params (fill_model, fee_model, margin_model, stop_out_level)
     const overrides = (this.config as any).executionOverrides as Record<string, unknown> | undefined;
-    const stopOutFrac = 50 / 100; // default 50% stop-out level for margin models
+    const stopOutPercent = typeof overrides?.stop_out_level === 'number' ? overrides.stop_out_level / 100 : 0.5;
     if (overrides) {
       if (overrides.fill_model) {
         const fill = resolveFillStrategy(overrides.fill_model as string);
@@ -125,7 +125,11 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         this.strategy = { ...this.strategy, fee: new PerLotFee({ perLot: overrides.per_lot_fee }) };
       }
       if (overrides.margin_model) {
-        const margin = resolveMarginStrategy(overrides.margin_model as string, { stopOutPercent: stopOutFrac });
+        const margin = resolveMarginStrategy(overrides.margin_model as string, { stopOutPercent });
+        if (margin) this.strategy = { ...this.strategy, margin };
+      } else if (typeof overrides.stop_out_level === 'number') {
+        // stop_out_level alone must also reach the preset's default margin strategy
+        const margin = resolveMarginStrategy(this.strategy.margin.model, { stopOutPercent });
         if (margin) this.strategy = { ...this.strategy, margin };
       }
     }
@@ -1186,6 +1190,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     }
 
     // resolution === 'hedge': open new position alongside existing ones
+    if (!this.cashCoversEntry(order.direction, fillPrice, qty, entryCommission)) {
+      this.rejectForInsufficientCash(order, fillPrice, qty, barIndex);
+      return;
+    }
     const hedgeTrade = this.openTrade(order.id, order.direction, fillPrice, qty, barIndex, entryCommission, order.comment, order.symbol);
     this.addActivityFill(order.orderType, order.symbol, qty, fillPrice);
     this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, qty,
@@ -1237,6 +1245,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
     // Any remaining qty opens a new position in the order's direction
     if (remainingQty > 0) {
+      if (!this.cashCoversEntry(order.direction, fillPrice, remainingQty, commission)) {
+        this.rejectForInsufficientCash(order, fillPrice, remainingQty, barIndex);
+        return;
+      }
       const netTrade = this.openTrade(order.id, order.direction, fillPrice, remainingQty, barIndex, commission, order.comment, order.symbol);
       this.addActivityFill(order.orderType, order.symbol, remainingQty, fillPrice);
       this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, remainingQty,
@@ -1246,6 +1258,20 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         this.createBracketExits(order, netTrade, barIndex, fillPrice);
       }
     }
+  }
+
+  /** Cash-only accounts must cover the full notional + fee; MT5 rejects with retcode 10019 (no money). */
+  private cashCoversEntry(direction: Direction, price: number, qty: number, commission: number): boolean {
+    if (this.strategy.margin.model !== 'none' || direction !== 'buy') return true;
+    return price * qty + commission <= this.cash;
+  }
+
+  private rejectForInsufficientCash(order: Order, price: number, qty: number, barIndex: number): void {
+    this.recordRejectedOrder('insufficient cash');
+    this.emitBrokerWarning(
+      `order("${order.id}") rejected at fill: cash-only account cannot cover ${qty} @ ${this.formatPrice(price, order.symbol)} (cash ${this.cash.toFixed(2)})`,
+      { orderId: order.id, side: order.direction, qty, price, cash: this.cash, barIndex, reason: 'insufficient-cash' },
+    );
   }
 
   private openTrade(id: string, direction: Direction, price: number, qty: number, barIndex: number, commission: number, comment?: string, symbol?: string): Trade {

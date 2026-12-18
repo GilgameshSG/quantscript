@@ -268,6 +268,11 @@ export class FrameModel {
         lastExisting.volume = firstIncoming.volume;
         lastExisting.incomplete = firstIncoming.incomplete;
         lastExisting.isCurrent  = true;
+        // The dataframe holds copied column values, so the in-place series
+        // update must be written through to its last row too.
+        if (this.input.dataframe) {
+          this.input.dataframe.updateRow(seriesCandles.length - 1, lastExisting);
+        }
         updates++;
         startIndex = 1; // skip this bar for appending
       }
@@ -311,6 +316,9 @@ export class FrameModel {
       candleMap.set(c.time, c);
     }
     this.input.series.candles = Array.from(candleMap.values()).sort((a, b) => a.time - b.time);
+    // Rebuild the dataframe: values and row count may both have changed
+    // (same pattern as prependCandles).
+    this.input.dataframe = new DataFrame(this.input.series.candles);
     this.state.executionState = 'idle';
     this.clearComputedOutputs();
     this.emit('candles', { type: 'update', candles: bars });

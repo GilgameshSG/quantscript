@@ -1697,10 +1697,17 @@ export class QuantScriptInterpreter {
       }
     }
 
-    // Clear stale pending orders/exits from previous executions.
-    // Uses clearAllPending() (not cancelAll()) to bypass the forwardtest-mode old-bar guard
-    // which would block cancellation when currentBarIndex < forwardtestModeProcessedBarCount.
-    this.engineLifecycle.tradingEngine?.clearAllPending();
+    // Clear stale pending orders/exits only on full-replay cycles. Backtest and
+    // indicator runs replay every bar and re-place orders, so leftovers would
+    // duplicate. In forwardtest/live, incremental appends re-execute too, but
+    // orders/brackets placed on the previous batch's last bar are legitimately
+    // pending (fills need the next bar) — old bars are gated in both the engine
+    // and trade.* builtins, so keeping them causes no historical fills. A full
+    // data reload or a script change starts over and must clear.
+    if (this.mode !== 'forwardtest' && this.mode !== 'live' || isSetup || this._fullDataReload) {
+      this.engineLifecycle.tradingEngine?.clearAllPending();
+    }
+    this._fullDataReload = false;
 
     // Top-level/setup code is never gated by the historical-bar guard — the
     // dataframe loop sets this per frame in prepareFrame(). The suppression
@@ -2103,6 +2110,8 @@ export class QuantScriptInterpreter {
   private cachedCode: string | null = null;
   private cachedAst: AST.ScriptRoot | null = null;
   private codeDirty = false;
+  /** Set by loadCandles: the next execution is a full data replacement, so pending orders must be cleared even in forwardtest/live. */
+  private _fullDataReload = false;
 
   /** When true (default), data-loading methods auto-execute if code is cached. */
   private _autoExecute = true;
@@ -2132,6 +2141,7 @@ export class QuantScriptInterpreter {
         ? Math.max(0, confirmedCandleCount(series.candles ?? []) - 1)
         : 0;
     }
+    this._fullDataReload = true;
     this.frameModel.setCandles(series);
     // Full data replacement — all bar indices change, invalidate indicator state.
     this.runtimeCtx.clearIndicatorStates();

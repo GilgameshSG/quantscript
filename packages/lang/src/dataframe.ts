@@ -93,6 +93,17 @@ export class DataFrame {
     this._length += bars.length;
   }
 
+  /** Overwrite the standard OHLCV columns of an existing row (forming-bar completion). */
+  updateRow(index: number, bar: Candle): void {
+    this.columns.get('time')![index] = bar.time;
+    this.columns.get('open')![index] = bar.open;
+    this.columns.get('high')![index] = bar.high;
+    this.columns.get('low')![index] = bar.low;
+    this.columns.get('close')![index] = bar.close;
+    this.columns.get('volume')![index] = bar.volume ?? NaN;
+    this.columns.get('incomplete')![index] = bar.incomplete ? 1 : 0;
+  }
+
   /** Add or replace a column. */
   setColumn(name: string, values: number[]): void {
     if (values.length !== this._length) {
