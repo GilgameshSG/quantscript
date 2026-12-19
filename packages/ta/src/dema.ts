@@ -34,7 +34,7 @@ export function dema(data: number[], period: number): number[] {
   // DEMA = 2·EMA1 − EMA2, aligned to original indices
   for (let i = 0; i < ema2.length; i++) {
     if (!isNaN(ema2[i])) {
-      result[ema1Idx[period - 1 + i]] = 2 * ema1Valid[period - 1 + i] - ema2[i];
+      result[ema1Idx[i]] = 2 * ema1Valid[i] - ema2[i];
     }
   }
 

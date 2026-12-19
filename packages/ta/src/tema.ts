@@ -14,7 +14,7 @@ import { ema, EMA } from './ema.ts';
  */
 export function tema(data: number[], period: number): number[] {
   const result: number[] = new Array(data.length).fill(NaN);
-  if (period <= 0 || data.length < period * 3) return result;
+  if (period <= 0 || data.length < period * 3 - 2) return result;
 
   const ema1 = ema(data, period);
   const ema1Valid: number[] = [];
@@ -37,12 +37,8 @@ export function tema(data: number[], period: number): number[] {
   // TEMA = 3·EMA1 − 3·EMA2 + EMA3, aligned to original indices
   for (let i = 0; i < ema3.length; i++) {
     if (!isNaN(ema3[i])) {
-      const idx1 = ema1Idx[ema2Idx[period - 1 + i] + period - 1 + i];
-      const idx2 = ema2Idx[period - 1 + i];
-      const origIdx = ema1Idx[idx2];
-      if (origIdx !== undefined) {
-        result[origIdx] = 3 * ema1Valid[idx2] - 3 * ema2Valid[period - 1 + i] + ema3[i];
-      }
+      const idx2 = ema2Idx[i];
+      result[ema1Idx[idx2]] = 3 * ema1Valid[idx2] - 3 * ema2Valid[i] + ema3[i];
     }
   }
 
