@@ -44,6 +44,15 @@ describe('null-volume parity (QS-031)', () => {
     const arr = mfi([10, 11, 10], [8, 9, 8], [9, 10, 9], [100, null as unknown as number, 100], 2);
     expect(arr[2]).toBeNaN();
   });
+
+  it('mfi() and MFI return NaN, not 100, on rising bars with null volume', () => {
+    const arr = mfi([10, 11, 12], [8, 9, 10], [9, 10, 11], [100, null as unknown as number, 100], 2);
+    expect(arr[2]).toBeNaN();
+    const m = new MFI(2);
+    m.update(10, 8, 9, 100);
+    m.update(11, 9, 10, null);
+    expect(m.update(12, 10, 11, 100)).toBeNaN();
+  });
 });
 
 describe('PivotHigh / PivotLow sentinels and warmup (QS-031)', () => {
