@@ -18,7 +18,7 @@ QuantScript is an open-source trading SDK by **Gilgamesh Pte. Ltd.** (Singapore)
 | `packages/sim-broker/` | Simulated broker (`SimEngine` and `SimBroker`) |
 | `mybacktests/qs/` | Strategy sources (`.qs`) and generated `.mjs` ports |
 | `mybacktests/ohlc/` | Monthly parquet data (`{SYMBOL}_{TF}_{YYYY-MM}.parquet`, ships `XAUUSD_15m` from `2020-05`) |
-| `mybacktests/tools/` | `qsto.mjs` (converter), `parse-results.mjs` (journal report), `csv-to-parquet.mjs` |
+| `mybacktests/tools/` | `qsto.mjs` (converter), `parse-results.mjs` (journal report), `csv-to-parquet.mjs`, `fetch-ohlc.mjs` (DemoTrader OHLC downloader) |
 | `.agents/skills/` | Canonical agent skills (`backtest/SKILL.md`) |
 | `.claude/skills/` | Claude Code auto-discovered skills (see Skills below) |
 
@@ -88,5 +88,6 @@ Both pipelines are **inclusive on both ends** (`from <= time <= to`):
 | Skill | Location | Purpose |
 |---|---|---|
 | Backtesting | `.claude/skills/backtest/SKILL.md` (canonical: `.agents/skills/backtest/SKILL.md`) | CLI `run1` and `.mjs` pipelines, flag reference, OHLC import, and journal parsing |
+| Fetch OHLC Data | `.claude/skills/fetch-demotrader-ohlc/SKILL.md` (canonical: `.agents/skills/fetch-demotrader-ohlc/SKILL.md`) | Downloading DemoTrader `/ohlc` candles into `mybacktests/ohlc/` as dataset-conformant monthly parquet |
 | Authoring & Parity | `.claude/skills/write-and-backtest-qs/SKILL.md` | Writing `.qs` strategies cleanly, Pine/MQL migration traps, and parameter sweeps |
 | Platform Onboarding | `.claude/skills/onboard-deploy-monitor/SKILL.md` | End-user guide for deploying and monitoring strategies on `quantscript.com` with DemoTrader.net `PAPER` accounts |

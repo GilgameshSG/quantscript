@@ -18,7 +18,7 @@ QuantScript is an open-source trading SDK owned by **Gilgamesh Pte. Ltd.** (Sing
 | `packages/sim-broker/` | Simulated broker (`SimEngine`/`SimBroker`) |
 | `mybacktests/qs/` | Strategy sources (`.qs`) and generated `.mjs` ports |
 | `mybacktests/ohlc/` | Monthly parquet candle data `{SYMBOL}_{TF}_{YYYY-MM}.parquet` |
-| `mybacktests/tools/` | `qsto.mjs` (converter), `parse-results.mjs` (report), `csv-to-parquet.mjs` |
+| `mybacktests/tools/` | `qsto.mjs` (converter), `parse-results.mjs` (report), `csv-to-parquet.mjs`, `fetch-ohlc.mjs` (DemoTrader OHLC downloader) |
 
 ## Build and test
 
@@ -42,3 +42,4 @@ QuantScript is an open-source trading SDK owned by **Gilgamesh Pte. Ltd.** (Sing
 | Skill | Location | When to use |
 |---|---|---|
 | Backtesting | `.agents/skills/backtest/SKILL.md` | Asked to backtest a strategy, test a date range, compare cost models, or validate a strategy — both the CLI and `.mjs` pipelines, flag reference, and report expectations |
+| Fetch OHLC data | `.agents/skills/fetch-demotrader-ohlc/SKILL.md` | Asked to download or extend OHLC/candle data, fill missing months in `mybacktests/ohlc/`, or add a symbol/timeframe to the parquet dataset — DemoTrader `/ohlc` download via `mybacktests/tools/fetch-ohlc.mjs` |
