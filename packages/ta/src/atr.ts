@@ -1,12 +1,14 @@
 // ── Average True Range (ATR) ─────────────────────────────────────────────────
 // ATR measures market volatility using Wilder's smoothing (RMA) of True Range.
 // True Range = max(high-low, |high-prevClose|, |low-prevClose|).
+// Matches TA-Lib ATR: the first bar has no previous close, so TR starts at bar 1;
+// the seed is the mean of TR[1..period] and the first ATR lands at index `period`.
 
 import { RMA } from './rma.ts';
 
 /**
  * Compute ATR over full OHLC arrays.
- * Returns NaN for indices before the indicator is ready.
+ * Returns NaN for indices before the indicator is ready (first value at `period`).
  *
  * @param highs - High price series.
  * @param lows - Low price series.
@@ -16,39 +18,16 @@ import { RMA } from './rma.ts';
  */
 export function atr(highs: number[], lows: number[], closes: number[], period: number): number[] {
   const len = Math.min(highs.length, lows.length, closes.length);
-  const result: number[] = new Array(len).fill(NaN);
-  if (period <= 0 || len <= period) return result;
-
-  // Compute True Range series
-  const tr: number[] = new Array(len);
-  tr[0] = highs[0] - lows[0]; // first bar has no previous close
-  for (let i = 1; i < len; i++) {
-    const hl = highs[i] - lows[i];
-    const hc = Math.abs(highs[i] - closes[i - 1]);
-    const lc = Math.abs(lows[i] - closes[i - 1]);
-    tr[i] = Math.max(hl, hc, lc);
-  }
-
-  // Seed: SMA of first `period` TR values
-  let sum = 0;
-  for (let i = 0; i < period; i++) {
-    sum += tr[i];
-  }
-  let prev = sum / period;
-  result[period - 1] = prev;
-
-  // RMA smoothing for remaining values
-  for (let i = period; i < len; i++) {
-    prev = (tr[i] + prev * (period - 1)) / period;
-    result[i] = prev;
-  }
-
+  const ind = new ATR(period);
+  const result: number[] = new Array(len);
+  for (let i = 0; i < len; i++) result[i] = ind.update(highs[i], lows[i], closes[i]);
   return result;
 }
 
 /**
  * Stateful ATR indicator — processes one OHLC bar at a time.
- * Uses Wilder's smoothing (RMA) for True Range.
+ * Uses Wilder's smoothing (RMA) for True Range. The first bar only establishes
+ * the previous close; TR (and thus the RMA seed) begins on the second bar.
  */
 export class ATR {
   private rma: RMA;
@@ -60,17 +39,11 @@ export class ATR {
 
   /** Feed the next bar and return the current ATR (or NaN if not yet ready). */
   update(high: number, low: number, close: number): number {
-    let tr: number;
     if (this.prevClose === null) {
-      // First bar: TR = high - low
-      tr = high - low;
-    } else {
-      // Subsequent bars: max of three ranges
-      const hl = high - low;
-      const hc = Math.abs(high - this.prevClose);
-      const lc = Math.abs(low - this.prevClose);
-      tr = Math.max(hl, hc, lc);
+      this.prevClose = close;
+      return NaN;
     }
+    const tr = Math.max(high - low, Math.abs(high - this.prevClose), Math.abs(low - this.prevClose));
     this.prevClose = close;
     return this.rma.update(tr);
   }

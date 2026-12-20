@@ -1,9 +1,11 @@
 // ── True Range (TR) ──────────────────────────────────────────────────────────
 // TR = max(high - low, |high - prevClose|, |low - prevClose|).
+// Matches TA-Lib TRANGE: the first bar has no previous close, so TR is undefined
+// (NaN) there rather than high - low.
 
 /**
  * Compute True Range over full OHLC arrays.
- * First bar TR = high - low (no previous close).
+ * First bar is NaN (no previous close), matching TA-Lib's lookback of 1.
  *
  * @param highs - High price series.
  * @param lows - Low price series.
@@ -12,17 +14,9 @@
  */
 export function tr(highs: number[], lows: number[], closes: number[]): number[] {
   const len = Math.min(highs.length, lows.length, closes.length);
+  const ind = new TR();
   const result: number[] = new Array(len);
-  if (len === 0) return result;
-
-  result[0] = highs[0] - lows[0];
-  for (let i = 1; i < len; i++) {
-    const hl = highs[i] - lows[i];
-    const hc = Math.abs(highs[i] - closes[i - 1]);
-    const lc = Math.abs(lows[i] - closes[i - 1]);
-    result[i] = Math.max(hl, hc, lc);
-  }
-
+  for (let i = 0; i < len; i++) result[i] = ind.update(highs[i], lows[i], closes[i]);
   return result;
 }
 
@@ -32,14 +26,13 @@ export function tr(highs: number[], lows: number[], closes: number[]): number[] 
 export class TR {
   private prevClose: number | null = null;
 
-  /** Feed the next bar and return the current TR. */
+  /** Feed the next bar and return the current TR (NaN on the first bar). */
   update(high: number, low: number, close: number): number {
-    const hl = high - low;
     if (this.prevClose === null) {
       this.prevClose = close;
-      return hl;
+      return NaN;
     }
-    const result = Math.max(hl, Math.abs(high - this.prevClose), Math.abs(low - this.prevClose));
+    const result = Math.max(high - low, Math.abs(high - this.prevClose), Math.abs(low - this.prevClose));
     this.prevClose = close;
     return result;
   }

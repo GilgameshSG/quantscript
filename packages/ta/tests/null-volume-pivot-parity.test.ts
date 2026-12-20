@@ -19,19 +19,19 @@ describe('null-volume parity (QS-031)', () => {
   });
 
   it('obv() and OBV treat null volume as NaN on non-flat bars', () => {
-    expect(obv([1, 2, 3], [10, null as unknown as number, 30])).toEqual([0, NaN, NaN]);
+    expect(obv([1, 2, 3], [10, null as unknown as number, 30])).toEqual([10, NaN, NaN]);
 
     const o = new OBV();
-    expect(o.update(1, 10)).toBe(0);
+    expect(o.update(1, 10)).toBe(10); // seeds with the first bar's volume (TA-Lib OBV)
     expect(o.update(2, null)).toBeNaN();
     expect(o.update(3, 30)).toBeNaN();
   });
 
   it('OBV ignores null volume on a flat-close bar, matching the interpreter', () => {
     const o = new OBV();
-    expect(o.update(5, 10)).toBe(0); // seeds prevClose
-    expect(o.update(5, null)).toBe(0); // flat bar: volume never read
-    expect(o.update(6, 4)).toBe(4);
+    expect(o.update(5, 10)).toBe(10); // seeds with the first bar's volume
+    expect(o.update(5, null)).toBe(10); // flat bar: volume never read
+    expect(o.update(6, 4)).toBe(14);
   });
 
   it('mfi() and MFI return NaN on null volume instead of 100', () => {

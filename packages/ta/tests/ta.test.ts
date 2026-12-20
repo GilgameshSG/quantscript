@@ -311,7 +311,7 @@ describe('SAR batch vs stateful', () => {
   it('uptrend trails smoothly below price without spurious reversals', () => {
     const h = [10, 11, 12, 11, 13];
     const l = [9, 10, 11, 10, 12];
-    const expected = [NaN, 9.02, 9.0992, 9.273248, 9.43685312];
+    const expected = [NaN, 9, 9.04, 9.1584, 9.272064];
     const batch = sar(h, l);
     const ind = new SAR();
     const stateful = h.map((v, i) => ind.update(v, l[i]));

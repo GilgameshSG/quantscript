@@ -245,7 +245,7 @@ export function correlation(a: number[], b: number[], period: number): number[] 
       n++;
     }
     const denom = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY));
-    result[i] = denom === 0 ? NaN : (n * sumXY - sumX * sumY) / denom;
+    result[i] = denom === 0 ? NaN : (n * sumXY - sumX * sumY) / denom; // constant input = NaN here (TA-Lib gives 0).
   }
   return result;
 }
@@ -625,7 +625,7 @@ export class Correlation {
     }
     const n = this.period;
     const denom = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY));
-    return denom === 0 ? NaN : (n * sumXY - sumX * sumY) / denom;
+    return denom === 0 ? NaN : (n * sumXY - sumX * sumY) / denom; // constant input = NaN here (TA-Lib gives 0).
   }
   reset(): void { this.bufA.fill(NaN); this.bufB.fill(NaN); this.count = 0; }
 }

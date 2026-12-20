@@ -15,6 +15,7 @@ import {
   mom, MOM, roc, ROC, cmo, CMO, rsi, RSI, stdev, STDEV, variance, Variance, dev, DEV,
   willr, WillR, stoch, Stoch, vwma, VWMA, vwap, VWAP, bbands, BBands, mfi, MFI,
   highest, Highest, lowest, Lowest, median, Median, correlation, Correlation,
+  tr, TR, atr, ATR, obv, OBV, adx, ADX, cci, CCI, sar, SAR, macd, MACD,
 } from '../src/index.ts';
 
 interface Bars { high: number[]; low: number[]; close: number[]; volume: number[] }
@@ -149,6 +150,31 @@ const CASES: Case[] = [
     stream: (d, p) => { const x = new Correlation(p); return d.high.map((h, i) => x.update(h, d.low[i])); },
     ref: (d, p) => one(d, talib.correl(d.high, d.low, { timePeriod: p })),
   },
+  {
+    name: 'tr', batch: (d) => tr(d.high, d.low, d.close),
+    stream: (d) => { const x = new TR(); return d.close.map((c, i) => x.update(d.high[i], d.low[i], c)); },
+    ref: (d) => one(d, talib.trange(hlc(d))),
+  },
+  {
+    name: 'atr', batch: (d, p) => atr(d.high, d.low, d.close, p),
+    stream: (d, p) => { const x = new ATR(p); return d.close.map((c, i) => x.update(d.high[i], d.low[i], c)); },
+    ref: (d, p) => one(d, talib.atr(hlc(d), { timePeriod: p })),
+  },
+  {
+    name: 'obv', batch: (d) => obv(d.close, d.volume),
+    stream: (d) => { const x = new OBV(); return d.close.map((c, i) => x.update(c, d.volume[i])); },
+    ref: (d) => one(d, talib.obv(d.close, { volume: d.volume })),
+  },
+  {
+    name: 'adx', batch: (d, p) => adx(d.high, d.low, d.close, p),
+    stream: (d, p) => { const x = new ADX(p); return d.close.map((c, i) => x.update(d.high[i], d.low[i], c)[0]); },
+    ref: (d, p) => one(d, talib.adx(hlc(d), { timePeriod: p })),
+  },
+  {
+    name: 'cci', differs: windowHasTie, batch: (d, p) => cci(d.high, d.low, d.close, p),
+    stream: (d, p) => { const x = new CCI(p); return d.close.map((c, i) => x.update(d.high[i], d.low[i], c)); },
+    ref: (d, p) => one(d, talib.cci(hlc(d), { timePeriod: p })),
+  },
 ];
 
 describe.each(DATASETS)('TA-Lib reference (%s)', (_name, d) => {
@@ -179,6 +205,26 @@ describe.each(DATASETS)('TA-Lib reference (%s)', (_name, d) => {
     for (const [k, key] of (['lower', 'middle', 'upper'] as const).entries()) {
       expectMatches(`bbands(${p}) batch ${key}`, b[key], ref[key]);
       expectMatches(`bbands(${p}) stateful ${key}`, s.map((t) => t[k]), ref[key]);
+    }
+  });
+
+  it.each([[0.02, 0.2], [0.02, 0.4], [0.01, 0.2]])('sar, acceleration %d max %d: batch and stateful match TA-Lib', (acc, max) => {
+    const ref = one(d, talib.sar(hlc(d), { acceleration: acc, maximum: max }));
+    expectMatches(`sar(${acc},${max}) batch`, sar(d.high, d.low, acc, acc, max), ref);
+    const x = new SAR(acc, acc, max);
+    expectMatches(`sar(${acc},${max}) stateful`, d.high.map((h, i) => x.update(h, d.low[i])), ref);
+  });
+
+  it.each([[12, 26, 9], [5, 10, 3], [8, 21, 5]])('macd, %d/%d/%d: batch and stateful match TA-Lib', (fast, slow, signal) => {
+    const r = talib.macd(d.close, { fastPeriod: fast, slowPeriod: slow, signalPeriod: signal });
+    const n = d.close.length;
+    const ref = { macd: aligned(n, r.begIdx, r.outMacd), signal: aligned(n, r.begIdx, r.outMacdSignal), histogram: aligned(n, r.begIdx, r.outMacdHist) };
+    const b = macd(d.close, fast, slow, signal);
+    const x = new MACD(fast, slow, signal);
+    const s = d.close.map((v) => x.update(v));
+    for (const key of ['macd', 'signal', 'histogram'] as const) {
+      expectMatches(`macd(${fast},${slow},${signal}) batch ${key}`, b[key], ref[key]);
+      expectMatches(`macd(${fast},${slow},${signal}) stateful ${key}`, s.map((t) => t[key]), ref[key]);
     }
   });
 });
@@ -212,5 +258,13 @@ describe('known differences from TA-Lib', () => {
       expect(ours[i]).toBeNaN();
       expect(ref[i]).toBe(0);
     }
+  });
+
+  it('cci on a rounding-residue tie of the typical price is spurious here; TA-Lib gives 0', () => {
+    const tie = typicalTies(walkA).find((t) => {
+      const ref = one(walkA, talib.cci(hlc(walkA), { timePeriod: 2 }));
+      return ref[t] === 0 && Math.abs(cci(walkA.high, walkA.low, walkA.close, 2)[t]) > 1;
+    });
+    expect(tie).toBeDefined();
   });
 });

@@ -1,5 +1,9 @@
 // ── Parabolic SAR ────────────────────────────────────────────────────────────
 // SAR tracks an accelerating stop-and-reverse relative to price action.
+// Matches TA-Lib SAR: initial direction comes from the bar-1 directional move,
+// and the SAR is clamped so it never crosses the prior two bars' extremes
+// (never above the last two lows in a long trend, never below the last two highs
+// in a short trend). The first value lands at bar 1 (bar 0 is NaN).
 
 /**
  * Compute Parabolic SAR over full OHLC arrays.
@@ -17,47 +21,9 @@ export function sar(
   start = 0.02, increment = 0.02, maxAF = 0.2,
 ): number[] {
   const len = Math.min(highs.length, lows.length);
-  const result: number[] = new Array(len).fill(NaN);
-  if (len < 2) return result;
-
-  let isLong = highs[1] >= highs[0];
-  let sarVal = isLong ? lows[0] : highs[0];
-  let ep = isLong ? highs[0] : lows[0];
-  let af = start;
-
-  for (let i = 1; i < len; i++) {
-    const newSar = sarVal + af * (ep - sarVal);
-
-    if (isLong) {
-      if (lows[i] < newSar) {
-        isLong = false;
-        sarVal = ep;
-        ep = lows[i];
-        af = start;
-      } else {
-        sarVal = newSar;
-        if (highs[i] > ep) {
-          ep = highs[i];
-          af = Math.min(af + increment, maxAF);
-        }
-      }
-    } else {
-      if (highs[i] > newSar) {
-        isLong = true;
-        sarVal = ep;
-        ep = highs[i];
-        af = start;
-      } else {
-        sarVal = newSar;
-        if (lows[i] < ep) {
-          ep = lows[i];
-          af = Math.min(af + increment, maxAF);
-        }
-      }
-    }
-    result[i] = sarVal;
-  }
-
+  const ind = new SAR(start, increment, maxAF);
+  const result: number[] = new Array(len);
+  for (let i = 0; i < len; i++) result[i] = ind.update(highs[i], lows[i]);
   return result;
 }
 
@@ -65,85 +31,115 @@ export function sar(
  * Stateful Parabolic SAR indicator — processes one OHLC bar at a time.
  */
 export class SAR {
-  private start: number;
+  private acc: number;
   private increment: number;
   private maxAF: number;
+  private n = -1;
+  private bar0High = 0;
+  private bar0Low = 0;
   private isLong = true;
   private sarVal = 0;
   private ep = 0;
   private af: number;
-  private count = 0;
   private prevHigh = 0;
   private prevLow = 0;
 
   constructor(start = 0.02, increment = 0.02, maxAF = 0.2) {
-    this.start = start;
+    this.acc = Math.min(start, maxAF);
     this.increment = increment;
     this.maxAF = maxAF;
-    this.af = start;
+    this.af = this.acc;
   }
 
-  /** Feed the next bar and return the current SAR (or NaN if not yet ready). */
+  /** Feed the next bar and return the current SAR (or NaN on the first bar). */
   update(high: number, low: number): number {
-    this.count++;
-
-    if (this.count === 1) {
-      this.prevHigh = high;
-      this.prevLow = low;
-      this.sarVal = low;
-      this.ep = high;
-      this.isLong = true;
-      this.af = this.start;
+    this.n++;
+    if (this.n === 0) {
+      this.bar0High = high;
+      this.bar0Low = low;
       return NaN;
     }
-
-    if (this.count === 2) {
-      this.isLong = high >= this.prevHigh;
-      this.sarVal = this.isLong ? this.prevLow : this.prevHigh;
-      this.ep = this.isLong ? this.prevHigh : this.prevLow;
-      this.af = this.start;
+    if (this.n === 1) {
+      // Initial direction from the bar-1 directional move (TA-Lib uses -DM sign).
+      const diffM = this.bar0Low - low;
+      const diffP = high - this.bar0High;
+      const minusDM = (diffM > diffP && diffM > 0) ? diffM : 0;
+      this.isLong = minusDM > 0 ? false : true;
+      this.sarVal = this.isLong ? this.bar0Low : this.bar0High;
+      this.ep = this.isLong ? high : low;
+      this.af = this.acc;
+      this.prevHigh = high;
+      this.prevLow = low;
     }
+    const out = this.step(high, low);
+    this.prevHigh = high;
+    this.prevLow = low;
+    return out;
+  }
 
-    const newSar = this.sarVal + this.af * (this.ep - this.sarVal);
-
+  private step(newHigh: number, newLow: number): number {
+    const prevHigh = this.prevHigh;
+    const prevLow = this.prevLow;
+    let out: number;
     if (this.isLong) {
-      if (low < newSar) {
+      if (newLow <= this.sarVal) {
+        // Reverse to short.
         this.isLong = false;
         this.sarVal = this.ep;
-        this.ep = low;
-        this.af = this.start;
+        if (this.sarVal < prevHigh) this.sarVal = prevHigh;
+        if (this.sarVal < newHigh) this.sarVal = newHigh;
+        out = this.sarVal;
+        this.af = this.acc;
+        this.ep = newLow;
+        this.sarVal = this.sarVal + this.af * (this.ep - this.sarVal);
+        if (this.sarVal < prevHigh) this.sarVal = prevHigh;
+        if (this.sarVal < newHigh) this.sarVal = newHigh;
       } else {
-        this.sarVal = newSar;
-        if (high > this.ep) {
-          this.ep = high;
+        out = this.sarVal;
+        if (newHigh > this.ep) {
+          this.ep = newHigh;
           this.af = Math.min(this.af + this.increment, this.maxAF);
         }
+        this.sarVal = this.sarVal + this.af * (this.ep - this.sarVal);
+        if (this.sarVal > prevLow) this.sarVal = prevLow;
+        if (this.sarVal > newLow) this.sarVal = newLow;
       }
     } else {
-      if (high > newSar) {
+      if (newHigh >= this.sarVal) {
+        // Reverse to long.
         this.isLong = true;
         this.sarVal = this.ep;
-        this.ep = high;
-        this.af = this.start;
+        if (this.sarVal > prevLow) this.sarVal = prevLow;
+        if (this.sarVal > newLow) this.sarVal = newLow;
+        out = this.sarVal;
+        this.af = this.acc;
+        this.ep = newHigh;
+        this.sarVal = this.sarVal + this.af * (this.ep - this.sarVal);
+        if (this.sarVal > prevLow) this.sarVal = prevLow;
+        if (this.sarVal > newLow) this.sarVal = newLow;
       } else {
-        this.sarVal = newSar;
-        if (low < this.ep) {
-          this.ep = low;
+        out = this.sarVal;
+        if (newLow < this.ep) {
+          this.ep = newLow;
           this.af = Math.min(this.af + this.increment, this.maxAF);
         }
+        this.sarVal = this.sarVal + this.af * (this.ep - this.sarVal);
+        if (this.sarVal < prevHigh) this.sarVal = prevHigh;
+        if (this.sarVal < newHigh) this.sarVal = newHigh;
       }
     }
-
-    return this.sarVal;
+    return out;
   }
 
   /** Reset the indicator state. */
   reset(): void {
-    this.count = 0;
+    this.n = -1;
+    this.bar0High = 0;
+    this.bar0Low = 0;
+    this.isLong = true;
     this.sarVal = 0;
     this.ep = 0;
-    this.af = this.start;
-    this.isLong = true;
+    this.af = this.acc;
     this.prevHigh = 0;
     this.prevLow = 0;
   }

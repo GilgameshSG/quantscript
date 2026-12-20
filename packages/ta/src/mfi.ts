@@ -33,11 +33,13 @@ export function mfi(
     let posMF = 0, negMF = 0;
     for (let j = i - period + 1; j <= i; j++) {
       const rawMF = tp[j] * nullToNaN(volumes[j]);
+      // Strict comparison: a rounding-residue change in typical price counts as a
+      // move here; TA-Lib treats such ties as no move (pinned in the oracle).
       if (tp[j] > tp[j - 1]) posMF += rawMF;
       else if (tp[j] < tp[j - 1]) negMF += rawMF;
     }
     if (Number.isNaN(posMF + negMF)) continue;
-    if (negMF === 0) result[i] = 100;
+    if (negMF === 0) result[i] = 100; // QuantScript convention: flat window = 100 (TA-Lib gives 0).
     else {
       const mfr = posMF / negMF;
       result[i] = 100 - 100 / (1 + mfr);
@@ -81,7 +83,7 @@ export class MFI {
     }
 
     if (Number.isNaN(posMF + negMF)) return NaN;
-    if (negMF === 0) return 100;
+    if (negMF === 0) return 100; // flat window = 100 here (TA-Lib gives 0); see batch note.
     const mfr = posMF / negMF;
     return 100 - 100 / (1 + mfr);
   }
