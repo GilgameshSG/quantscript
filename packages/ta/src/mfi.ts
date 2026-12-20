@@ -36,6 +36,7 @@ export function mfi(
       if (tp[j] > tp[j - 1]) posMF += rawMF;
       else if (tp[j] < tp[j - 1]) negMF += rawMF;
     }
+    if (Number.isNaN(posMF + negMF)) continue;
     if (negMF === 0) result[i] = 100;
     else {
       const mfr = posMF / negMF;
@@ -72,13 +73,14 @@ export class MFI {
 
     let posMF = 0, negMF = 0;
     for (let j = 0; j < this.period; j++) {
-      const currIdx = (this.count - this.period + j + 1) % (this.period + 1);
-      const prevIdx = (this.count - this.period + j) % (this.period + 1);
+      const currIdx = (this.count - this.period + j) % (this.period + 1);
+      const prevIdx = (this.count - this.period - 1 + j) % (this.period + 1);
       const rawMF = this.tpBuf[currIdx] * this.volBuf[currIdx];
       if (this.tpBuf[currIdx] > this.tpBuf[prevIdx]) posMF += rawMF;
       else if (this.tpBuf[currIdx] < this.tpBuf[prevIdx]) negMF += rawMF;
     }
 
+    if (Number.isNaN(posMF + negMF)) return NaN;
     if (negMF === 0) return 100;
     const mfr = posMF / negMF;
     return 100 - 100 / (1 + mfr);

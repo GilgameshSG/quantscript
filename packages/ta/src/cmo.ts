@@ -53,8 +53,8 @@ export class CMO {
 
     let sumGain = 0, sumLoss = 0;
     for (let j = 0; j < this.period; j++) {
-      const currIdx = (this.count - this.period + j + 1) % (this.period + 1);
-      const prevIdx = (this.count - this.period + j) % (this.period + 1);
+      const currIdx = (this.count - this.period + j) % (this.period + 1);
+      const prevIdx = (this.count - this.period - 1 + j) % (this.period + 1);
       const change = this.buffer[currIdx] - this.buffer[prevIdx];
       if (change > 0) sumGain += change;
       else sumLoss += -change;

@@ -3,7 +3,10 @@
 // and checks correctness against known reference values.
 
 import { describe, it, expect } from 'vitest';
-import { sma, SMA, ema, EMA, rma, RMA, rsi, RSI, atr, ATR, adx, ADX } from '../src/index.ts';
+import {
+  sma, SMA, ema, EMA, rma, RMA, rsi, RSI, atr, ATR, adx, ADX,
+  dema, DEMA, tema, TEMA, cmo, CMO, mfi, MFI,
+} from '../src/index.ts';
 
 // ── Helper: compare batch vs stateful ────────────────────────────────────────
 function expectBatchMatchesStateful(
@@ -255,5 +258,41 @@ describe('Moving averages skip NaN inputs', () => {
     expect(ind.update(40)).toBeCloseTo(80 / 3, 10); // (40 + 20*2)/3
     expect(ind.update(NaN)).toBeCloseTo(80 / 3, 10);
     expect(ind.update(50)).toBeCloseTo((50 + (80 / 3) * 2) / 3, 10);
+  });
+});
+
+// ── DEMA / TEMA / CMO / MFI: batch and stateful agree ────────────────────────
+describe('DEMA, TEMA, CMO, MFI batch vs stateful', () => {
+  const close = Array.from({ length: 60 }, (_, i) => Math.round((100 + 10 * Math.sin(i * 0.7) + i * 0.1) * 100) / 100);
+  const high = close.map(v => v + 0.5);
+  const low = close.map(v => v - 0.75);
+  const volume = close.map((_, i) => 1000 + ((i * 37) % 11) * 100);
+
+  for (const p of [1, 2, 14]) {
+    it(`DEMA(${p})`, () => {
+      const ind = new DEMA(p);
+      expectBatchMatchesStateful(dema(close, p), close.map(v => ind.update(v)));
+    });
+    it(`TEMA(${p})`, () => {
+      const ind = new TEMA(p);
+      expectBatchMatchesStateful(tema(close, p), close.map(v => ind.update(v)));
+    });
+    it(`CMO(${p})`, () => {
+      const ind = new CMO(p);
+      expectBatchMatchesStateful(cmo(close, p), close.map(v => ind.update(v)));
+    });
+    it(`MFI(${p})`, () => {
+      const ind = new MFI(p);
+      const stateful = close.map((c, i) => ind.update(high[i], low[i], c, volume[i]));
+      expectBatchMatchesStateful(mfi(high, low, close, volume, p), stateful);
+    });
+  }
+
+  it('first DEMA value at bar 2p-2, first TEMA value at bar 3p-3', () => {
+    const p = 5;
+    expect(dema(close.slice(0, 2 * p - 2), p).every(v => isNaN(v))).toBe(true);
+    expect(isNaN(dema(close.slice(0, 2 * p - 1), p)[2 * p - 2])).toBe(false);
+    expect(tema(close.slice(0, 3 * p - 3), p).every(v => isNaN(v))).toBe(true);
+    expect(isNaN(tema(close.slice(0, 3 * p - 2), p)[3 * p - 3])).toBe(false);
   });
 });
