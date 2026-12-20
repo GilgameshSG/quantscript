@@ -62,6 +62,34 @@ export class Series<T> {
   }
 }
 
+// ── ShiftedSeries — offset view for nested historical access ─────────────────
+// A historical access (`close[1]`) returns a past value that still carries a
+// series for further lookback or lazy math: with `pair = close + close[1]`,
+// `pair[1]` must read `close[1] + close[2]` (issue #86). The view answers
+// get(k) with base.get(k + offset); views are cached per (base, offset) so
+// ta.* indicator state keys stay stable across bars.
+
+const shiftedViews = new WeakMap<Series<any>, Map<number, Series<any>>>();
+
+export function shiftedSeries<T>(base: Series<T>, offset: number): Series<T> {
+  if (!offset) return base;
+  let byOffset = shiftedViews.get(base);
+  if (!byOffset) {
+    byOffset = new Map();
+    shiftedViews.set(base, byOffset);
+  }
+  let view = byOffset.get(offset);
+  if (!view) {
+    view = {
+      get(k: number = 0): T | undefined { return base.get(k + offset); },
+      get length(): number { return base.length; },
+      get currentFrame(): number { return base.currentFrame; },
+    } as unknown as Series<T>;
+    byOffset.set(offset, view);
+  }
+  return view as Series<T>;
+}
+
 // ── CallableSeries — Core QuantScript Abstraction ─────────────────────────────
 // A callable function that acts as both a time-series accessor and a value.
 // The `.series` field is the compatibility bridge for ta.* builtins.
