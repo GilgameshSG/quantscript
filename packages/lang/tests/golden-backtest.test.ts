@@ -1,5 +1,5 @@
 // ── Golden Backtest Regression Test ───────────────────────────────────────
-// Runs simple-example.qs over a pinned XAUUSD 15m window (2020-05-01 →
+// Runs example-2-trend-follow.qs over a pinned XAUUSD 15m window (2020-05-01 →
 // 2020-08-31) and asserts key journal-derived metrics against committed
 // expected values. This catches silent regressions in broker math, cost
 // models, or engine/metrics code.
@@ -24,7 +24,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const repoRoot = resolve(__dirname, '../../..');
 const ohlcDir = resolve(repoRoot, 'mybacktests/ohlc');
-const qsPath = resolve(repoRoot, 'mybacktests/qs/simple-example.qs');
+const qsPath = resolve(repoRoot, 'mybacktests/qs/example-2-trend-follow.qs');
 
 // ── Pinned window ─────────────────────────────────────────────────────────
 
@@ -60,7 +60,7 @@ function round4(v: unknown): unknown {
 
 // ── Test Suite ────────────────────────────────────────────────────────────
 
-describe('golden backtest — simple-example.qs', () => {
+describe('golden backtest — example-2-trend-follow.qs', () => {
   it('run.summary metrics match pinned expected values (XAUUSD 15m, 2020-05 → 2020-08)', async () => {
     // 1. Read and parse the strategy
     const source = readFileSync(qsPath, 'utf8');

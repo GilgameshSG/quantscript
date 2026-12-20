@@ -39,7 +39,7 @@ Two parity-tested pipelines share the strategy body, broker cost model, data, an
 
 1. **CLI interpreter (`run1`)** runs `.qs` directly (`run` is live-only) and accepts repeatable `--input "<Title>=<value>"` overrides:
    ```bash
-   node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs \
+   node packages/lang/dist/cli/index.js run1 mybacktests/qs/example-2-trend-follow.qs \
      --file mybacktests/ohlc --symbol XAUUSD --timeframe 15m \
      --from 1588291200 --to 1785542400 \
      --snapshot-freq daily --jsonl-trades \
@@ -47,8 +47,8 @@ Two parity-tested pipelines share the strategy body, broker cost model, data, an
    ```
 2. **Standalone `.mjs` port (`qsto.mjs`)** converts `.qs` to fast JS and exposes `input.*` declarations as CLI flags (e.g. `--fastlen`, `--slowlen`, `--lotsize`):
    ```bash
-   node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
-   node mybacktests/qs/simple-example.mjs \
+   node mybacktests/tools/qsto.mjs mybacktests/qs/example-2-trend-follow.qs
+   node mybacktests/qs/example-2-trend-follow.mjs \
      --jsonl --jsonl-trades --runs-dir mybacktests/qs/runs \
      --from 2020-05 --to 2026-07
    ```
