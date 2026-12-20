@@ -14,19 +14,19 @@ description: Run QuantScript (.qs) strategy backtests in this repo via either th
    - `.mjs` port: `YYYY-MM` strings (`--from 2020-05 --to 2026-07`; `--to` covers the entire named month up to the first second of the next month inclusive).
 2. **Option A (CLI interpreter, ground truth; supports repeatable `--input "<Title>=<value>"` overrides):**
    ```bash
-   node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs \
+   node packages/lang/dist/cli/index.js run1 mybacktests/qs/example-2-trend-follow.qs \
      --file mybacktests/ohlc --fill-file mybacktests/ohlc \
      --symbol XAUUSD --timeframe 15m \
      --from 1588291200 --to 1785542400 \
      --snapshot-freq daily --jsonl-trades \
      --journal-dir mybacktests/qs/runs \
-     --journal-name simple-example_cli.jsonl \
+     --journal-name example-2-trend-follow_cli.jsonl \
      --quiet --summary-json
    ```
 3. **Option B (`.mjs` port via `qsto.mjs`, faster for sweeps):**
    ```bash
-   node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
-   node mybacktests/qs/simple-example.mjs \
+   node mybacktests/tools/qsto.mjs mybacktests/qs/example-2-trend-follow.qs
+   node mybacktests/qs/example-2-trend-follow.mjs \
      --jsonl --jsonl-trades --runs-dir mybacktests/qs/runs \
      --from 2020-05 --to 2026-07
    ```

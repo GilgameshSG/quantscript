@@ -69,7 +69,7 @@ Candle data is declared inside the strategy:
 candles({ adapter: "parquet", symbol: "XAUUSD", resolution: "15m" });
 ```
 
-and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.parquet` (or `.csv`). See `mybacktests/qs/simple-example.qs` for a minimal end-to-end strategy.
+and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.parquet` (or `.csv`). See `mybacktests/qs/example-1-rsi-recovery.qs` for a minimal end-to-end strategy.
 
 ## Example strategy
 
@@ -88,19 +88,30 @@ event.onCandle((candle) => {
 });
 ```
 
-## Running the example strategy (`simple-example.qs`)
+## Running the example strategies
 
-The repo ships a working strategy at `mybacktests/qs/simple-example.qs` — XAUUSD
-15m EMA crossover with `initial_capital: 10000`, 0.02-lot positions, 0.50
-spread, and a -30 pt/day swap charge on both sides. OHLC data lives in
-`mybacktests/ohlc/` as monthly `XAUUSD_15m_YYYY-MM.parquet` chunks. Other
-symbols or months can be added by converting monthly CSVs with
+The repo ships two teaching strategies in `mybacktests/qs/`, meant to be read
+in order:
+
+- **`example-1-rsi-recovery.qs`** — the smallest complete strategy: long-only
+  RSI(14) recovery entry, midline exit, and a frictionless sim broker (no fees,
+  spread or swap). Start here.
+- **`example-2-trend-follow.qs`** — XAUUSD 15m EMA crossover trading both
+  directions with position flips, user inputs (`input.*`), chart plots, and a
+  full cost model: `initial_capital: 10000`, 0.02-lot positions, $1/lot
+  commission, 0.50 spread, and a -30 pt/day swap charge on both sides.
+
+Both follow the same structure: RECONCILE (read positions from the broker) →
+SIGNALS (compute flags, no orders) → EXECUTION (act on the flags).
+
+OHLC data lives in `mybacktests/ohlc/` as monthly `XAUUSD_15m_YYYY-MM.parquet`
+chunks. Other symbols or months can be added by converting monthly CSVs with
 `mybacktests/tools/csv-to-parquet.mjs` (see `.agents/skills/backtest/SKILL.md`
 — "Bringing in more OHLC data").
 
-There are two equivalent ways to backtest it. Both produce the same ASCII
-report and write a JSONL journal into `mybacktests/qs/runs/` — the journal is
-the persistent results artifact.
+The commands below run example 2. There are two equivalent ways to backtest
+it. Both produce the same ASCII report and write a JSONL journal into
+`mybacktests/qs/runs/` — the journal is the persistent results artifact.
 
 ### Option A — QuantScript CLI interpreter (runs the `.qs` directly)
 
@@ -119,14 +130,14 @@ from 2020-05-01 to the last bar of July 2026; `--to 1785542400` (2026-08-01
 # node -e "console.log(Date.parse('2020-05-01T00:00:00Z')/1000, Date.parse('2026-08-01T00:00:00Z')/1000)"
 # → 1588291200 1785542400
 
-node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
+node packages/lang/dist/cli/index.js run1 mybacktests/qs/example-2-trend-follow.qs `
   --file mybacktests/ohlc --fill-file mybacktests/ohlc `
   --symbol XAUUSD --timeframe 15m `
   --from 1588291200 --to 1785542400 `
   --snapshot-freq daily `
   --jsonl-trades `
   --journal-dir mybacktests/qs/runs `
-  --journal-name simple-example_a3f71c.jsonl `
+  --journal-name example-2-trend-follow.jsonl `
   --quiet --summary-json > $null
 ```
 
@@ -152,9 +163,9 @@ stdout is discarded — the journal is the single source of truth (see
 the same `@quantscript/*` packages:
 
 ```powershell
-node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
-# qs2mjs: Converting mybacktests/qs/simple-example.qs...
-#   Output: mybacktests/qs/simple-example.mjs (325 lines)
+node mybacktests/tools/qsto.mjs mybacktests/qs/example-2-trend-follow.qs
+# qs2mjs: Converting mybacktests/qs/example-2-trend-follow.qs...
+#   Output: mybacktests/qs/example-2-trend-follow.mjs (637 lines)
 ```
 
 Usage: `node qsto.mjs <input.qs> [--output <output.mjs>] [--runs-dir <dir>]`.
@@ -164,14 +175,14 @@ Then run the port. Note it takes the window as **`YYYY-MM` strings** — not Uni
 seconds — and prints the full report to the console:
 
 ```powershell
-node mybacktests/qs/simple-example.mjs `
+node mybacktests/qs/example-2-trend-follow.mjs `
   --jsonl --jsonl-trades --runs-dir mybacktests/qs/runs `
   --from 2020-05 --to 2026-07
 ```
 
 ```
 Period: 2020-05-01 → 2026-07-31 (143773 bars)
-Net Profit: 326.76 (3.27%)
+Net Profit: 326.74 (3.27%)
 Total Trades: 859
 ...
 Minimum Balance: 8359.94
@@ -197,7 +208,7 @@ parser to produce a Markdown report (metrics + monthly equity table) written
 next to the journal:
 
 ```powershell
-node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/simple-example_a3f71c.jsonl
+node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/example-2-trend-follow.jsonl
 ```
 
 Run it with no arguments to target the latest journal in

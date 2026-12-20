@@ -27,9 +27,10 @@ Data availability (as of writing): **15m parquet only** —
 There is no 1m fill series and no CSV fallback in this repo, so `--fill-dir`
 (`--fill-file`) is a no-op here.
 
-Reference strategy: `mybacktests/qs/simple-example.qs` (XAUUSD 15m EMA
-crossover, `initial_capital: 10000`, 0.02 lots, spread 0.50, swap -30/-30
-pts/day).
+Reference strategies: `mybacktests/qs/example-1-rsi-recovery.qs` (minimal
+long-only RSI, frictionless broker — no fees/spread/swap) and
+`mybacktests/qs/example-2-trend-follow.qs` (XAUUSD 15m EMA crossover,
+`initial_capital: 10000`, 0.02 lots, spread 0.50, swap -30/-30 pts/day).
 
 ## Two ways to run a backtest
 
@@ -82,14 +83,14 @@ Both pipelines are **inclusive on both ends**: a bar is kept when
 repo root:
 
 ```powershell
-node packages/lang/dist/cli/index.js run1 mybacktests/qs/simple-example.qs `
+node packages/lang/dist/cli/index.js run1 mybacktests/qs/example-2-trend-follow.qs `
   --file mybacktests/ohlc --fill-file mybacktests/ohlc `
   --symbol XAUUSD --timeframe 15m `
   --from 1588291200 --to 1785542400 `
   --snapshot-freq daily `
   --jsonl-trades `
   --journal-dir mybacktests/qs/runs `
-  --journal-name simple-example_a3f71c.jsonl `
+  --journal-name example-2-trend-follow.jsonl `
   --quiet --summary-json > $null
 ```
 
@@ -113,9 +114,9 @@ stdout is discarded (`> $null`) — the journal is the source of truth.
 Always re-convert before running; it is fast and deterministic:
 
 ```powershell
-node mybacktests/tools/qsto.mjs mybacktests/qs/simple-example.qs
-# qs2mjs: Converting mybacktests/qs/simple-example.qs...
-#   Output: mybacktests/qs/simple-example.mjs (274 lines)
+node mybacktests/tools/qsto.mjs mybacktests/qs/example-2-trend-follow.qs
+# qs2mjs: Converting mybacktests/qs/example-2-trend-follow.qs...
+#   Output: mybacktests/qs/example-2-trend-follow.mjs (637 lines)
 qs2mjs: Done.
 ```
 
@@ -127,7 +128,7 @@ Usage: `node mybacktests/tools/qsto.mjs <input.qs> [--output <out.mjs>]
 ## Step 4 — Run the `.mjs` port (Option B)
 
 ```powershell
-node mybacktests/qs/simple-example.mjs `
+node mybacktests/qs/example-2-trend-follow.mjs `
   --jsonl --jsonl-trades --runs-dir mybacktests/qs/runs `
   --from 2020-05 --to 2026-07
 ```
@@ -155,7 +156,7 @@ latest: `Get-ChildItem mybacktests/qs/runs/*.jsonl | Sort-Object LastWriteTime -
 ## Step 5 — Parse results (both pipelines)
 
 ```powershell
-node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/simple-example_a3f71c.jsonl
+node mybacktests/tools/parse-results.mjs mybacktests/qs/runs/example-2-trend-follow.jsonl
 ```
 
 Writes `<basename>.md` next to the journal containing: overall metrics (Net
