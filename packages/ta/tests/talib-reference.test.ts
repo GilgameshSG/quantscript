@@ -15,7 +15,7 @@ import {
   mom, MOM, roc, ROC, cmo, CMO, rsi, RSI, stdev, STDEV, variance, Variance, dev, DEV,
   willr, WillR, stoch, Stoch, vwma, VWMA, vwap, VWAP, bbands, BBands, mfi, MFI,
   highest, Highest, lowest, Lowest, median, Median, correlation, Correlation,
-  tr, TR, atr, ATR, obv, OBV, adx, ADX, cci, CCI, sar, SAR, macd, MACD,
+  tr, TR, atr, ATR, obv, OBV, adx, ADX, dmi, DMI, cci, CCI, sar, SAR, macd, MACD,
 } from '../src/index.ts';
 
 interface Bars { high: number[]; low: number[]; close: number[]; volume: number[] }
@@ -169,6 +169,16 @@ const CASES: Case[] = [
     name: 'adx', batch: (d, p) => adx(d.high, d.low, d.close, p),
     stream: (d, p) => { const x = new ADX(p); return d.close.map((c, i) => x.update(d.high[i], d.low[i], c)[0]); },
     ref: (d, p) => one(d, talib.adx(hlc(d), { timePeriod: p })),
+  },
+  {
+    name: 'plus_di (dmi +DI)', batch: (d, p) => dmi(d.high, d.low, d.close, p).plusDI,
+    stream: (d, p) => { const x = new DMI(p); return d.close.map((c, i) => x.update(d.high[i], d.low[i], c)[0]); },
+    ref: (d, p) => one(d, talib.plusDi(hlc(d), { timePeriod: p })),
+  },
+  {
+    name: 'minus_di (dmi -DI)', batch: (d, p) => dmi(d.high, d.low, d.close, p).minusDI,
+    stream: (d, p) => { const x = new DMI(p); return d.close.map((c, i) => x.update(d.high[i], d.low[i], c)[1]); },
+    ref: (d, p) => one(d, talib.minusDi(hlc(d), { timePeriod: p })),
   },
   {
     name: 'cci', differs: windowHasTie, batch: (d, p) => cci(d.high, d.low, d.close, p),

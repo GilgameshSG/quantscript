@@ -7,6 +7,7 @@ import {
   sma, SMA, ema, EMA, rma, RMA, rsi, RSI, atr, ATR, adx, ADX,
   dema, DEMA, tema, TEMA, cmo, CMO, mfi, MFI,
   sar, SAR, barssince, Barssince, valuewhen, Valuewhen, varianceRatio, VarianceRatio,
+  kc, KC, dmi, DMI,
 } from '../src/index.ts';
 
 // ── Helper: compare batch vs stateful ────────────────────────────────────────
@@ -418,6 +419,84 @@ describe('varianceRatio batch vs stateful', () => {
     for (const length of [5, 10, 20]) {
       const ind = new VarianceRatio(length, 3);
       expectBatchMatchesStateful(varianceRatio(data, length, 3), data.map(v => ind.update(v)));
+    }
+  });
+});
+
+// ── KC: batch delegates to class; TA-Lib ATR warm-up (#90) ───────────────────
+describe('KC batch vs stateful', () => {
+  const high: number[] = [], low: number[] = [], close: number[] = [];
+  for (let i = 0; i < 60; i++) {
+    const base = 100 + 8 * Math.sin(i * 0.4) + i * 0.3;
+    high.push(Math.round((base + 1.5) * 100) / 100);
+    low.push(Math.round((base - 1.2) * 100) / 100);
+    close.push(Math.round(base * 100) / 100);
+  }
+
+  it('batch and stateful agree bar by bar', () => {
+    for (const p of [2, 5, 14]) {
+      const ind = new KC(p);
+      const stateful = high.map((h, i) => ind.update(h, low[i], close[i]));
+      const batch = kc(high, low, close, p);
+      expectBatchMatchesStateful(batch.lower, stateful.map(x => x[0]));
+      expectBatchMatchesStateful(batch.middle, stateful.map(x => x[1]));
+      expectBatchMatchesStateful(batch.upper, stateful.map(x => x[2]));
+    }
+  });
+
+  it('first value at max(period, atrPeriod) for both forms', () => {
+    const batch = kc(high, low, close, 5);
+    const ind = new KC(5);
+    const stateful = high.map((h, i) => ind.update(h, low[i], close[i]));
+    expect(batch.middle.findIndex(v => !isNaN(v))).toBe(5);
+    expect(stateful.findIndex(x => !isNaN(x[1]))).toBe(5);
+    const split = kc(high, low, close, 5, 2, 10);
+    expect(split.upper.findIndex(v => !isNaN(v))).toBe(10);
+  });
+});
+
+// ── DMI: TA-Lib PLUS_DI/MINUS_DI convention, identical to adx DI ─────────────
+describe('DMI matches TA-Lib convention and adx DI', () => {
+  const high: number[] = [], low: number[] = [], close: number[] = [];
+  for (let i = 0; i < 60; i++) {
+    const base = 100 + 8 * Math.sin(i * 0.4) + i * 0.3;
+    high.push(Math.round((base + 1.5) * 100) / 100);
+    low.push(Math.round((base - 1.2) * 100) / 100);
+    close.push(Math.round(base * 100) / 100);
+  }
+
+  it('first DI at index period for batch and class', () => {
+    for (const p of [5, 14]) {
+      const batch = dmi(high, low, close, p);
+      const ind = new DMI(p);
+      const stateful = high.map((h, i) => ind.update(h, low[i], close[i]));
+      expect(batch.plusDI.findIndex(v => !isNaN(v))).toBe(p);
+      expect(stateful.findIndex(x => !isNaN(x[0]))).toBe(p);
+    }
+  });
+
+  it('batch and stateful agree bar by bar', () => {
+    for (const p of [2, 5, 14]) {
+      const ind = new DMI(p);
+      const stateful = high.map((h, i) => ind.update(h, low[i], close[i]));
+      const batch = dmi(high, low, close, p);
+      expectBatchMatchesStateful(batch.plusDI, stateful.map(x => x[0]));
+      expectBatchMatchesStateful(batch.minusDI, stateful.map(x => x[1]));
+    }
+  });
+
+  it('dmi equals the DI outputs of adx bar by bar', () => {
+    const p = 14;
+    const batch = dmi(high, low, close, p);
+    const adxInd = new ADX(p);
+    const dmiInd = new DMI(p);
+    for (let i = 0; i < high.length; i++) {
+      const [, ap, am] = adxInd.update(high[i], low[i], close[i]);
+      const [dp, dm] = dmiInd.update(high[i], low[i], close[i]);
+      expect(batch.plusDI[i]).toBe(ap);
+      expect(batch.minusDI[i]).toBe(am);
+      expect(dp).toBe(ap);
+      expect(dm).toBe(am);
     }
   });
 });
