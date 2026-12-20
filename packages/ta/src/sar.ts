@@ -25,8 +25,6 @@ export function sar(
   let ep = isLong ? highs[0] : lows[0];
   let af = start;
 
-  result[0] = sarVal;
-
   for (let i = 1; i < len; i++) {
     const newSar = sarVal + af * (ep - sarVal);
 
@@ -76,6 +74,7 @@ export class SAR {
   private af: number;
   private count = 0;
   private prevHigh = 0;
+  private prevLow = 0;
 
   constructor(start = 0.02, increment = 0.02, maxAF = 0.2) {
     this.start = start;
@@ -90,6 +89,7 @@ export class SAR {
 
     if (this.count === 1) {
       this.prevHigh = high;
+      this.prevLow = low;
       this.sarVal = low;
       this.ep = high;
       this.isLong = true;
@@ -99,8 +99,9 @@ export class SAR {
 
     if (this.count === 2) {
       this.isLong = high >= this.prevHigh;
-      this.sarVal = this.isLong ? this.ep : this.prevHigh;
-      this.ep = this.isLong ? high : low;
+      this.sarVal = this.isLong ? this.prevLow : this.prevHigh;
+      this.ep = this.isLong ? this.prevHigh : this.prevLow;
+      this.af = this.start;
     }
 
     const newSar = this.sarVal + this.af * (this.ep - this.sarVal);
@@ -144,5 +145,6 @@ export class SAR {
     this.af = this.start;
     this.isLong = true;
     this.prevHigh = 0;
+    this.prevLow = 0;
   }
 }

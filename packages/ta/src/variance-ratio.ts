@@ -53,14 +53,14 @@ export function vrFromReturns(returns: number[], q = 10): number {
  */
 export function varianceRatio(data: number[], length: number, q = 10): number[] {
   const result: number[] = new Array(data.length).fill(NaN);
-  if (length < 3 || q < 1 || data.length < length + 2) return result;
+  if (length < 3 || q < 1 || data.length < length + 1) return result;
 
   const ret: number[] = new Array(data.length).fill(NaN);
   for (let i = 1; i < data.length; i++) {
     if (data[i] > 0 && data[i - 1] > 0) ret[i] = Math.log(data[i] / data[i - 1]);
   }
 
-  for (let i = length + 1; i < data.length; i++) {
+  for (let i = length; i < data.length; i++) {
     result[i] = vrFromReturns(ret.slice(i - length + 1, i + 1), q);
   }
   return result;

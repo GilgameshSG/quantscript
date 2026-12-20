@@ -166,11 +166,10 @@ export function barssince(condition: boolean[]): number[] {
   const result: number[] = new Array(condition.length).fill(NaN);
   let lastTrue = -1;
 
-  for (let i = condition.length - 1; i >= 0; i--) {
+  for (let i = 0; i < condition.length; i++) {
     if (condition[i]) lastTrue = i;
-    result[i] = lastTrue >= 0 ? i - lastTrue : NaN;
+    if (lastTrue >= 0) result[i] = i - lastTrue;
   }
-  // Fix: barssince at the true bar itself should be 0
   return result;
 }
 
@@ -182,24 +181,13 @@ export function valuewhen(condition: boolean[], source: number[], occurrence = 1
   const result: number[] = new Array(condition.length).fill(NaN);
   if (occurrence < 1) return result;
 
-  // Walk from right to left, collecting occurrences
-  const occurrences: { idx: number; val: number }[] = [];
-  for (let i = condition.length - 1; i >= 0; i--) {
-    if (condition[i]) {
-      occurrences.push({ idx: i, val: source[i] });
-    }
-  }
-
-  // For each bar, find the nth occurrence at or before it
-  let occIdx = 0;
+  // Chronological indices of true bars; only occurrences at or before the
+  // current bar are eligible (no look-ahead).
+  const occurrences: number[] = [];
   for (let i = 0; i < condition.length; i++) {
-    // Count occurrences up to and including i
-    while (occIdx < occurrences.length && occurrences[occIdx].idx >= i) occIdx++;
-    // occIdx now points past the last occurrence <= i (going right-to-left)
-    // We need the occurrence-th one from the end
-    const target = occIdx - occurrence;
-    if (target >= 0) {
-      result[i] = occurrences[target].val;
+    if (condition[i]) occurrences.push(i);
+    if (occurrences.length >= occurrence) {
+      result[i] = source[occurrences[occurrences.length - occurrence]];
     }
   }
 

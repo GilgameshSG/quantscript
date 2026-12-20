@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import {
   sma, SMA, ema, EMA, rma, RMA, rsi, RSI, atr, ATR, adx, ADX,
   dema, DEMA, tema, TEMA, cmo, CMO, mfi, MFI,
+  sar, SAR, barssince, Barssince, valuewhen, Valuewhen, varianceRatio, VarianceRatio,
 } from '../src/index.ts';
 
 // ── Helper: compare batch vs stateful ────────────────────────────────────────
@@ -294,5 +295,129 @@ describe('DEMA, TEMA, CMO, MFI batch vs stateful', () => {
     expect(isNaN(dema(close.slice(0, 2 * p - 1), p)[2 * p - 2])).toBe(false);
     expect(tema(close.slice(0, 3 * p - 3), p).every(v => isNaN(v))).toBe(true);
     expect(isNaN(tema(close.slice(0, 3 * p - 2), p)[3 * p - 3])).toBe(false);
+  });
+});
+
+// ── SAR: class seeds correctly and matches batch (#87) ───────────────────────
+describe('SAR batch vs stateful', () => {
+  const high = [10, 11, 12, 11, 13, 14, 12, 10, 11, 13, 15, 14, 12, 11, 13];
+  const low = [9, 10, 11, 10, 12, 13, 11, 9, 10, 12, 14, 13, 11, 10, 12];
+
+  it('batch and stateful agree bar by bar', () => {
+    const ind = new SAR();
+    expectBatchMatchesStateful(sar(high, low), high.map((h, i) => ind.update(h, low[i])));
+  });
+
+  it('uptrend trails smoothly below price without spurious reversals', () => {
+    const h = [10, 11, 12, 11, 13];
+    const l = [9, 10, 11, 10, 12];
+    const expected = [NaN, 9.02, 9.0992, 9.273248, 9.43685312];
+    const batch = sar(h, l);
+    const ind = new SAR();
+    const stateful = h.map((v, i) => ind.update(v, l[i]));
+    for (let i = 0; i < expected.length; i++) {
+      if (isNaN(expected[i])) {
+        expect(isNaN(batch[i])).toBe(true);
+        expect(isNaN(stateful[i])).toBe(true);
+      } else {
+        expect(batch[i]).toBeCloseTo(expected[i], 8);
+        expect(stateful[i]).toBeCloseTo(expected[i], 8);
+      }
+    }
+  });
+
+  it('first value at bar 1 (bar 0 NaN) for both forms', () => {
+    expect(isNaN(sar(high, low)[0])).toBe(true);
+    expect(isNaN(new SAR().update(high[0], low[0]))).toBe(true);
+  });
+});
+
+// ── barssince / valuewhen: no look-ahead, batch matches class (#88) ──────────
+describe('barssince and valuewhen batch vs stateful', () => {
+  const cond = [false, true, false, false, true, false];
+  const src = [10, 11, 12, 13, 14, 15];
+
+  it('barssince counts bars since the last true at or before each bar', () => {
+    const expected = [NaN, 0, 1, 2, 0, 1];
+    const batch = barssince(cond);
+    const ind = new Barssince();
+    const stateful = cond.map(c => ind.update(c));
+    for (let i = 0; i < expected.length; i++) {
+      if (isNaN(expected[i])) {
+        expect(isNaN(batch[i])).toBe(true);
+        expect(isNaN(stateful[i])).toBe(true);
+      } else {
+        expect(batch[i]).toBe(expected[i]);
+        expect(stateful[i]).toBe(expected[i]);
+      }
+    }
+  });
+
+  it('barssince is all NaN when the condition is never true', () => {
+    expect(barssince([false, false, false]).every(v => isNaN(v))).toBe(true);
+  });
+
+  it('valuewhen occ=1 uses the most recent true at or before each bar', () => {
+    const expected = [NaN, 11, 11, 11, 14, 14];
+    const batch = valuewhen(cond, src, 1);
+    const ind = new Valuewhen(1);
+    const stateful = cond.map((c, i) => ind.update(c, src[i]));
+    for (let i = 0; i < expected.length; i++) {
+      if (isNaN(expected[i])) {
+        expect(isNaN(batch[i])).toBe(true);
+        expect(isNaN(stateful[i])).toBe(true);
+      } else {
+        expect(batch[i]).toBe(expected[i]);
+        expect(stateful[i]).toBe(expected[i]);
+      }
+    }
+  });
+
+  it('valuewhen occ=2 uses the second-most-recent true at or before each bar', () => {
+    const expected = [NaN, NaN, NaN, NaN, 11, 11];
+    const batch = valuewhen(cond, src, 2);
+    const ind = new Valuewhen(2);
+    const stateful = cond.map((c, i) => ind.update(c, src[i]));
+    for (let i = 0; i < expected.length; i++) {
+      if (isNaN(expected[i])) {
+        expect(isNaN(batch[i])).toBe(true);
+        expect(isNaN(stateful[i])).toBe(true);
+      } else {
+        expect(batch[i]).toBe(expected[i]);
+        expect(stateful[i]).toBe(expected[i]);
+      }
+    }
+  });
+
+  it('batch and stateful agree on a longer series', () => {
+    const price = Array.from({ length: 80 }, (_, i) => Math.round((100 + 8 * Math.sin(i * 0.5) + i * 0.2) * 100) / 100);
+    const condition = price.map((v, i) => i > 0 && v > price[i - 1]);
+    const bs = new Barssince();
+    expectBatchMatchesStateful(barssince(condition), condition.map(c => bs.update(c)));
+    for (const occ of [1, 2, 3]) {
+      const vw = new Valuewhen(occ);
+      expectBatchMatchesStateful(valuewhen(condition, price, occ), condition.map((c, i) => vw.update(c, price[i])));
+    }
+  });
+});
+
+// ── varianceRatio: batch warm-up aligns with class (#89) ─────────────────────
+describe('varianceRatio batch vs stateful', () => {
+  const data = Array.from({ length: 120 }, (_, i) => Math.round((100 + i * 0.3 + 5 * Math.sin(i * 0.4)) * 100) / 100);
+
+  it('first valid value at index length for both forms', () => {
+    const length = 5;
+    const batch = varianceRatio(data, length, 2);
+    const ind = new VarianceRatio(length, 2);
+    const stateful = data.map(v => ind.update(v));
+    expect(batch.findIndex(v => !isNaN(v))).toBe(length);
+    expect(stateful.findIndex(v => !isNaN(v))).toBe(length);
+  });
+
+  it('batch and stateful agree bar by bar', () => {
+    for (const length of [5, 10, 20]) {
+      const ind = new VarianceRatio(length, 3);
+      expectBatchMatchesStateful(varianceRatio(data, length, 3), data.map(v => ind.update(v)));
+    }
   });
 });
