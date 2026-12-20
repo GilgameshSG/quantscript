@@ -8,6 +8,12 @@ description: Download OHLC candle data from the DemoTrader candle host (candles.
 Download candles from `https://candles.demotrader.net/ohlc` and write monthly
 `{SYMBOL}_{TF}_{YYYY-MM}.parquet` files into `mybacktests/ohlc/`.
 
+Available symbols: `GET https://candles.demotrader.net/symbols` (46 listings —
+forex `EURUSD`/`GBPUSD`/`USDJPY`..., metals/energy `XAUUSD`/`XAGUSD`/`USOIL`/
+`UKOIL`, crypto `BTCUSD`/`ETHUSD`/`SOLUSD`..., indices `US500`/`NDX100`...,
+US stocks `AAPL`/`TSLA`/`NVDA`...). Check the live list before assuming a
+symbol exists.
+
 ## Run
 
 ```bash

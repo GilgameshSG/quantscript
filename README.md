@@ -88,6 +88,68 @@ event.onCandle((candle) => {
 });
 ```
 
+## Getting OHLC data
+
+The repo ships a ready-to-use dataset: **XAUUSD 15m candles from 2020-05
+onward**, as monthly `XAUUSD_15m_YYYY-MM.parquet` chunks in `mybacktests/ohlc/`.
+The examples run against it out of the box.
+
+### Ask your AI agent
+
+The easiest way to get more data is to ask your AI coding agent — the repo
+ships a skill (`.agents/skills/fetch-demotrader-ohlc/`) that teaches it the
+download tool, the file format and the API. For example:
+
+```text
+Fetch EURUSD 1h candles for 2025 into mybacktests/ohlc
+Extend the XAUUSD 15m data through last month
+Add BTCUSD 15m data for 2026 so I can test my strategy on crypto
+```
+
+The agent downloads from the free DemoTrader candle host (no API key) and
+writes parquet files that match the shipped dataset exactly.
+
+**Available symbols** (46 at time of writing):
+
+| Asset class | Examples |
+|---|---|
+| Forex | `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `USDCAD`, ... |
+| Metals & energy | `XAUUSD` (gold), `XAGUSD` (silver), `USOIL`, `UKOIL` |
+| Crypto | `BTCUSD`, `ETHUSD`, `SOLUSD`, `XRPUSD`, `DOGEUSD`, ... |
+| Indices | `US500`, `NDX100`, `WS30`, `JP225`, `FTSE100`, ... |
+| US stocks | `AAPL`, `TSLA`, `NVDA`, `AMZN`, `META`, ... |
+
+Full live list: [`GET /symbols`](https://candles.demotrader.net/symbols) ·
+API reference: [candles.demotrader.net/docs](https://candles.demotrader.net/docs)
+
+### Manual download (no agent needed)
+
+```bash
+node mybacktests/tools/fetch-ohlc.mjs --symbol XAUUSD --timeframe 15m --from 2026-09 --to 2026-11
+```
+
+Months are `YYYY-MM`, inclusive; existing months are skipped unless `--force`.
+Timeframes are case-sensitive (`1m` = minute, `1M` = month). The current month
+is partial while it runs — re-run with `--force` after month end. Full flag
+reference: the fetch skill above.
+
+### Bring your own CSV
+
+Name each file `{SYMBOL}_{TF}_{YYYY-MM}.csv` (the filename is the loader
+contract), one file per calendar month:
+
+```csv
+timestamp,open,high,low,close,volume
+1735689600,2624.10,2625.30,2623.80,2624.90,0
+```
+
+`timestamp` is the bar open in Unix seconds (UTC); `volume` may be 0. Convert
+in place:
+
+```bash
+node mybacktests/tools/csv-to-parquet.mjs mybacktests/ohlc
+```
+
 ## Running the example strategies
 
 The repo ships two teaching strategies in `mybacktests/qs/`, meant to be read
@@ -104,10 +166,8 @@ in order:
 Both follow the same structure: RECONCILE (read positions from the broker) →
 SIGNALS (compute flags, no orders) → EXECUTION (act on the flags).
 
-OHLC data lives in `mybacktests/ohlc/` as monthly `XAUUSD_15m_YYYY-MM.parquet`
-chunks. Other symbols or months can be added by converting monthly CSVs with
-`mybacktests/tools/csv-to-parquet.mjs` (see `.agents/skills/backtest/SKILL.md`
-— "Bringing in more OHLC data").
+OHLC data lives in `mybacktests/ohlc/` — see "Getting OHLC data" above for the
+bundled dataset, downloading more, and importing your own CSVs.
 
 The commands below run example 2. There are two equivalent ways to backtest
 it. Both produce the same ASCII report and write a JSONL journal into

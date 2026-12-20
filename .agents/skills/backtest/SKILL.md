@@ -177,6 +177,11 @@ but double Max DD is not an improvement; report P&L/Max DD ratios.
 
 ## Bringing in more OHLC data
 
+Fastest route (no API key): `node mybacktests/tools/fetch-ohlc.mjs --symbol
+XAUUSD --timeframe 15m --from YYYY-MM --to YYYY-MM` downloads DemoTrader
+candles straight into the dataset's exact parquet format — see the
+`fetch-demotrader-ohlc` skill. The manual CSV route below is for other sources.
+
 `mybacktests/ohlc/` ships only `XAUUSD_15m` (2020-05 onward). Any other
 symbol/timeframe/month is added as monthly CSV and converted in place:
 
