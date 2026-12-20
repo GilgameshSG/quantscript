@@ -221,7 +221,7 @@ function checkUnsupportedBuiltins(source) {
   // strategy.* namespace — per-bar properties are unsupported.
   // strategy.setStatus() passes through to the shim; the four strategy-scoped
   // introspection getters (account/positions/orders/fills) are served by the same
-  // shim, emitted next to `const trade = simBroker.trade;`.
+  // shim, emitted at module scope beside `trade`.
   const stratMatches = code.match(/\bstrategy\.\w+/g) || [];
   const allowedStrat = [
     'strategy.setStatus',
@@ -1230,15 +1230,6 @@ function parseQs(source) {
   // Clean up excessive blank lines left by lifting out feed declarations
   topLevel = topLevel.replace(/\n{3,}/g, '\n\n').trim();
   result.topLevel = topLevel;
-  // strategy.* lives on the shim declared inside main(), so a top-level use has
-  // nothing to resolve to. Fail at conversion instead of at run time.
-  if (/\bstrategy\./.test(maskNonCode(result.topLevel))) {
-    failConversion(
-      'strategy.* is used at top level, before event.onCandle',
-      'The generated file declares `strategy` inside main(), so only the bar handler can reach it. Move that statement into event.onCandle.',
-      'this strategy'
-    );
-  }
 
   // ── Main loop body ─────────────────────────────────────────────────────
   // Structural extraction on the mask: find event.onCandle's call parens,
@@ -1551,6 +1542,28 @@ function generateMjs(parsed, runsDir) {
   parts.push(HARNESS_DECL_SHIM_TEMPLATE);
   parts.push(``);
   parts.push(`// ── Top-level statements (from .qs) ─────────────────────────────────────────────`);
+  parts.push(`// trade and strategy are bound in main() once SimBroker exists; module scope lets`);
+  parts.push(`// top-level helper functions reach them the same way event.onCandle does.`);
+  parts.push(`let trade = null;`);
+  parts.push(`// strategy.* introspection — strategy-scoped view of the strategy's own`);
+  parts.push(`// entities/account. SimBroker is single-strategy, so it coincides with trade.*.`);
+  parts.push(`// setStatus is the .qs live status line: no chart exists here, so the text`);
+  parts.push(`// goes to the journal instead of being dropped. Consecutive duplicates are`);
+  parts.push(`// skipped because unguarded per-bar calls would otherwise dominate a full journal,`);
+  parts.push(`// and it is gated on JSONL_LEVEL the same way the console.log hook above is.`);
+  parts.push(`let __strategyStatus = null;`);
+  parts.push(`const strategy = {`);
+  parts.push(`  account: () => trade.account(),`);
+  parts.push(`  positions: (filter) => trade.positions(filter),`);
+  parts.push(`  orders: (filter) => trade.orders(filter),`);
+  parts.push(`  fills: () => trade.fills(),`);
+  parts.push(`  setStatus(msg) {`);
+  parts.push(`    const s = String(msg);`);
+  parts.push(`    if (__strategyStatus === s) return;`);
+  parts.push(`    __strategyStatus = s;`);
+  parts.push(`    if (JSONL_LEVEL === 'full') logger.emit('strategy.status', 'INFO', 'strategy', { message: s });`);
+  parts.push(`  },`);
+  parts.push(`};`);
   parts.push(`const SOURCE_STRATEGY = '${sourcePath}';`);
   parts.push(`const PORT_FILE = '${portPath}';`);
   if (topLevel.trim()) {
@@ -1606,26 +1619,7 @@ function generateMjs(parsed, runsDir) {
   parts.push(`  // itself — the same path a .qs run through the CLI takes.`);
   parts.push(`  const simBroker = new SimBroker({ symbol: SYMBOL, config: __brokerCfg });`);
   parts.push(`  simBroker.setRunLogger(logger);`);
-  parts.push(`  const trade = simBroker.trade;`);
-  parts.push(`  // strategy.* introspection — strategy-scoped view of the strategy's own`);
-  parts.push(`  // entities/account. SimBroker is single-strategy, so it coincides with trade.*.`);
-  parts.push(`  // setStatus is the .qs live status line: no chart exists here, so the text`);
-  parts.push(`  // goes to the journal instead of being dropped. Consecutive duplicates are`);
-  parts.push(`  // skipped because unguarded per-bar calls would otherwise dominate a full journal,`);
-  parts.push(`  // and it is gated on JSONL_LEVEL the same way the console.log hook above is.`);
-  parts.push(`  let __strategyStatus = null;`);
-  parts.push(`  const strategy = {`);
-  parts.push(`    account: () => trade.account(),`);
-  parts.push(`    positions: (filter) => trade.positions(filter),`);
-  parts.push(`    orders: (filter) => trade.orders(filter),`);
-  parts.push(`    fills: () => trade.fills(),`);
-  parts.push(`    setStatus(msg) {`);
-  parts.push(`      const s = String(msg);`);
-  parts.push(`      if (__strategyStatus === s) return;`);
-  parts.push(`      __strategyStatus = s;`);
-  parts.push(`      if (JSONL_LEVEL === 'full') logger.emit('strategy.status', 'INFO', 'strategy', { message: s });`);
-  parts.push(`    },`);
-  parts.push(`  };`);
+  parts.push(`  trade = simBroker.trade;`);
   parts.push(``);
 
   // 12. Main loop
