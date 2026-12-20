@@ -3,9 +3,10 @@
 // package (`ta-lib`, a devDependency), batch and stateful, on seeded random
 // walks with 2-decimal prices, at short and long periods.
 //
-// Policy: Pine is the spec; TA-Lib is an independent cross-check, not the
-// authority. Where they disagree, the "known differences" block below pins our
-// deliberate Pine-faithful behaviour — a change there is a decision, not a fix.
+// Policy: TA-Lib is the primary reference for our hand-rolled implementation,
+// used here as a test oracle only — never a runtime dependency. Where we
+// deliberately differ, the "known differences" block below pins QuantScript's
+// own conventions — a change there is a decision, not a fix.
 
 import { describe, it, expect } from 'vitest';
 import * as talib from 'ta-lib/js';
