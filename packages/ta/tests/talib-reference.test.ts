@@ -2,6 +2,10 @@
 // Checks every indicator that follows TA-Lib's algorithm against TA-Lib's npm
 // package (`ta-lib`, a devDependency), batch and stateful, on seeded random
 // walks with 2-decimal prices, at short and long periods.
+//
+// Policy: Pine is the spec; TA-Lib is an independent cross-check, not the
+// authority. Where they disagree, the "known differences" block below pins our
+// deliberate Pine-faithful behaviour — a change there is a decision, not a fix.
 
 import { describe, it, expect } from 'vitest';
 import * as talib from 'ta-lib/js';
