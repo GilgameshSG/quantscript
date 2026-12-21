@@ -87,13 +87,15 @@ export interface FillStrategy {
 
   /**
    * Process exit orders against a bar, returning triggered exits.
-   * Handles SL/TP/trailing stop logic.
+   * Handles SL/TP/trailing stop logic. `prevBar` is the bar immediately before
+   * `bar` (if any), provided so close-evaluated models can act on the next open.
    */
   processExits(
     bar: Candle,
     exits: ExitOrder[],
     trades: Trade[],
     config: StrategyConfig,
+    prevBar?: Candle,
   ): ExitResult[];
 
   /**

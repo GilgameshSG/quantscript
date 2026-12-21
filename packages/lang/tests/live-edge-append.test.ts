@@ -143,6 +143,37 @@ describe('forwardtest batch grouping (issue #76)', () => {
   });
 });
 
+describe('forwardtest resume (issue #108)', () => {
+  it('restored pending exits survive the first setup cycle and close on the stop', async () => {
+    const bars = [ftBar(0), ftBar(1, 101), ftBar(2), ftBar(3), ftBar(4, 97)];
+
+    let e = new QuantScriptInterpreter({ log: () => {}, isAborted: () => false });
+    e.updateCode(CODE);
+    await e.loadCandles(ftSeries([bars[0]]));
+    await e.appendCandles([bars[1], bars[2]]); // entry fills on bar 2, SL + TP armed
+    expect(e.exportState().trading!.pendingExits).toHaveLength(2);
+
+    const saved = JSON.parse(JSON.stringify(e.exportState()));
+    e = new QuantScriptInterpreter({ log: () => {}, isAborted: () => false });
+    e.updateCode(CODE);
+    e.importState(saved);
+    e.getFrameModel().setCandles(ftSeries(bars.slice(0, 3)));
+    expect(e.exportState().trading!.pendingExits).toHaveLength(2);
+
+    await e.appendCandles([bars[3]]); // flat candle: brackets must survive setup
+    let s = e.exportState().trading!;
+    expect(s.pendingExits).toHaveLength(2);
+    expect(s.openTrades).toHaveLength(1);
+
+    await e.appendCandles([bars[4]]); // low 97 reaches the stop at 98
+    s = e.exportState().trading!;
+    expect(s.pendingExits).toHaveLength(0);
+    expect(s.openTrades).toHaveLength(0);
+    expect(s.closedTrades).toHaveLength(1);
+    expect(s.closedTrades[0].exitPrice).toBe(98);
+  });
+});
+
 describe('backtest re-execution still clears stale pendings', () => {
   it('triggerExecution does not duplicate a pending market order', async () => {
     const e = new QuantScriptInterpreter({ log: () => {}, isAborted: () => false });

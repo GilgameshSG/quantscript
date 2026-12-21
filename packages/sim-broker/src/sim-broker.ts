@@ -193,6 +193,10 @@ export class SimBroker implements CanonicalBroker {
     }
 
     this.engine = new SimEngine(config, this.logFn ?? undefined, executionStrategy);
+    // Engine snapshots can be restored directly via engine_.importState(), which
+    // bypasses this wrapper — resync the order ID counter so new orders never
+    // reuse an ID already present in the restored state (#109).
+    this.engine.onStateImported(() => this.resyncNextOrderId());
 
     // Pre-bind the trade namespace
     this._trade = {
@@ -228,6 +232,20 @@ export class SimBroker implements CanonicalBroker {
   }
 
   // ── Trade Namespace ─────────────────────────────────────────────────────────────
+
+  /** Advance nextOrderId past every numeric order/entry/trade ID in engine state. */
+  private resyncNextOrderId(): void {
+    let maxId = this.nextOrderId - 1;
+    const consider = (id: string | undefined) => {
+      if (!id) return;
+      const n = Number(id);
+      if (Number.isInteger(n) && n > maxId) maxId = n;
+    };
+    for (const o of this.engine.getPendingOrders()) consider(o.id);
+    for (const t of this.engine.getOpenTrades()) consider(t.entryId);
+    for (const e of this.engine.getEvents()) consider(e.tradeId);
+    this.nextOrderId = maxId + 1;
+  }
 
   /** The trade.*-compatible API. Use this in .mjs strategies exactly like .qs trade.*. */
   get trade(): TradeNamespace {

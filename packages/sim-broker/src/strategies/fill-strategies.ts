@@ -9,6 +9,11 @@ import { getSymbolDefaults, type Candle } from '@quantscript/data';
 import type { Order, ExitOrder, Trade, StrategyConfig } from '../types.ts';
 import type { FillStrategy, FillResult, ExitResult } from './types.ts';
 
+// Spread shifting adds prices as floats, so an exact level can land a few ULPs
+// away (1.06722 + 0.00008 = 1.0673000000000001). Tolerance is far below the
+// smallest point size (0.00001), so one-point misses still do not trigger.
+const PRICE_TOUCH_EPSILON = 1e-9;
+
 // ── Exit/Trade Lookup Helpers ─────────────────────────────────────────────────────
 // Bracket exits are attached to a position by its unique ticket. entryId is
 // user-supplied and NOT unique (multiple positions may share one id), so it
@@ -85,6 +90,7 @@ export class BarTouchFill implements FillStrategy {
     exits: ExitOrder[],
     trades: Trade[],
     config: StrategyConfig,
+    _prevBar?: Candle,
   ): ExitResult[] {
     if (exits.length === 0 || trades.length === 0) return [];
 
@@ -126,9 +132,9 @@ export class BarTouchFill implements FillStrategy {
       let stopTrigger: TriggerInfo['stopTrigger'] = null;
 
       if (exit.stopPrice != null) {
-        if (isBuy && xbar.low <= exit.stopPrice) {
+        if (isBuy && xbar.low <= exit.stopPrice + PRICE_TOUCH_EPSILON) {
           stopTrigger = { type: 'stop', price: Math.min(exit.stopPrice, xbar.open) };
-        } else if (!isBuy && xbar.high >= exit.stopPrice) {
+        } else if (!isBuy && xbar.high >= exit.stopPrice - PRICE_TOUCH_EPSILON) {
           stopTrigger = { type: 'stop', price: Math.max(exit.stopPrice, xbar.open) };
         }
       }
@@ -137,17 +143,17 @@ export class BarTouchFill implements FillStrategy {
         const stopPrice = isBuy
           ? trade.entryPrice - exit.stopLoss
           : trade.entryPrice + exit.stopLoss;
-        if (isBuy && xbar.low <= stopPrice) {
+        if (isBuy && xbar.low <= stopPrice + PRICE_TOUCH_EPSILON) {
           stopTrigger = { type: 'loss', price: stopPrice };
-        } else if (!isBuy && xbar.high >= stopPrice) {
+        } else if (!isBuy && xbar.high >= stopPrice - PRICE_TOUCH_EPSILON) {
           stopTrigger = { type: 'loss', price: stopPrice };
         }
       }
 
       if (!stopTrigger && exit.trailingStopPrice != null) {
-        if (isBuy && xbar.low <= exit.trailingStopPrice) {
+        if (isBuy && xbar.low <= exit.trailingStopPrice + PRICE_TOUCH_EPSILON) {
           stopTrigger = { type: 'trailing', price: exit.trailingStopPrice };
-        } else if (!isBuy && xbar.high >= exit.trailingStopPrice) {
+        } else if (!isBuy && xbar.high >= exit.trailingStopPrice - PRICE_TOUCH_EPSILON) {
           stopTrigger = { type: 'trailing', price: exit.trailingStopPrice };
         }
       }
@@ -156,9 +162,9 @@ export class BarTouchFill implements FillStrategy {
       let limitTrigger: TriggerInfo['limitTrigger'] = null;
 
       if (exit.limitPrice != null) {
-        if (isBuy && xbar.high >= exit.limitPrice) {
+        if (isBuy && xbar.high >= exit.limitPrice - PRICE_TOUCH_EPSILON) {
           limitTrigger = { type: 'limit', price: Math.max(exit.limitPrice, xbar.open) };
-        } else if (!isBuy && xbar.low <= exit.limitPrice) {
+        } else if (!isBuy && xbar.low <= exit.limitPrice + PRICE_TOUCH_EPSILON) {
           limitTrigger = { type: 'limit', price: Math.min(exit.limitPrice, xbar.open) };
         }
       }
@@ -167,9 +173,9 @@ export class BarTouchFill implements FillStrategy {
         const targetPrice = isBuy
           ? trade.entryPrice + exit.profitTarget
           : trade.entryPrice - exit.profitTarget;
-        if (isBuy && xbar.high >= targetPrice) {
+        if (isBuy && xbar.high >= targetPrice - PRICE_TOUCH_EPSILON) {
           limitTrigger = { type: 'profit', price: targetPrice };
-        } else if (!isBuy && xbar.low <= targetPrice) {
+        } else if (!isBuy && xbar.low <= targetPrice + PRICE_TOUCH_EPSILON) {
           limitTrigger = { type: 'profit', price: targetPrice };
         }
       }
@@ -337,18 +343,18 @@ export class BarTouchFill implements FillStrategy {
       case 'limit': {
         if (order.limitPrice == null) return null;
         if (order.direction === 'buy') {
-          if (xbar.low <= order.limitPrice) return Math.min(xbar.open, order.limitPrice);
+          if (xbar.low <= order.limitPrice + PRICE_TOUCH_EPSILON) return Math.min(xbar.open, order.limitPrice);
         } else {
-          if (xbar.high >= order.limitPrice) return Math.max(xbar.open, order.limitPrice);
+          if (xbar.high >= order.limitPrice - PRICE_TOUCH_EPSILON) return Math.max(xbar.open, order.limitPrice);
         }
         return null;
       }
       case 'stop': {
         if (order.stopPrice == null) return null;
         if (order.direction === 'buy') {
-          if (xbar.high >= order.stopPrice) return Math.max(xbar.open, order.stopPrice);
+          if (xbar.high >= order.stopPrice - PRICE_TOUCH_EPSILON) return Math.max(xbar.open, order.stopPrice);
         } else {
-          if (xbar.low <= order.stopPrice) return Math.min(xbar.open, order.stopPrice);
+          if (xbar.low <= order.stopPrice + PRICE_TOUCH_EPSILON) return Math.min(xbar.open, order.stopPrice);
         }
         return null;
       }
@@ -399,9 +405,10 @@ export class BarCloseFill implements FillStrategy {
     exits: ExitOrder[],
     trades: Trade[],
     _config: StrategyConfig,
+    prevBar?: Candle,
   ): ExitResult[] {
     const results: ExitResult[] = [];
-    if (exits.length === 0 || trades.length === 0) return results;
+    if (!prevBar || exits.length === 0 || trades.length === 0) return results;
 
     // Build trade lookup maps once per bar — O(1) per exit instead of O(trades)
     const maps = buildTradeMaps(trades);
@@ -412,9 +419,10 @@ export class BarCloseFill implements FillStrategy {
       const trade = resolveParentTrade(exit, maps);
       if (!trade) continue;
 
-      // Check if any exit condition was met on previous bar
-      // For simplicity, fill at bar open if conditions were met
-      const shouldExit = this.checkExitConditions(exit, trade, bar);
+      // Decide on the previous bar's close, execute at this bar's open — the
+      // current bar's close is unknown at the open and must not trigger an exit
+      // priced earlier in the same candle.
+      const shouldExit = this.checkExitConditions(exit, trade, prevBar);
       if (shouldExit) {
         results.push({
           exit,
@@ -613,8 +621,8 @@ export class OrderBookFill implements FillStrategy {
     return this.fallback.processBar(bar, pendingOrders, config);
   }
 
-  processExits(bar: Candle, exits: ExitOrder[], trades: Trade[], config: StrategyConfig): ExitResult[] {
-    return this.fallback.processExits(bar, exits, trades, config);
+  processExits(bar: Candle, exits: ExitOrder[], trades: Trade[], config: StrategyConfig, prevBar?: Candle): ExitResult[] {
+    return this.fallback.processExits(bar, exits, trades, config, prevBar);
   }
 
   updateTrailingStops(bar: Candle, exits: ExitOrder[], trades: Trade[], config: StrategyConfig): void {

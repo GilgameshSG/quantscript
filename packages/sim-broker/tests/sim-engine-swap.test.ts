@@ -172,6 +172,23 @@ describe('SimEngine MT5 swap charging', () => {
     expect(engine.getOpenTrades()[0].swap).toBeCloseTo(-18.38, 10);
   });
 
+  it('interest mode uses the last close before the rollover, not the new bar close (#106)', () => {
+    const run = (rolloverClose: number): number => {
+      const engine = createEngine({ swapMode: 'interest', swapLong: -3.65, swapYearDays: 365 });
+      const b0 = Date.UTC(2025, 0, 6, 23, 30) / 1000; // Monday 23:30 UTC
+      engine.beginBar({ time: b0, open: 2000, high: 2100, low: 1990, close: 2000, volume: null }, 0);
+      engine.order('entry', 'buy', 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+      engine.beginBar({ time: b0 + 900, open: 2000, high: 2100, low: 1990, close: 2000, volume: null }, 1);
+      engine.closeByTicket(engine.getOpenTrades()[0].ticket);
+      engine.beginBar({ time: b0 + 1800, open: 2000, high: 2100, low: 1990, close: rolloverClose, volume: null }, 2);
+      return engine.getCash();
+    };
+    // Notional 100 * 2000 = 200,000; 3.65% / 365 = 20. The new bar's close
+    // (2100) must not leak into the charge after the position is already flat.
+    expect(run(2000)).toBeCloseTo(99_980, 6);
+    expect(run(2100)).toBeCloseTo(99_980, 6);
+  });
+
   it('disabled mode charges nothing even with rates set', () => {
     const engine = createEngine({ swapMode: 'disabled', swapLong: -9.19, swapShort: 4.9 });
     openPosition(engine, 'buy', WED, WED + 3600);

@@ -445,12 +445,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   // ── Per-Bar Processing ─────────────────────────────────────────────────────────
 
   beginBar(bar: Candle, barIndex: number, intrabars?: Candle[]): void {
+    const prevBar = this.lastBar;
     this.currentBarIndex = barIndex;
     this.lastBar = bar;
     this.barTimeMap.set(barIndex, bar.time);
 
     // Detect day boundary transitions for risk management
-    this.updateDayTransition();
+    this.updateDayTransition(prevBar);
 
     // Forwardtest mode: skip processing for bars that were already processed
     if (this.isForwardtestModeOldBar()) {
@@ -498,7 +499,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       }
     }
 
-    this.processExits(bar, barIndex);
+    this.processExits(bar, barIndex, prevBar);
     this.checkMarginLiquidation(bar, barIndex);
     this.processOrders(bar, barIndex);
     this.updateTrailingStops(bar);
@@ -1002,13 +1003,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   }
 
   /** Detect day boundary transitions and reset intraday risk state. */
-  private updateDayTransition(): void {
+  private updateDayTransition(prevBar: Candle | null): void {
     if (!this.lastBar) return;
     const dayKey = new Date(this.lastBar.time * 1000).toISOString().slice(0, 10);
     if (this.lastDayKey && dayKey !== this.lastDayKey) {
       // Charge MT5-style swap on positions carried across the day boundary,
       // before this day's orders process.
-      this.chargeSwaps();
+      this.chargeSwaps(prevBar);
       // Emit account snapshot to journal at configured frequency
       if (this.runLogger && this.equityHistory.length > 0) {
         const freq = this.runLogger.config.snapshotFrequency ?? 'daily';
@@ -1057,7 +1058,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    * The OUTGOING day's weekday picks the multiplier from MT5's
    * SwapRate{Sunday..Saturday} table (default: 1x daily, 3x on Swap3Day).
    */
-  private chargeSwaps(): void {
+  private chargeSwaps(prevBar: Candle | null): void {
     const { swapLong, swapShort, swap3Day, swapMode, swapYearDays } = this.config;
     const mode = swapMode ?? 'points';
     if (mode === 'disabled' || (swapLong === 0 && swapShort === 0) || this.openTrades.length === 0) return;
@@ -1083,7 +1084,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         // MT5 interest modes: annual % on position notional, prorated daily by
         // SwapYearDays (360/365). Notional in deposit currency (sim quotes
         // deposit-currency symbols; cross-currency conversion is not modeled).
-        const price = this.lastBar?.close ?? trade.entryPrice;
+        // Interest is based on the last close before the rollover, never on a
+        // price reached after the day boundary (the new bar may already be flat).
+        const price = prevBar?.close ?? trade.entryPrice;
         delta = (rate / 100) * (trade.qty * price) * (1 / swapYearDays) * multiplier;
       } else {
         // MT5 SWAP_MODE_POINTS: rate in points per 1.0 lot per day;
@@ -1593,8 +1596,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   // ── Private: Exit Order Processing ──────────────────────────────────────────────
 
-  private processExits(bar: Candle, barIndex: number): void {
-    const results = this.strategy.fill.processExits(bar, this.pendingExits, this.openTrades, this.config);
+  private processExits(bar: Candle, barIndex: number, prevBar?: Candle | null): void {
+    const results = this.strategy.fill.processExits(
+      bar, this.pendingExits, this.openTrades, this.config, prevBar ?? undefined,
+    );
 
     for (const result of results) {
       // A trade can appear in two results when both its bracket legs (separate
@@ -1758,6 +1763,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   // ── State Export / Import ──────────────────────────────────────────────────────
 
+  /** Register a listener fired after importState() replaces engine state. */
+  onStateImported(listener: () => void): void {
+    this.stateImportListeners.push(listener);
+  }
+
+  private stateImportListeners: Array<() => void> = [];
+
   /**
    * Export engine state as a JSON-serializable snapshot.
    * Captures all mutable state: trades, orders, cash, risk, bar tracking.
@@ -1858,6 +1870,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.currentDayLossCount = r.currentDayLossCount;
     this.currentDayWinCount = r.currentDayWinCount;
     this.peakEquity = r.peakEquity;
+
+    for (const listener of this.stateImportListeners) listener();
   }
 }
 

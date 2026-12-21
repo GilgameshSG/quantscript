@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { SimBroker } from '../src/sim-broker.ts';
 import type { Candle } from '@quantscript/data';
 import { HedgingPosition } from '../src/strategies/position-strategies.ts';
-import { BarTouchFill } from '../src/strategies/fill-strategies.ts';
-import { PerLotFee } from '../src/strategies/fee-strategies.ts';
-import { NoMargin } from '../src/strategies/margin-strategies.ts';
+import { BarTouchFill, BarCloseFill } from '../src/strategies/fill-strategies.ts';
+import { PerLotFee, NoFee } from '../src/strategies/fee-strategies.ts';
+import { NoMargin, SimpleMargin } from '../src/strategies/margin-strategies.ts';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────
 
@@ -519,5 +519,92 @@ describe('SimBroker modifyOrder bracket validation', () => {
     expect(mod.success).toBe(false);
     expect(mod.error?.code).toBe('INVALID_STOP');
     expect(broker.trade.orders()[0].stopPrice).toBe(4000);
+  });
+});
+
+// ── Issue #109: order IDs after engine state restore ─────────────────────────────
+
+describe('order IDs after engine state restore (issue #109)', () => {
+  it('new orders never reuse IDs from restored state', () => {
+    const create = () => new SimBroker({
+      symbol: 'XAUUSD', initialCapital: 10000, spread: 0,
+      fill: new BarTouchFill(), fee: new NoFee(), margin: new SimpleMargin(),
+      position: new HedgingPosition(),
+    });
+    const bar = (i: number, low = 100) =>
+      ({ time: 1736150400 + 60 * i, open: 100, high: 100, low, close: 100, volume: 1 });
+
+    let broker = create();
+    broker.beginBar(bar(0), 0);
+    const first = broker.trade.buyLimit({ symbol: 'XAUUSD', qty: 1, price: 90 });
+    expect(first.success).toBe(true);
+
+    const saved = JSON.parse(JSON.stringify(broker.engine_.exportState()));
+    broker = create();
+    broker.engine_.importState(saved);
+
+    broker.beginBar(bar(1), 1);
+    const second = broker.trade.buyLimit({ symbol: 'XAUUSD', qty: 1, price: 85 });
+    expect(second.success).toBe(true);
+    expect(second.orderId).not.toBe(first.orderId);
+    expect(broker.trade.orders()).toHaveLength(2);
+
+    const cancel = broker.trade.cancelOrder({ orderId: first.orderId! });
+    expect(cancel.success).toBe(true);
+    expect(broker.trade.orders()).toHaveLength(1);
+
+    broker.beginBar(bar(2, 84), 2);
+    expect(broker.trade.fills().map(f => f.price)).toEqual([85]);
+  });
+});
+
+// ── Issue #107: bar-close exits act on the previous close ────────────────────────
+
+describe('BarCloseFill exit timing (issue #107)', () => {
+  const create = () => new SimBroker({
+    symbol: 'XAUUSD', initialCapital: 10000, spread: 0,
+    fill: new BarCloseFill(), fee: new NoFee(), margin: new SimpleMargin(),
+    position: new HedgingPosition(), config: { leverage: 100 },
+  });
+
+  it('triggers the stop on the previous close and fills at the next open', () => {
+    const broker = create();
+    const bar = (i: number, open: number, close: number) => broker.beginBar(
+      { time: 1736150400 + 60 * i, open, high: Math.max(open, close), low: Math.min(open, close), close, volume: 1 },
+      i,
+    );
+
+    bar(0, 100, 100);
+    broker.trade.buy({ symbol: 'XAUUSD', qty: 1, stopLoss: 95 });
+    bar(1, 100, 100);
+
+    // Current bar falls to 94, but the previous close (100) never touched 95.
+    bar(2, 101, 94);
+    expect(broker.trade.fills().map(f => f.price)).toEqual([100]);
+    expect(broker.trade.positions()).toHaveLength(1);
+
+    // Previous close 94 triggers the stop; fills at this bar's open (93).
+    bar(3, 93, 93);
+    expect(broker.trade.fills().map(f => f.price)).toEqual([100, 93]);
+    expect(broker.trade.account().balance).toBe(9993);
+  });
+
+  it('takes profit on the previous close and fills at the next open', () => {
+    const broker = create();
+    const bar = (i: number, open: number, close: number) => broker.beginBar(
+      { time: 1736150400 + 60 * i, open, high: Math.max(open, close), low: Math.min(open, close), close, volume: 1 },
+      i,
+    );
+
+    bar(0, 100, 100);
+    broker.trade.buy({ symbol: 'XAUUSD', qty: 1, takeProfit: 105 });
+    bar(1, 100, 100);
+    bar(2, 101, 106); // current close 106, previous close 100: no exit yet
+    expect(broker.trade.positions()).toHaveLength(1);
+
+    bar(3, 106, 106); // previous close 106 reached the target: fill at open 106
+    expect(broker.trade.positions()).toHaveLength(0);
+    expect(broker.trade.fills().map(f => f.price)).toEqual([100, 106]);
+    expect(broker.trade.account().balance).toBe(10006);
   });
 });

@@ -169,6 +169,10 @@ export class QuantScriptInterpreter {
   // owned by the live runtime and must happen after the host connects the transport, so
   // the restore is applied when ensureTradingEngine() creates the live engine.
   private _pendingTradingStateRestore?: TradingEngineSnapshot | null;
+  // Pending orders/exits restored by importState() must survive the first setup
+  // cycle after a resume; that cycle re-runs top-level code but is not a fresh
+  // start, so its stale-pending clear would drop live brackets (#108).
+  private _restoredPendingState = false;
   // Top-level `let` globals stashed by importState(). Applied after top-level code
   // re-executes (setup phase) so plain script variables transparently survive
   // worker cold starts — parity with long-running playground/CLI interpreters.
@@ -1434,6 +1438,7 @@ export class QuantScriptInterpreter {
       // Note: the engine's importState restores everything; the host environment
       // should be aware that input-dependent derived values may be stale.
     }
+    if (migrated.trading) this._restoredPendingState = true;
 
     // 4. Restore FrameModel execution state
     this.frameModel.state.executionState = migrated.frameModel.executionState;
@@ -1704,7 +1709,9 @@ export class QuantScriptInterpreter {
     // pending (fills need the next bar) — old bars are gated in both the engine
     // and trade.* builtins, so keeping them causes no historical fills. A full
     // data reload or a script change starts over and must clear.
-    if (this.mode !== 'forwardtest' && this.mode !== 'live' || isSetup || this._fullDataReload) {
+    const preserveRestoredPending = this._restoredPendingState;
+    this._restoredPendingState = false;
+    if (this.mode !== 'forwardtest' && this.mode !== 'live' || ((isSetup || this._fullDataReload) && !preserveRestoredPending)) {
       this.engineLifecycle.tradingEngine?.clearAllPending();
     }
     this._fullDataReload = false;

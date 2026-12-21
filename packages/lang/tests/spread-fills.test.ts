@@ -223,6 +223,29 @@ describe('Spread — exits execute on the opposite side', () => {
     // Entry 100.2 (ask); mark at bid close = 99.8 → floating −0.4.
     expect(engine.getOpenProfit(makeBar())).toBeCloseTo(-0.4, 10);
   });
+
+  it('exact touch on a spread-shifted price still triggers (#119)', () => {
+    // EURUSD bid convention: ask = candle + 0.00008. Raw low 1.06722 gives an
+    // ask low of 1.0673000000000001, which must hit a 1.06730 short target.
+    const engine = createEngine({ spread: 0.00008, candlePrice: 'bid' });
+    const eur = (open: number, low = open) =>
+      makeBar({ open, high: open, low, close: open });
+
+    engine.beginBar(eur(1.06795), 0);
+    engine.order('short-touch', 'sell', 1000, 'fixed', undefined, undefined, undefined, undefined, undefined, 'EURUSD', 1.06876, 1.06730);
+    engine.beginBar(eur(1.06795), 1);
+    expect(engine.getOpenTrades()).toHaveLength(1);
+
+    // One point short of the level (ask low 1.0673100000000001) stays open.
+    engine.beginBar(eur(1.06795, 1.06723), 2);
+    expect(engine.getOpenTrades()).toHaveLength(1);
+
+    engine.beginBar(eur(1.06795, 1.06722), 3);
+    expect(engine.getOpenTrades()).toHaveLength(0);
+    const closed = engine.finalize().closedTrades;
+    expect(closed).toHaveLength(1);
+    expect(closed[0].exitPrice).toBeCloseTo(1.0673, 10);
+  });
 });
 
 // ── Regression: spread = 0 keeps current behavior ────────────────────────────────
