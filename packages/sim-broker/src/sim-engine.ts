@@ -272,12 +272,15 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   cancel(id: string): void {
     if (this.isForwardtestModeOldBar()) return;
+    const pendingOrder = this.pendingOrders.find(o => o.id === id && o.status === 'pending');
+    const pendingExit = pendingOrder ? undefined : this.pendingExits.find(e => e.id === id);
     const before = this.pendingOrders.length;
     this.pendingOrders = this.pendingOrders.filter(o => o.id !== id || o.status !== 'pending');
     const cancelled = before - this.pendingOrders.length;
     this.pendingExits = this.pendingExits.filter(e => e.id !== id);
     if (cancelled > 0) {
-      this.emitEvent('order_cancelled', this.currentBarIndex, id, 'buy', 0, 0, `Order "${id}" cancelled`);
+      const direction = pendingOrder?.direction ?? pendingExit?.direction ?? 'buy';
+      this.emitEvent('order_cancelled', this.currentBarIndex, id, direction, 0, 0, `Order "${id}" cancelled`);
       this.runLogger?.emit('order.cancelled', 'DEBUG', 'engine', {
         orderId: id,
         cancelledCount: cancelled,
@@ -823,12 +826,15 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    * Removes the corresponding pending order from the engine.
    */
   recordExternalCancel(orderId: string): void {
+    const pendingOrder = this.pendingOrders.find(o => o.id === orderId);
+    const pendingExit = pendingOrder ? undefined : this.pendingExits.find(e => e.id === orderId);
     const before = this.pendingOrders.length;
     this.pendingOrders = this.pendingOrders.filter(o => o.id !== orderId);
     const cancelled = before - this.pendingOrders.length;
     this.pendingExits = this.pendingExits.filter(e => e.id !== orderId);
     if (cancelled > 0) {
-      this.emitEvent('order_cancelled', this.currentBarIndex, orderId, 'buy', 0, 0,
+      const direction = pendingOrder?.direction ?? pendingExit?.direction ?? 'buy';
+      this.emitEvent('order_cancelled', this.currentBarIndex, orderId, direction, 0, 0,
         `External cancel "${orderId}"`);
       this.logDebug(`[TE] External cancel: "${orderId}"`);
     }
