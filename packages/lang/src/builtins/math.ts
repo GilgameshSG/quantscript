@@ -1,6 +1,8 @@
 // ── QuantScript — Math Namespace ──────────────────────────────────────────────
 
 import { qsNumber, qsNull, toNumber, isNull, resolveValue } from '../environment.ts';
+import type { QSCallable, QSValue } from '../environment.ts';
+import { type Series, shiftedSeries } from '../series.ts';
 import { type BuiltinDef, createBuiltinFactory, createNativePassthrough } from './types.ts';
 
 // ── Passthrough: simple 1:1 delegates to native Math.* ───────────────────────
@@ -127,8 +129,80 @@ const customBuiltins: BuiltinDef[] = [
   }, ['x']),
 ];
 
+// ── Historical-access support for Math builtins ──────────────────────────────
+//
+// A Math builtin called on a series input returns a plain scalar (qsNumber)
+// with no `.series` attached. Historical access (`x[1]`) only works when the
+// operand is itself a series or carries a lazy `.series`, so every
+// `Math.abs(close)[1]` / `Math.sum(close, n)[1]` returned null (plotted as NaN)
+// while `close + 1` and `ta.sma(...)[1]` worked (issues #86 / #115 family).
+//
+// Wrap every Math builtin so that, when any argument carries a series, the
+// scalar result also carries a lazy virtual series that recomputes the builtin
+// at any historical offset using the same shifted inputs as the operators do.
+
+/** Pull the Series off a QSValue, whether it is a series value or a scalar with a lazy `.series`. */
+function mathArgSeries(v: QSValue | undefined): Series<QSValue> | null {
+  if (!v) return null;
+  const s = (v as any).series;
+  if (s && typeof s.get === 'function') return s as Series<QSValue>;
+  if (v.kind === 'series') {
+    const ref = v.ref as any;
+    if (ref?.series && typeof ref.series.get === 'function') return ref.series;
+    if (ref && typeof ref.get === 'function') return ref;
+  }
+  return null;
+}
+
+/** Build per-offset arguments with every series-bearing input shifted by `offset`. */
+function shiftedMathArgs(args: QSValue[], offset: number): QSValue[] {
+  if (offset === 0) return args;
+  return args.map((raw) => {
+    const v = resolveValue(raw);
+    const s = mathArgSeries(v);
+    if (!s) return raw;
+    const valueAtOffset = s.get(offset);
+    // Missing shifted input must stay missing — falling back to the current
+    // value would leak a present value into an out-of-range lookback.
+    if (!valueAtOffset) return qsNull();
+    // Keep the shifted series attached so chained lookups (x[1][1]) keep working.
+    const shifted = shiftedSeries(s, offset);
+    if (valueAtOffset.kind === 'number' || valueAtOffset.kind === 'boolean') {
+      return { ...valueAtOffset, series: shifted };
+    }
+    return valueAtOffset;
+  });
+}
+
+function withSeriesAwareResult(def: BuiltinDef): BuiltinDef {
+  const original = def.handler;
+  const handler: QSCallable = (args, ctx) => {
+    const result = original(args, ctx);
+    // Math builtins are synchronous; guard the QSCallable union just in case.
+    if (result instanceof Promise) return result;
+    const out = resolveValue(result);
+    if (out.kind !== 'number' && out.kind !== 'boolean') return result;
+    if (!args.some((a) => mathArgSeries(resolveValue(a)))) return result;
+
+    const virtualSeries = {
+      get(offset: number = 0): QSValue | undefined {
+        if (offset < 0) return undefined; // negative lookback stays null (#115)
+        const shiftedArgs = shiftedMathArgs(args, offset);
+        const r = original(shiftedArgs, ctx);
+        if (r instanceof Promise) return qsNull();
+        return resolveValue(r);
+      },
+      length: Infinity,
+      currentFrame: -1,
+    } as unknown as Series<QSValue>;
+
+    return { ...out, series: virtualSeries };
+  };
+  return { ...def, handler };
+}
+
 // ── Public API ────────────────────────────────────────────────────────────────
 
 export function getMathBuiltins(): BuiltinDef[] {
-  return [...passthroughBuiltins, ...customBuiltins];
+  return [...passthroughBuiltins, ...customBuiltins].map(withSeriesAwareResult);
 }
