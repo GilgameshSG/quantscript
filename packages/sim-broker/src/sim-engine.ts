@@ -6,7 +6,7 @@ import type {
   Direction, OrderType, QtyType, RiskValueType, Order, ExitOrder, Trade,
   StrategyConfig, EquitySnapshot, TradingResult, TradeEvent, ActivityStats,
 } from './types.ts';
-import { DEFAULT_STRATEGY_CONFIG, buildSwapWeekdayMultipliers } from './types.ts';
+import { DEFAULT_STRATEGY_CONFIG, buildSwapWeekdayMultipliers, MONEY_EPSILON } from './types.ts';
 import { computeMetrics } from './metrics.ts';
 import type { ITradeEngine, ModifyBracketResult } from './trade-engine.ts';
 import type { ExecutionStrategy, FillStrategy, FeeStrategy, MarginStrategy } from './strategies/types.ts';
@@ -21,15 +21,9 @@ import type { RunLogger } from '@quantscript/journal';
 
 /**
  * Comparison tolerance for MONEY values only — cash, equity, margin, commission
- * and P&L — never price/bid/ask triggers (issue #80). IEEE-754 rounding makes
- * 1.10 * 100 === 110.00000000000001, which used to reject an order an exactly-110
- * balance fully covers. 1e-5 (5 decimal places) sits in the gap between float
- * dust (~1e-8 even at $100M+ notionals) and one cent (0.01): it absorbs rounding
- * noise at any realistic account size yet can never accept a genuinely
- * unaffordable order. Applied at comparison boundaries only; stored balances are
- * not rounded, so accumulated P&L and CLI/.mjs parity are unchanged.
+ * and P&L — never price/bid/ask triggers (issue #80). Defined in types.ts so the
+ * margin models and metrics classifier share the same boundary.
  */
-const MONEY_EPSILON = 1e-5;
 
 export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   config: StrategyConfig;
@@ -590,8 +584,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       endOfDataAutoCloseCount = openCount;
 
       // Classify the just-closed trades
-      const winners = justClosed.filter(t => t.pnl > 0);
-      const losers  = justClosed.filter(t => t.pnl <= 0);
+      const winners = justClosed.filter(t => t.pnl > MONEY_EPSILON);
+      const losers  = justClosed.filter(t => t.pnl <= MONEY_EPSILON);
       const winPnl  = winners.reduce((s, t) => s + t.pnl, 0);
       const lossPnl = losers.reduce((s, t) => s + t.pnl, 0);
       this.logDebug(`[TE] Auto-closed ${openCount} trade(s): ${winners.length} winner(s) +${winPnl.toFixed(2)}, ${losers.length} loser(s) ${lossPnl.toFixed(2)}`);
@@ -859,7 +853,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   ): void {
     const priceDiff = direction === 'buy' ? exitPrice - entryPrice : entryPrice - exitPrice;
     const grossPnl = priceDiff * qty;
-    const netPnl = grossPnl - commission;
+    const rawNetPnl = grossPnl - commission;
+    const netPnl = Math.abs(rawNetPnl) <= MONEY_EPSILON ? 0 : rawNetPnl;
 
     const trade: Trade = {
       ticket: this.nextSeqId++,
@@ -883,7 +878,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // Track intraday realized PnL and daily trade stats
     this.intradayRealizedPnl += netPnl;
     this.currentDayTradeCount++;
-    if (netPnl > 0) this.currentDayWinCount++;
+    if (netPnl > MONEY_EPSILON) this.currentDayWinCount++;
     else this.currentDayLossCount++;
 
     // Update cash
@@ -951,7 +946,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     if (this.riskMaxDrawdownValue != null) {
       const threshold = this.resolveRiskValue(this.riskMaxDrawdownValue, this.riskMaxDrawdownType, this.lastBar ?? undefined);
       const drawdown = this.peakEquity - this.getAccountEquity(this.lastBar ?? { time: 0, open: 0, high: 0, low: 0, close: 0, volume: null });
-      if (drawdown >= threshold) {
+      if (drawdown >= threshold - MONEY_EPSILON) {
         if (!this.riskHalted) {
           this.riskHalted = true;
           this.logWarn(`[TE] RISK: Max drawdown breached (${drawdown.toFixed(2)} >= ${threshold.toFixed(2)}). Trading halted.`);
@@ -970,7 +965,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // Max intraday filled loss check (blocks all entries)
     if (this.riskMaxIntradayFilledLossValue != null) {
       const threshold = this.resolveRiskValue(this.riskMaxIntradayFilledLossValue, this.riskMaxIntradayFilledLossType, this.lastBar ?? undefined);
-      if (this.intradayRealizedPnl <= -threshold) {
+      if (this.intradayRealizedPnl <= -threshold + MONEY_EPSILON) {
         this.logDebug(`[TE] RISK: Intraday filled loss (${this.intradayRealizedPnl.toFixed(2)}) exceeded limit (${(-threshold).toFixed(2)}). All entries blocked.`);
         return false;
       }
@@ -980,7 +975,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     if (this.riskMaxIntradayLossValue != null) {
       const threshold = this.resolveRiskValue(this.riskMaxIntradayLossValue, this.riskMaxIntradayLossType, this.lastBar ?? undefined);
       const totalIntradayLoss = -this.intradayRealizedPnl - this.getOpenProfit(this.lastBar ?? { time: 0, open: 0, high: 0, low: 0, close: 0, volume: null });
-      if (totalIntradayLoss >= threshold) {
+      if (totalIntradayLoss >= threshold - MONEY_EPSILON) {
         this.logDebug(`[TE] RISK: Intraday total loss (${totalIntradayLoss.toFixed(2)}) exceeded limit (${threshold.toFixed(2)}). All entries blocked.`);
         return false;
       }
@@ -989,7 +984,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // Direction-specific allow_entry_in check
     if (this.riskAllowEntryInValue != null) {
       const threshold = this.resolveRiskValue(this.riskAllowEntryInValue, this.riskAllowEntryInType, this.lastBar ?? undefined);
-      if (this.intradayRealizedPnl <= -threshold) {
+      if (this.intradayRealizedPnl <= -threshold + MONEY_EPSILON) {
         if (direction === 'buy') this.riskAllowedBuy = false;
         if (direction === 'sell') this.riskAllowedSell = false;
       }
@@ -1484,7 +1479,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     const totalCommission = entryCommissionPortion + exitCommission;
     // Realize the accrued swap slice with the close (negative = charged).
     const swapPortion = (trade.swap ?? 0) * proportion;
-    const netPnl = grossPnl - totalCommission + swapPortion;
+    const rawNetPnl = grossPnl - totalCommission + swapPortion;
+    const netPnl = Math.abs(rawNetPnl) <= MONEY_EPSILON ? 0 : rawNetPnl;
     const remainingQty = trade.qty - closeQty;
     const isPartial = remainingQty > 0;
 
@@ -1583,7 +1579,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // Track intraday realized PnL and daily trade stats
     this.intradayRealizedPnl += netPnl;
     this.currentDayTradeCount++;
-    if (netPnl > 0) this.currentDayWinCount++;
+    if (netPnl > MONEY_EPSILON) this.currentDayWinCount++;
     else this.currentDayLossCount++;
 
     if (trade.direction === 'buy') {

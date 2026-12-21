@@ -2,6 +2,18 @@
 
 import type { AnnualisationStatus } from '@quantscript/analytics';
 
+/**
+ * Comparison tolerance for MONEY values only — cash, equity, margin, commission
+ * and P&L — never price/bid/ask triggers (issue #80). IEEE-754 rounding makes
+ * 1.10 * 100 === 110.00000000000001, which used to reject an order an exactly-110
+ * balance fully covers. 1e-5 (5 decimal places) sits in the gap between float
+ * dust (~1e-8 even at $100M+ notionals) and one cent (0.01): it absorbs rounding
+ * noise at any realistic account size yet can never accept a genuinely
+ * unaffordable order. Applied at comparison boundaries only; stored balances are
+ * not rounded, so accumulated P&L and CLI/.mjs parity are unchanged.
+ */
+export const MONEY_EPSILON = 1e-5;
+
 // ── Enums / Union Types ──────────────────────────────────────────────────────────
 
 export type Direction = 'buy' | 'sell';

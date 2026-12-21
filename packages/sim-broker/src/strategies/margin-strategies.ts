@@ -8,6 +8,7 @@
 
 import type { Candle } from '@quantscript/data';
 import type { Trade } from '../types.ts';
+import { MONEY_EPSILON } from '../types.ts';
 import type { MarginStrategy, LiquidationEvent } from './types.ts';
 
 // ── No Margin ─────────────────────────────────────────────────────────────────────
@@ -85,7 +86,7 @@ export class SimpleMargin implements MarginStrategy {
     const stopOutPercent = this.options.stopOutPercent ?? 0.5;
     const stopOutLevel = usedMargin * stopOutPercent;
 
-    if (equity < stopOutLevel) {
+    if (equity < stopOutLevel - MONEY_EPSILON) {
       // Liquidate the largest losing position
       const worstPosition = this.findWorstPosition(positions, bar);
       if (worstPosition) {
@@ -174,7 +175,7 @@ export class RegTMargin implements MarginStrategy {
     }
 
     // Check margin call condition
-    if (equity < totalMaintenance) {
+    if (equity < totalMaintenance - MONEY_EPSILON) {
       const worstPosition = this.findWorstPosition(positions, bar);
       if (worstPosition) {
         return {
@@ -260,11 +261,11 @@ export class FundingRateMargin implements MarginStrategy {
         ? (bar.close - pos.entryPrice) * pos.qty
         : (pos.entryPrice - bar.close) * pos.qty;
 
-      // Liquidation when: margin + unrealized PnL <= margin * stopOutPercent
+      // Liquidation when: margin + unrealized PnL falls below margin * stopOutPercent
       const effectiveEquity = positionMargin + unrealizedPnl;
       const liquidationLevel = positionMargin * stopOutPercent;
 
-      if (effectiveEquity <= liquidationLevel) {
+      if (effectiveEquity < liquidationLevel - MONEY_EPSILON) {
         return {
           trade: pos,
           liquidationPrice: bar.close,
@@ -280,7 +281,7 @@ export class FundingRateMargin implements MarginStrategy {
       totalMargin += this.calculateMargin(pos, bar.close, leverage);
     }
 
-    if (equity < totalMargin * stopOutPercent) {
+    if (equity < totalMargin * stopOutPercent - MONEY_EPSILON) {
       // Liquidate largest position
       let largest: Trade | null = null;
       let largestNotional = 0;

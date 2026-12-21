@@ -9,6 +9,7 @@ import type {
   Direction, Order, ExitOrder, Trade,
   StrategyConfig, TradeEvent,
 } from './types.ts';
+import { MONEY_EPSILON } from './types.ts';
 import type { ExecutionStrategy } from './strategies/types.ts';
 
 export abstract class AbstractTradeEngine {
@@ -46,13 +47,13 @@ export abstract class AbstractTradeEngine {
   /** Fold one freshly closed trade into the accumulators (call at close time). */
   protected updateClosedTradeStats(trade: Trade): void {
     this.netProfitSum += trade.pnl ?? 0;
-    // Classify on the raw pnl to mirror the original filters exactly:
-    // win = pnl > 0, loss = pnl <= 0, even = pnl === 0. A non-numeric pnl
-    // matches none of the filters and counts in no bucket, as before.
+    // Classify with the shared money tolerance so a trade whose net P&L is
+    // float dust around zero stays even: win = pnl > EPS, loss = pnl <= EPS,
+    // even = |pnl| <= EPS. A non-numeric pnl counts in no bucket.
     const p = trade.pnl;
-    if (typeof p === 'number' && p > 0) this.winTradeCount++;
-    if (typeof p === 'number' && p <= 0) this.lossTradeCount++;
-    if (typeof p === 'number' && p === 0) this.evenTradeCount++;
+    if (typeof p === 'number' && p > MONEY_EPSILON) this.winTradeCount++;
+    if (typeof p === 'number' && p <= MONEY_EPSILON) this.lossTradeCount++;
+    if (typeof p === 'number' && Math.abs(p) <= MONEY_EPSILON) this.evenTradeCount++;
   }
 
   /** Rebuild accumulators from closedTrades (after reset/importState). */
