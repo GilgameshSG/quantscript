@@ -476,9 +476,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // this bar so fills/exits trigger on the actual intra-bar price sequence.
     // Only meaningful for the bar-touch fill model; other fill models define
     // their own timing (bar-close/mark-price) and would change meaning.
-    if ((this.config.spread ?? 0) > 0 && this.strategy.fill.model !== 'bar-touch' && !this.warnedSpreadIgnored) {
+    const spreadAware = this.strategy.fill.model === 'bar-touch' || this.strategy.fill.model === 'bar-wake';
+    if ((this.config.spread ?? 0) > 0 && !spreadAware && !this.warnedSpreadIgnored) {
       this.warnedSpreadIgnored = true;
-      this.logWarn(`[TE] spread ignored: spread simulation requires fill_model "bar-touch" (current: "${this.strategy.fill.model}")`);
+      this.logWarn(`[TE] spread ignored: spread simulation requires fill_model "bar-touch" or "bar-wake" (current: "${this.strategy.fill.model}")`);
     }
     if (intrabars && intrabars.length > 0) {
       if (this.strategy.fill.model === 'bar-touch') {
@@ -1796,6 +1797,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       nextSeqId: this.nextSeqId,
       totalSwapCharged: this.totalSwapCharged,
       forwardtestModeProcessedBarCount: this.forwardtestModeProcessedBarCount,
+      lastProcessedBarIndex: this.lastProcessedBarIndex,
+      stopOutCount: this.stopOutCount,
       equityHistory: this.equityHistory.map(e => ({ ...e })),
       risk: {
         allowedBuy: this.riskAllowedBuy,
@@ -1840,6 +1843,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.nextSeqId = snap.nextSeqId;
     this.totalSwapCharged = snap.totalSwapCharged ?? 0;
     this.forwardtestModeProcessedBarCount = snap.forwardtestModeProcessedBarCount;
+    // Without this the next beginBar() treats the restored bar as unprocessed
+    // (or skips it as a duplicate) and its orders never fill.
+    this.lastProcessedBarIndex = snap.lastProcessedBarIndex ?? snap.currentBarIndex;
+    this.stopOutCount = snap.stopOutCount ?? 0;
     this.equityHistory = snap.equityHistory.map(e => ({ ...e }));
 
     // Restore barTimeMap from plain object

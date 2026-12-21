@@ -4,6 +4,11 @@ import { getSymbolDefaults, type Candle } from '@quantscript/data';
 import type { Order, ExitOrder, Trade, StrategyConfig } from '../types.ts';
 import type { FillStrategy, FillResult, ExitResult } from './types.ts';
 
+// Spread shifting adds prices as floats, so an exact level can land a few ULPs
+// away (1.18659 + 0.00005 = 1.1866400000000001). Tolerance is far below the
+// smallest point size (0.00001), so one-point misses still do not trigger.
+const PRICE_TOUCH_EPSILON = 1e-9;
+
 // ── Exit/Trade Lookup Helpers ─────────────────────────────────────────────────────
 
 interface TradeMaps {
@@ -35,13 +40,18 @@ function resolveParentTrade(exit: ExitOrder, maps: TradeMaps): Trade | undefined
  * price (bar close via trade.bid()/trade.ask()), places orders, and goes back
  * to sleep. This fill model matches that behavior exactly.
  * 
- * Market orders: fill at bar close (what trade.bid()/trade.ask() return)
- * Limit orders: fill if bar close crosses limit price
- * Stop orders: fill if bar close crosses stop price
+ * Market orders: fill at the close of the side they execute against, plus slippage
+ * Limit orders: fill if that side's close crosses the limit price
+ * Stop orders: fill if that side's close crosses the stop price
  * Exits (TP/SL): evaluate only at bar close, no intra-bar conflict resolution
  * 
  * This is MORE REALISTIC than BarTouchFill for live deployment backtests because
  * the strategy never sees the bar's open/high/low — only the close (current price).
+ *
+ * Spread model: when config.spread > 0 the candle series is treated as bid or mid
+ * (config.candlePrice) and every comparison uses the close of the execution side —
+ * buys (entries and short closes) on ask, sells (exits of longs) on bid — exactly
+ * what trade.ask()/trade.bid() return to a live strategy at the wake.
  */
 export class BarWakeFill implements FillStrategy {
   readonly model = 'bar-wake' as const;
@@ -88,19 +98,15 @@ export class BarWakeFill implements FillStrategy {
       const trade = resolveParentTrade(exit, maps);
       if (!trade) continue;
 
-      // Use bar close for evaluation (what trade.bid()/trade.ask() return)
-      const closePrice = bar.close;
       const isBuy = trade.direction === 'buy';
-
-      // Apply spread adjustment for exit-side pricing
-      const s = config.spread ?? 0;
-      const exitPrice = isBuy
-        ? (config.candlePrice === 'bid' ? closePrice : closePrice - s / 2)
-        : (config.candlePrice === 'bid' ? closePrice + s : closePrice + s / 2);
+      // Exits execute on the opposite side: longs close at bid, shorts at ask.
+      const exitPrice = this.execClose(bar, isBuy ? 'bid' : 'ask', config);
 
       // Check stop-like exits
       if (exit.stopPrice != null) {
-        const triggered = isBuy ? exitPrice <= exit.stopPrice : exitPrice >= exit.stopPrice;
+        const triggered = isBuy
+          ? exitPrice <= exit.stopPrice + PRICE_TOUCH_EPSILON
+          : exitPrice >= exit.stopPrice - PRICE_TOUCH_EPSILON;
         if (triggered) {
           results.push({
             exit,
@@ -118,7 +124,9 @@ export class BarWakeFill implements FillStrategy {
         const stopPrice = isBuy
           ? trade.entryPrice - exit.stopLoss
           : trade.entryPrice + exit.stopLoss;
-        const triggered = isBuy ? exitPrice <= stopPrice : exitPrice >= stopPrice;
+        const triggered = isBuy
+          ? exitPrice <= stopPrice + PRICE_TOUCH_EPSILON
+          : exitPrice >= stopPrice - PRICE_TOUCH_EPSILON;
         if (triggered) {
           results.push({
             exit,
@@ -133,7 +141,9 @@ export class BarWakeFill implements FillStrategy {
       }
 
       if (!results.find(r => r.exit === exit) && exit.trailingStopPrice != null) {
-        const triggered = isBuy ? exitPrice <= exit.trailingStopPrice : exitPrice >= exit.trailingStopPrice;
+        const triggered = isBuy
+          ? exitPrice <= exit.trailingStopPrice + PRICE_TOUCH_EPSILON
+          : exitPrice >= exit.trailingStopPrice - PRICE_TOUCH_EPSILON;
         if (triggered) {
           results.push({
             exit,
@@ -149,7 +159,9 @@ export class BarWakeFill implements FillStrategy {
 
       // Check limit-like exits
       if (exit.limitPrice != null) {
-        const triggered = isBuy ? exitPrice >= exit.limitPrice : exitPrice <= exit.limitPrice;
+        const triggered = isBuy
+          ? exitPrice >= exit.limitPrice - PRICE_TOUCH_EPSILON
+          : exitPrice <= exit.limitPrice + PRICE_TOUCH_EPSILON;
         if (triggered) {
           results.push({
             exit,
@@ -167,7 +179,9 @@ export class BarWakeFill implements FillStrategy {
         const targetPrice = isBuy
           ? trade.entryPrice + exit.profitTarget
           : trade.entryPrice - exit.profitTarget;
-        const triggered = isBuy ? exitPrice >= targetPrice : exitPrice <= targetPrice;
+        const triggered = isBuy
+          ? exitPrice >= targetPrice - PRICE_TOUCH_EPSILON
+          : exitPrice <= targetPrice + PRICE_TOUCH_EPSILON;
         if (triggered) {
           results.push({
             exit,
@@ -201,7 +215,8 @@ export class BarWakeFill implements FillStrategy {
       if (!trade) continue;
 
       const trailAmount = (exit.trailPoints ?? exit.trailOffset ?? 0) * getSymbolDefaults(trade.symbol ?? '').point;
-      const closePrice = bar.close;
+      // Trail from the exit-side close: longs exit at bid, shorts at ask.
+      const closePrice = this.execClose(bar, trade.direction === 'buy' ? 'bid' : 'ask', config);
 
       if (trade.direction === 'buy') {
         const newStop = closePrice - trailAmount;
@@ -219,34 +234,47 @@ export class BarWakeFill implements FillStrategy {
 
   // ── Private helpers ─────────────────────────────────────────────────────────────
 
+  /**
+   * Close of the execution side implied by the spread config. Candles are 'mid'
+   * (ask = candle + s/2, bid = candle − s/2) or 'bid' (MT5 convention:
+   * ask = candle + s, bid = candle). spread = 0 returns the close untouched.
+   */
+  private execClose(bar: Candle, side: 'ask' | 'bid', config: StrategyConfig): number {
+    const s = config.spread ?? 0;
+    if (s <= 0) return bar.close;
+    const off = side === 'ask'
+      ? (config.candlePrice === 'bid' ? s : s / 2)
+      : (config.candlePrice === 'bid' ? 0 : -s / 2);
+    return bar.close + off;
+  }
+
   private tryFillOrderAtClose(order: Order, bar: Candle, config: StrategyConfig): number | null {
-    const closePrice = bar.close;
     const slip = config.slippage * getSymbolDefaults(order.symbol ?? '').point;
+    // Buys execute against the ask close, sells against the bid close.
+    const xclose = this.execClose(bar, order.direction === 'buy' ? 'ask' : 'bid', config);
 
     switch (order.orderType) {
       case 'market': {
-        // Market orders fill at bar close with slippage
-        let price = closePrice;
-        price += order.direction === 'buy' ? slip : -slip;
-        return price;
+        // Market orders fill at the execution-side close with slippage
+        return xclose + (order.direction === 'buy' ? slip : -slip);
       }
       case 'limit': {
         if (order.limitPrice == null) return null;
-        // Limit orders only fill if bar close crosses the limit price
+        // Limit orders only fill if the execution-side close crosses the limit
         if (order.direction === 'buy') {
-          if (closePrice <= order.limitPrice) return closePrice;
+          if (xclose <= order.limitPrice + PRICE_TOUCH_EPSILON) return Math.min(xclose, order.limitPrice);
         } else {
-          if (closePrice >= order.limitPrice) return closePrice;
+          if (xclose >= order.limitPrice - PRICE_TOUCH_EPSILON) return Math.max(xclose, order.limitPrice);
         }
         return null;
       }
       case 'stop': {
         if (order.stopPrice == null) return null;
-        // Stop orders only fill if bar close crosses the stop price
+        // Stop orders only fill if the execution-side close crosses the stop
         if (order.direction === 'buy') {
-          if (closePrice >= order.stopPrice) return closePrice;
+          if (xclose >= order.stopPrice - PRICE_TOUCH_EPSILON) return Math.max(xclose, order.stopPrice);
         } else {
-          if (closePrice <= order.stopPrice) return closePrice;
+          if (xclose <= order.stopPrice + PRICE_TOUCH_EPSILON) return Math.min(xclose, order.stopPrice);
         }
         return null;
       }

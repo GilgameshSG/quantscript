@@ -155,7 +155,8 @@ export class SimBroker implements CanonicalBroker {
 
   // Incremental fills cache — the engine event log is append-only, so we
   // convert only events appended since the last read (cursor-based). Rebuilt
-  // from scratch only if the log is truncated (engine.reset()/reconfigure()).
+  // from scratch when the log is truncated (engine.reset()/reconfigure()) or
+  // replaced (engine.importState()).
   private fillsCache: QSFill[] = [];
   private fillsEventCursor = 0;
 
@@ -196,7 +197,16 @@ export class SimBroker implements CanonicalBroker {
     // Engine snapshots can be restored directly via engine_.importState(), which
     // bypasses this wrapper — resync the order ID counter so new orders never
     // reuse an ID already present in the restored state (#109).
-    this.engine.onStateImported(() => this.resyncNextOrderId());
+    this.engine.onStateImported(() => {
+      this.resyncNextOrderId();
+      // importState replaces the event log instead of truncating it, so the
+      // cursor check in getFills() cannot see the swap — rebuild from scratch.
+      this.fillsCache = [];
+      this.fillsEventCursor = 0;
+      // The forming bar belongs to the run that was replaced; quotes must fall
+      // back to the restored lastBar until the next beginBar().
+      this.formingBar = null;
+    });
 
     // Pre-bind the trade namespace
     this._trade = {

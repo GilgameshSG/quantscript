@@ -38,6 +38,10 @@ export interface TradingEngineSnapshot {
   totalSwapCharged?: number;
   /** Number of bars already processed (forwardtest/live mode gating). */
   forwardtestModeProcessedBarCount: number;
+  /** Highest bar index the engine has processed. Absent in pre-restore snapshots. */
+  lastProcessedBarIndex?: number;
+  /** Margin stop-outs fired so far. Absent in pre-restore snapshots. */
+  stopOutCount?: number;
   /** Equity curve history (SimEngine only, empty for LiveEngine). */
   equityHistory: EquitySnapshot[];
 
