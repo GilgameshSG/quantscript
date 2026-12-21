@@ -1,6 +1,7 @@
 // ── Performance Metrics Calculator ─────────────────────────────────────────────────
 
 import type { Trade, EquitySnapshot, PerformanceMetrics, AggregatedRiskMetrics } from './types.ts';
+import { MONEY_EPSILON } from './types.ts';
 import {
   FULL_YEAR_ANNUALISATION_DAYS,
   classifyAnnualisationSeconds,
@@ -120,8 +121,8 @@ export function computeMetrics(
   }
 
   // ── Win / Loss breakdown ─────────────────────────────────────────────────────────
-  const winningTrades = closedTrades.filter(t => t.pnl > 0);
-  const losingTrades = closedTrades.filter(t => t.pnl <= 0);
+  const winningTrades = closedTrades.filter(t => t.pnl > MONEY_EPSILON);
+  const losingTrades = closedTrades.filter(t => t.pnl <= MONEY_EPSILON);
 
   const winCount = winningTrades.length;
   const lossCount = losingTrades.length;
