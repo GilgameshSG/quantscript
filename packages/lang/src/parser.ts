@@ -13,7 +13,7 @@ import { brokerConfigKeyError } from './strategy-config.ts';
 class QuantScriptParser extends EmbeddedActionsParser {
   private static keywordTokens: TokenType[] = [];
 
-  /** Semantic errors for named args in expression calls (reset per parse). */
+  /** Diagnostics from argument and expression parsing (reset per parse). */
   public argErrors: string[] = [];
 
   /** Warnings channel (reset per parse). No declaration syntax earns one today. */
@@ -756,11 +756,16 @@ class QuantScriptParser extends EmbeddedActionsParser {
       return { type: 'Identifier', name };
     }
 
-    // Fallback: skip unknown token
-    if (!this.isAtEnd()) {
+    // Recover so later errors can be reported, but never accept a missing
+    // operand as a literal value in a valid script.
+    if (this.isAtEnd()) {
+      this.argErrors.push('Parse error: Expected an expression at end of input.');
+    } else {
       const tok = this.LA(1);
+      this.argErrors.push(
+        `Parse error at line ${tok.startLine}:${tok.startColumn}: Expected an expression, got '${tok.image}'.`,
+      );
       this.consumeAny();
-      return { type: 'Literal', value: `<<unexpected: ${tok.image}>>`, literalType: 'string' };
     }
 
     return { type: 'Literal', value: null, literalType: 'null' };
