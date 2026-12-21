@@ -1002,7 +1002,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   /** Detect day boundary transitions and reset intraday risk state. */
   private updateDayTransition(prevBar: Candle | null): void {
-    if (!this.lastBar) return;
+    // Replaying history must not rewind the rollover clock or reset daily risk.
+    if (!this.lastBar || this.isForwardtestModeOldBar()) return;
     const dayKey = new Date(this.lastBar.time * 1000).toISOString().slice(0, 10);
     if (this.lastDayKey && dayKey !== this.lastDayKey) {
       // Charge MT5-style swap on positions carried across the day boundary,
