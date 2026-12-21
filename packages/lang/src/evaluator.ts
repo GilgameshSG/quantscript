@@ -11,7 +11,7 @@
 // circular imports with the interpreter.
 
 import type * as AST from './ast.ts';
-import { Series } from './series.ts';
+import { Series, shiftedSeries } from './series.ts';
 import {
   Environment, type QSValue, type QSCallable, type ExecutionContext,
   qsNumber, qsBool, qsString, qsNull,
@@ -48,6 +48,23 @@ export interface EvalDeps {
  * see the Fail-Closed Principle in docs/quantscript_design_philosophy.md.
  */
 const FAIL_CLOSED_MODES = new Set<string>(['live', 'forwardtest']);
+
+/**
+ * Attach the shifted series view to a historical-access result (issue #86).
+ * `close[1]` is a value whose own [k] lookback must reach `close[k + 1]`.
+ * Returns a copy so the QSValue stored inside the source series is never
+ * mutated, and leaves results that already carry a series untouched.
+ */
+function withHistoricalSeries(
+  result: QSValue,
+  series: Series<QSValue> | undefined,
+  offset: number,
+): QSValue {
+  if (!series) return result;
+  if (result.kind !== 'number' && result.kind !== 'boolean') return result;
+  if (result.series) return result;
+  return { ...result, series: shiftedSeries(series, offset) };
+}
 
 // ── StatementExprEvaluator ──────────────────────────────────────────────────────
 
@@ -799,15 +816,13 @@ export class StatementExprEvaluator {
     const offset = toNumber(resolveValue(await this.evalExpr(expr.offset, env)));
 
     if (operand.kind === 'series') {
-      return operand.ref.get(offset) ?? qsNull();
+      const result = operand.ref.get(offset) ?? qsNull();
+      return withHistoricalSeries(result, operand.ref.series, offset);
     }
     if ((operand.kind === 'number' || operand.kind === 'boolean') && operand.series) {
       const series = operand.series;
       const result = series.get(offset) ?? qsNull();
-      if ((result.kind === 'number' || result.kind === 'boolean') && !result.series) {
-        result.series = series;
-      }
-      return result;
+      return withHistoricalSeries(result, series, offset);
     }
     if (operand.kind === 'array') {
       const idx = Math.floor(offset);
@@ -870,10 +885,7 @@ export class StatementExprEvaluator {
     if (obj.kind === 'series' && /^\d+$/.test(expr.property)) {
       const offset = parseInt(expr.property, 10);
       const result = obj.ref.get(offset) ?? qsNull();
-      if ((result.kind === 'number' || result.kind === 'boolean') && !result.series) {
-        result.series = obj.ref.series;
-      }
-      return result;
+      return withHistoricalSeries(result, obj.ref.series, offset);
     }
 
     // Historical lookback via numeric index on number/boolean with .series
@@ -881,10 +893,7 @@ export class StatementExprEvaluator {
       const idx = parseInt(expr.property, 10);
       if (!isNaN(idx) && idx >= 0) {
         const result = obj.series.get(idx) ?? qsNull();
-        if ((result.kind === 'number' || result.kind === 'boolean') && !result.series) {
-          result.series = obj.series;
-        }
-        return result;
+        return withHistoricalSeries(result, obj.series, idx);
       }
     }
 
@@ -911,12 +920,8 @@ export class StatementExprEvaluator {
     // Number with attached series
     if ((obj.kind === 'number' || obj.kind === 'boolean') && obj.series && /^\d+$/.test(expr.property)) {
       const offset = parseInt(expr.property, 10);
-      const series = obj.series;
-      const result = series.get(offset) ?? qsNull();
-      if ((result.kind === 'number' || result.kind === 'boolean') && !result.series) {
-        result.series = series;
-      }
-      return result;
+      const result = obj.series.get(offset) ?? qsNull();
+      return withHistoricalSeries(result, obj.series, offset);
     }
 
     return qsNull();
@@ -944,10 +949,7 @@ export class StatementExprEvaluator {
 
     if (val && val.kind === 'series') {
       const result = val.ref.get(offset) ?? qsNull();
-      if ((result.kind === 'number' || result.kind === 'boolean') && !result.series) {
-        result.series = val.ref.series;
-      }
-      return result;
+      return withHistoricalSeries(result, val.ref.series, offset);
     }
     return null;
   }
@@ -972,10 +974,7 @@ export class StatementExprEvaluator {
         const offset = positional[0] ? toNumber(resolveValue(positional[0])) : 0;
         const series = callee.series;
         const result = series.get(offset) ?? qsNull();
-        if ((result.kind === 'number' || result.kind === 'boolean') && !result.series) {
-          result.series = series;
-        }
-        return result;
+        return withHistoricalSeries(result, series, offset);
       }
 
       // `a?.b()` is an explicit opt-in to null tolerance — stay silent, as JS does.
