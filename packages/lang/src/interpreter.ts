@@ -2570,14 +2570,14 @@ export class QuantScriptInterpreter {
   private bindSecurityValue(varName: string, aligned: AlignedSecurityResult): void {
     if (aligned.mode === 'scalar') {
       const currentVal = aligned.series.get(0) ?? qsNull();
-      // ALWAYS override .series with the aligned series for primary-timeline lookback.
-      // The callback's virtual series (from withLazySeries) references the raw
-      // secondary timeline with a stale currentFrame — we want [n] to look back
-      // through the aligned primary timeline instead.
-      if (currentVal.kind === 'number' || currentVal.kind === 'boolean') {
-        currentVal.series = aligned.series;
-      }
-      this.globalEnv.define(varName, currentVal, 'let');
+      // Bind a COPY carrying the aligned series for primary-timeline lookback.
+      // Never mutate the stored value: it must stay pristine so a later
+      // historical read (h1[1]) attaches a shifted view of the aligned series
+      // rather than an unshifted one (issue #96).
+      const bound = (currentVal.kind === 'number' || currentVal.kind === 'boolean')
+        ? { ...currentVal, series: aligned.series }
+        : currentVal;
+      this.globalEnv.define(varName, bound, 'let');
       return;
     }
 
@@ -2585,10 +2585,10 @@ export class QuantScriptInterpreter {
     const fields = new Map<string, QSValue>();
     for (const [colName, colSeries] of aligned.columns) {
       const val = colSeries.get(0) ?? qsNull();
-      if (val.kind === 'number' || val.kind === 'boolean') {
-        val.series = colSeries;
-      }
-      fields.set(colName, val);
+      const bound = (val.kind === 'number' || val.kind === 'boolean')
+        ? { ...val, series: colSeries }
+        : val;
+      fields.set(colName, bound);
     }
     this.globalEnv.define(varName, { kind: 'object', fields }, 'let');
   }
@@ -2638,19 +2638,19 @@ export class QuantScriptInterpreter {
               const outFields = new Map<string, QSValue>();
               for (const [colName, colSeries] of aligned.columns) {
                 const v = colSeries.get(0) ?? qsNull();
-                if (v.kind === 'number' || v.kind === 'boolean') {
-                  v.series = colSeries;
-                }
-                outFields.set(colName, v);
+                const bound = (v.kind === 'number' || v.kind === 'boolean')
+                  ? { ...v, series: colSeries }
+                  : v;
+                outFields.set(colName, bound);
               }
               return { kind: 'object', fields: outFields };
             }
             aligned.series.advanceFrame(aligned.series.length - 1);
             const currentVal = aligned.series.get(0) ?? qsNull();
-            if (currentVal.kind === 'number' || currentVal.kind === 'boolean') {
-              currentVal.series = aligned.series;
-            }
-            return currentVal;
+            const bound = (currentVal.kind === 'number' || currentVal.kind === 'boolean')
+              ? { ...currentVal, series: aligned.series }
+              : currentVal;
+            return bound;
           }
 
           // No callback: return FeedAccessor for raw OHLCV access

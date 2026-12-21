@@ -36,6 +36,21 @@ export type AlignedSecurityResult =
   | { mode: 'object'; columns: Map<string, Series<QSValue>> };
 
 /**
+ * Drop a callback result's stale .series before storing it on the aligned
+ * primary timeline (issue #96). The callback value carries .series pointing at
+ * the RAW secondary Series; keeping it would make a historical read of the
+ * aligned value (h1[1]) look back through the secondary timeline again, so
+ * h1[1][1] returns h1[1] instead of h1[2]. Stripping it lets the evaluator
+ * attach a shifted view of the ALIGNED series for further lookback.
+ */
+function stripSeries(v: QSValue): QSValue {
+  if ((v.kind === 'number' || v.kind === 'boolean') && v.series) {
+    return { ...v, series: undefined };
+  }
+  return v;
+}
+
+/**
  * SecondaryEvaluator runs a mini frame-iteration loop over secondary bars,
  * evaluating a user callback at each frame. The callback receives a QSValue
  * with OHLCV fields carrying .series references to raw secondary Series,
@@ -171,7 +186,7 @@ export class SecondaryEvaluator {
       const aligned = new Series<QSValue>();
       for (let i = 0; i < primaryTimes.length; i++) {
         if (visible[i]) {
-          aligned.setAtFrame(i, resultSeries.getAtFrame(matched[i]) ?? qsNull());
+          aligned.setAtFrame(i, stripSeries(resultSeries.getAtFrame(matched[i]) ?? qsNull()));
         } else {
           aligned.setAtFrame(i, qsNull());
         }
@@ -214,7 +229,7 @@ export class SecondaryEvaluator {
             val = src.fields.get(key) ?? qsNull();
           }
         }
-        col.setAtFrame(i, val);
+        col.setAtFrame(i, stripSeries(val));
       }
       columns.set(key, col);
     }
