@@ -21,6 +21,10 @@ export class Series<T> {
   set(value: T): void { this.values[this._currentFrame] = value; }
 
   get(offset: number = 0): T | undefined {
+    // Lookbacks only reach into the past. Negative offsets would resolve past
+    // the current frame, where pre-filled column series already hold future
+    // bars (issue #115), so they are out of range like any offset before bar 0.
+    if (offset < 0) return undefined;
     const idx = this._currentFrame - offset;
     if (idx < 0 || idx >= this.values.length) return undefined;
     return this.values[idx];

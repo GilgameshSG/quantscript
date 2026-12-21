@@ -815,6 +815,12 @@ export class StatementExprEvaluator {
     const operand = await this.evalExpr(expr.operand, env);
     const offset = toNumber(resolveValue(await this.evalExpr(expr.offset, env)));
 
+    // Negative lookbacks are not a look-forward: reject them here so every
+    // historical-access shape (literal, computed, chained) behaves like an
+    // out-of-range lookback and returns null (issue #115). Literal indices go
+    // through MemberAccess, which already checks idx >= 0.
+    if (offset < 0) return qsNull();
+
     if (operand.kind === 'series') {
       const result = operand.ref.get(offset) ?? qsNull();
       return withHistoricalSeries(result, operand.ref.series, offset);
