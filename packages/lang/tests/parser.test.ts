@@ -1,6 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import { parse } from '../src/parser.ts';
 
+describe('missing expression (#95)', () => {
+  it.each(['const x = ;', 'const x =', 'let x = ;', 'x = ;', 'const x = 1 + ;', 'const x = 1 +'])(
+    'reports a parse error for %s', (source) => {
+      expect(parse(source).errors.join(' ')).toMatch(/expected (an )?expression/i);
+    },
+  );
+
+  it('reports the location and resets diagnostics for the next script', () => {
+    expect(parse('const x = 1;\nconst y = ;').errors[0]).toContain('line 2:11');
+    expect(parse('const x = null; const y = "";').errors).toEqual([]);
+  });
+});
+
 describe('QuantScript Parser', () => {
   it('parses script with no declarations', () => {
     const { ast, errors } = parse('const x = 42;');
