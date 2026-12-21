@@ -117,6 +117,12 @@ describe('forwardtest batch grouping (issue #76)', () => {
       expect(s.closedTrades).toHaveLength(1);
       expect(s.pendingExits).toHaveLength(0);
       expect(s.cash).toBeCloseTo(9998, 10);
+
+      // #94: replay must not mark earlier candles with the current position.
+      expect(s.equityHistory.map(p => p.barIndex)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+      expect(s.equityHistory[4]).toMatchObject({ equity: 10000, positionSize: 0 });
+      expect(s.equityHistory[5].positionSize).toBe(1);
+      expect(s.equityHistory[6].drawdown).toBeCloseTo(2, 10);
     });
   }
 

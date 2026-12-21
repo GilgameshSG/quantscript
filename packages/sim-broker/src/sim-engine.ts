@@ -452,11 +452,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // Detect day boundary transitions for risk management
     this.updateDayTransition();
 
-    // Forwardtest mode: skip processing for bars that were already processed
-    if (this.isForwardtestModeOldBar()) {
-      this.updateEquitySnapshot(bar, barIndex);
-      return;
-    }
+    // A replayed bar already has a snapshot. Marking today's positions at
+    // its historical price would rewrite the equity peak and drawdown.
+    if (this.isForwardtestModeOldBar()) return;
 
     if (barIndex === this.lastProcessedBarIndex) {
       this.updateEquitySnapshot(bar, barIndex);
