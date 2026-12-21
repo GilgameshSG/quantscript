@@ -1255,12 +1255,17 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
         auditSinkRef,
       });
 
-      const result = await broker.closePosition({
-        positionId,
-        qty,
-        reason: closeMeta.reason || undefined,
-        tags: closeMeta.tags.length > 0 ? closeMeta.tags : undefined,
-      });
+      let result: QSTradeResult;
+      try {
+        result = await broker.closePosition({
+          positionId,
+          qty,
+          reason: closeMeta.reason || undefined,
+          tags: closeMeta.tags.length > 0 ? closeMeta.tags : undefined,
+        });
+      } catch (e) {
+        return errorResult('BROKER_ERROR', e instanceof Error ? e.message : String(e));
+      }
       if (!result.success) return qsTradeResultToQSValue(result);
 
       // SimBroker closes return no orderId — order_placed/probe only apply when
@@ -1294,6 +1299,23 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
           failPrefix: 'closePosition post-placement',
         });
         if (rejection) return errorResult('REJECTED', rejection);
+        // Placement response reported a terminal rejection the probe could not
+        // confirm (e.g. the follow-up status read failed) — same rule as entry orders.
+        const placementStatus = result.status;
+        if (placementStatus === 'rejected' || placementStatus === 'rejected_by_broker' || placementStatus === 'rejected_by_risk') {
+          const reason = `Broker reported ${placementStatus}`;
+          emitTradeRejected({
+            side: result.side ?? closeSide,
+            qty: cleanNumber(qty ?? 0),
+            symbol: closeSymbol,
+            orderType: 'market',
+            reason,
+            auditOrderId: result.orderId,
+            runLogger: runLoggerRef?.current,
+            auditSinkRef,
+          });
+          return errorResult('REJECTED', reason);
+        }
       }
 
       return qsTradeResultToQSValue(result);

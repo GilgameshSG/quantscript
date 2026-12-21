@@ -159,6 +159,7 @@ export class SimBroker implements CanonicalBroker {
   // replaced (engine.importState()).
   private fillsCache: QSFill[] = [];
   private fillsEventCursor = 0;
+  private fillIds: Set<string> = new Set();
 
   /** Cached trade namespace object (created once, returned on every access). */
   private _trade: TradeNamespace;
@@ -203,6 +204,7 @@ export class SimBroker implements CanonicalBroker {
       // cursor check in getFills() cannot see the swap — rebuild from scratch.
       this.fillsCache = [];
       this.fillsEventCursor = 0;
+      this.fillIds.clear();
       // The forming bar belongs to the run that was replaced; quotes must fall
       // back to the restored lastBar until the next beginBar().
       this.formingBar = null;
@@ -373,6 +375,16 @@ export class SimBroker implements CanonicalBroker {
   ): QSTradeResult {
     const symbol = params.symbol || this.defaultSymbol;
     const req: QSOrderRequest = { ...params, symbol, side, type };
+
+    // Validate the caller's request BEFORE size resolution: resolution clears
+    // req.size after writing req.qty, so validating only the resolved request
+    // let non-positive sizes/clamped fields and qty+size together slip through.
+    const rawValidation = validateQSOrderRequest(req);
+    if (!rawValidation.valid) {
+      const msg = `Canonical validation failed: ${rawValidation.errors.join('; ')}`;
+      this.engine.recordRejectedOrder(msg);
+      return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
+    }
 
     // Resolve structured size (units/lots/cash/equity_percent) → qty.
     if (req.size) {
@@ -713,33 +725,7 @@ export class SimBroker implements CanonicalBroker {
   }
 
   private getOrders(filter?: EntityFilter): QSOrder[] {
-    const now = this.currentBarTime();
-    let orders = this.engine.getPendingOrders().map(o => ({
-      id: o.id,
-      clientOrderId: '',
-      brokerOrderId: o.id,
-      symbol: o.symbol ?? this.defaultSymbol,
-      side: o.direction,
-      type: this.engineOrderType(o),
-      status: 'acknowledged' as const,
-      qty: o.qty,
-      filledQty: 0,
-      remainingQty: o.qty,
-      avgFillPrice: null,
-      price: o.limitPrice ?? null,
-      stopPrice: o.stopPrice ?? null,
-      timeInForce: 'GTC',
-      deploymentId: null,
-      strategyId: null,
-      runId: null,
-      comment: o.comment ?? null,
-      tags: {},
-      createdAt: now,
-      updatedAt: now,
-      expiresAt: null,
-      rawBrokerPayload: null,
-      brokerErrors: [],
-    }));
+    let orders = this.engine.getPendingOrders().map(o => this.orderToQS(o, 'acknowledged', 0));
 
     // Apply filter if provided
     if (filter) {
@@ -758,6 +744,50 @@ export class SimBroker implements CanonicalBroker {
     return orders;
   }
 
+  /**
+   * Terminal order outcomes (filled / rejected / cancelled) in completion order,
+   * in canonical QS shape. Authoritative record for lifecycle events so an order
+   * that left the working book between polls is reported by what actually
+   * happened, not inferred from its disappearance.
+   */
+  getOrderOutcomes(): QSOrder[] {
+    return this.engine.getOrderOutcomes().map(({ order, outcome }) => {
+      if (outcome === 'filled') return this.orderToQS(order, 'filled', order.qty);
+      if (outcome === 'rejected') return this.orderToQS(order, 'rejected_by_broker', 0);
+      return this.orderToQS(order, 'cancelled', 0);
+    });
+  }
+
+  private orderToQS(order: Order, status: QSOrder['status'], filledQty: number): QSOrder {
+    const now = this.currentBarTime();
+    return {
+      id: order.id,
+      clientOrderId: '',
+      brokerOrderId: order.id,
+      symbol: order.symbol ?? this.defaultSymbol,
+      side: order.direction,
+      type: this.engineOrderType(order),
+      status,
+      qty: order.qty,
+      filledQty,
+      remainingQty: Math.max(0, order.qty - filledQty),
+      avgFillPrice: null,
+      price: order.limitPrice ?? null,
+      stopPrice: order.stopPrice ?? null,
+      timeInForce: 'GTC',
+      deploymentId: null,
+      strategyId: null,
+      runId: null,
+      comment: order.comment ?? null,
+      tags: {},
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: null,
+      rawBrokerPayload: null,
+      brokerErrors: [],
+    };
+  }
+
   private getFills(): QSFill[] {
     const eventCount = this.engine.getEventCount();
     // Self-heal: engine.reset()/reconfigure() truncates the event log, so a
@@ -765,6 +795,7 @@ export class SimBroker implements CanonicalBroker {
     if (this.fillsEventCursor > eventCount) {
       this.fillsCache = [];
       this.fillsEventCursor = 0;
+      this.fillIds.clear();
     }
     const newEvents = this.engine.getEventsSince(this.fillsEventCursor);
     for (const e of newEvents) {
@@ -774,10 +805,17 @@ export class SimBroker implements CanonicalBroker {
       const side = e.kind === 'exit_filled'
         ? (e.direction === 'buy' ? 'sell' : 'buy')
         : e.direction;
+      // Deterministic ID — the EventDispatcher diffs fills by this key, so
+      // each fill is announced exactly once as the engine event log grows.
+      // An entry and its exit can complete on the same bar with the same trade
+      // id, so a collision gets a numbered suffix instead of repeating the key.
+      const baseId = `trade-${e.barIndex}-${e.tradeId}`;
+      let id = baseId;
+      let suffix = 2;
+      while (this.fillIds.has(id)) id = `${baseId}-${suffix++}`;
+      this.fillIds.add(id);
       this.fillsCache.push({
-        // Deterministic ID — the EventDispatcher diffs fills by this key, so
-        // each fill is announced exactly once as the engine event log grows.
-        id: `trade-${e.barIndex}-${e.tradeId}`,
+        id,
         brokerFillId: String(e.tradeId),
         orderId: '',
         brokerOrderId: null,

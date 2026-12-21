@@ -4,7 +4,7 @@ import type { Candle } from '@quantscript/data';
 import { LogLevel, type LogTag } from '@quantscript/data';
 import type {
   Direction, OrderType, QtyType, RiskValueType, Order, ExitOrder, Trade,
-  StrategyConfig, EquitySnapshot, TradingResult, TradeEvent, ActivityStats,
+  OrderOutcomeKind, OrderOutcomeRecord, StrategyConfig, EquitySnapshot, TradingResult, TradeEvent, ActivityStats,
 } from './types.ts';
 import { DEFAULT_STRATEGY_CONFIG, buildSwapWeekdayMultipliers, MONEY_EPSILON } from './types.ts';
 import { computeMetrics } from './metrics.ts';
@@ -46,6 +46,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   private equityHistory: EquitySnapshot[] = [];
   protected tradeEvents: TradeEvent[] = [];
   protected barTimeMap: Map<number, number> = new Map();
+  /** Terminal outcomes of orders that left the working book (fill/reject/cancel). */
+  private orderOutcomes: OrderOutcomeRecord[] = [];
   /** Positions force-closed by margin liquidation (stop-out) during the run. */
   private stopOutCount = 0;
   /** Cumulative swap charged (negative) or credited (positive) across all rollovers, deposit currency. */
@@ -274,6 +276,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.pendingExits = this.pendingExits.filter(e => e.id !== id);
     if (cancelled > 0) {
       const direction = pendingOrder?.direction ?? pendingExit?.direction ?? 'buy';
+      if (pendingOrder) this.orderOutcomes.push({ order: { ...pendingOrder }, outcome: 'cancelled' });
       this.emitEvent('order_cancelled', this.currentBarIndex, id, direction, 0, 0, `Order "${id}" cancelled`);
       this.runLogger?.emit('order.cancelled', 'DEBUG', 'engine', {
         orderId: id,
@@ -708,6 +711,11 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     return this.computePeakMetric(trade, 'drawdown');
   }
 
+  /** Terminal outcomes of orders that left the working book, in completion order. */
+  getOrderOutcomes(): OrderOutcomeRecord[] {
+    return this.orderOutcomes.map(r => ({ order: { ...r.order }, outcome: r.outcome }));
+  }
+
   // ── Bar Time Lookup (inherited: getBarTime, getOpenTrade*, getClosedTrade*) ──────
 
   /**
@@ -722,6 +730,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.pendingExits = [];
     this.equityHistory = [];
     this.tradeEvents = [];
+    this.orderOutcomes = [];
     this.barTimeMap = new Map();
     this.stopOutCount = 0;
     this.netProfitSum = 0;
@@ -828,6 +837,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.pendingExits = this.pendingExits.filter(e => e.id !== orderId);
     if (cancelled > 0) {
       const direction = pendingOrder?.direction ?? pendingExit?.direction ?? 'buy';
+      if (pendingOrder) this.orderOutcomes.push({ order: { ...pendingOrder }, outcome: 'cancelled' });
       this.emitEvent('order_cancelled', this.currentBarIndex, orderId, direction, 0, 0,
         `External cancel "${orderId}"`);
       this.logDebug(`[TE] External cancel: "${orderId}"`);
@@ -1150,13 +1160,14 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     for (const result of results) {
       result.order.status = 'filled';
       filledSet.add(result.order);
-      this.fillOrder(result.order, result.fillPrice, bar, barIndex);
+      const outcome = this.fillOrder(result.order, result.fillPrice, bar, barIndex);
+      this.orderOutcomes.push({ order: { ...result.order }, outcome });
     }
 
     this.pendingOrders = this.pendingOrders.filter(o => !filledSet.has(o));
   }
 
-  private fillOrder(order: Order, fillPrice: number, bar: Candle, barIndex: number): void {
+  private fillOrder(order: Order, fillPrice: number, bar: Candle, barIndex: number): OrderOutcomeKind {
     const qty = this.resolveQuantity(order.qty, order.qtyType, fillPrice);
     const entryCommission = this.feeFor(order.symbol, fillPrice, qty, order.direction);
 
@@ -1188,7 +1199,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
           });
         }
       }
-      return;
+      return 'filled';
     }
 
     // Consult position strategy for how to handle this entry
@@ -1201,23 +1212,22 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         { orderId: order.id, side: order.direction, qty, price: fillPrice, barIndex, reason: 'position-model' },
       );
       this.logDebug(`[TE bar ${barIndex}] order("${order.id}") rejected by position model`);
-      return;
+      return 'rejected';
     }
 
     if (resolution === 'close') {
       // Netting: opposing order closes/reduces existing position(s)
-      this.resolveNettingEntry(order, fillPrice, qty, bar, barIndex, entryCommission);
-      return;
+      return this.resolveNettingEntry(order, fillPrice, qty, bar, barIndex, entryCommission);
     }
 
     // resolution === 'hedge': open new position alongside existing ones
     if (!this.cashCoversEntry(order.direction, fillPrice, qty, entryCommission, order.symbol)) {
       this.rejectForInsufficientCash(order, fillPrice, qty, barIndex);
-      return;
+      return 'rejected';
     }
     if (!this.marginCoversEntry(order, fillPrice, qty, bar)) {
       this.rejectForInsufficientMargin(order, fillPrice, qty, bar, barIndex);
-      return;
+      return 'rejected';
     }
     const hedgeTrade = this.openTrade(order.id, order.direction, fillPrice, qty, barIndex, entryCommission, order.comment, order.symbol);
     this.addActivityFill(order.orderType, order.symbol, qty, fillPrice);
@@ -1227,6 +1237,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     if (order.stopLoss != null || order.takeProfit != null) {
       this.createBracketExits(order, hedgeTrade, barIndex, fillPrice);
     }
+    return 'filled';
   }
 
   /**
@@ -1234,7 +1245,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    * Closes opposing trades in order (default: FIFO) until order qty is consumed.
    * Any remaining qty opens a new position in the order's direction.
    */
-  private resolveNettingEntry(order: Order, fillPrice: number, qty: number, bar: Candle, barIndex: number, commission: number): void {
+  private resolveNettingEntry(order: Order, fillPrice: number, qty: number, bar: Candle, barIndex: number, commission: number): OrderOutcomeKind {
     const opposingTrades = this.openTrades.filter(t => t.direction !== order.direction);
     const selected = this.strategy.position.selectTradesToClose(opposingTrades, qty, 'FIFO');
 
@@ -1272,11 +1283,11 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     if (remainingQty > 0) {
       if (!this.cashCoversEntry(order.direction, fillPrice, remainingQty, commission, order.symbol)) {
         this.rejectForInsufficientCash(order, fillPrice, remainingQty, barIndex);
-        return;
+        return 'rejected';
       }
       if (!this.marginCoversEntry(order, fillPrice, remainingQty, bar)) {
         this.rejectForInsufficientMargin(order, fillPrice, remainingQty, bar, barIndex);
-        return;
+        return 'rejected';
       }
       const netTrade = this.openTrade(order.id, order.direction, fillPrice, remainingQty, barIndex, commission, order.comment, order.symbol);
       this.addActivityFill(order.orderType, order.symbol, remainingQty, fillPrice);
@@ -1287,6 +1298,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         this.createBracketExits(order, netTrade, barIndex, fillPrice);
       }
     }
+    return 'filled';
   }
 
   /** Cash-only accounts must cover the full notional + fee on buys; MT5 rejects with retcode 10019 (no money). */
@@ -1840,6 +1852,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.pendingOrders = snap.pendingOrders.map(o => ({ ...o }));
     this.pendingExits = snap.pendingExits.map(e => ({ ...e }));
     this.tradeEvents = snap.tradeEvents.map(e => ({ ...e }));
+    // Outcomes belong to the replaced run; a resumed interpreter is primed from
+    // the restored state and must not replay old reject/cancel notices.
+    this.orderOutcomes = [];
     this.currentBarIndex = snap.currentBarIndex;
     this.lastBar = snap.lastBar ? { ...snap.lastBar } : null;
     this.nextSeqId = snap.nextSeqId;

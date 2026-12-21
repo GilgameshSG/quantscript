@@ -83,6 +83,8 @@ export type {
   TradingResult,
   TradeEventKind,
   TradeEvent,
+  OrderOutcomeKind,
+  OrderOutcomeRecord,
   ActivityStats,
   // SimBroker clean API types
   SimPosition,

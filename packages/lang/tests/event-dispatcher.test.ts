@@ -300,6 +300,102 @@ describe('dispatchReactiveCandles', async () => {
   });
 });
 
+describe('EventDispatcher — primeFromSim and order outcomes', () => {
+  const order = (id: string, status = 'acknowledged'): any => ({
+    id, clientOrderId: '', brokerOrderId: id, symbol: 'XAUUSD', side: 'buy',
+    type: 'limit', status, qty: 1, filledQty: status === 'filled' ? 1 : 0,
+    remainingQty: status === 'filled' ? 0 : 1, avgFillPrice: null,
+    price: 95, stopPrice: null, timeInForce: 'GTC', comment: null,
+    createdAt: 0, updatedAt: 0,
+  });
+  const fill = (id: string, price = 100): any => ({
+    id, brokerFillId: '1', orderId: '', brokerOrderId: null, positionId: null,
+    symbol: 'XAUUSD', side: 'buy', qty: 1, price, fee: 0, feeCurrency: null,
+    liquidityRole: 'unknown', timestamp: 0, comment: null,
+  });
+  const position = (id: string): any => ({
+    id, symbol: 'XAUUSD', side: 'buy', qty: 1, avgEntryPrice: 100,
+    markPrice: 100, openPnl: 0, closedPnl: 0, marginUsed: 0,
+    stopLoss: null, takeProfit: null, openedAt: 0, updatedAt: 0,
+  });
+
+  async function drain(dispatcher: EventDispatcher): Promise<string[]> {
+    const seen: string[] = [];
+    for (const name of ['onFill', 'onReject', 'onCancel', 'onPositionOpened', 'onPositionChanged', 'onPositionClosed']) {
+      dispatcher.registerHandler(name, () => {
+        seen.push(name);
+        return qsNull();
+      });
+    }
+    await dispatcher.flushEvents({} as any, () => {}, {} as ExecutionContext);
+    return seen;
+  }
+
+  function fresh(): EventDispatcher {
+    return new EventDispatcher(createSelectionState());
+  }
+
+  it('primeFromSim seeds state without emitting events for restored entities', async () => {
+    const d = fresh();
+    d.primeFromSim([order('O1')], [fill('F1')], [position('P1')]);
+
+    d.updateFromSim([order('O1')], [fill('F1')], [position('P1')]);
+    expect(await drain(d)).toEqual([]);
+  });
+
+  it('emits new fills after priming for entities that arrive later', async () => {
+    const d = fresh();
+    d.primeFromSim([], [fill('F1')], []);
+
+    d.updateFromSim([], [fill('F1'), fill('F2', 105)], [position('P1')]);
+    expect(await drain(d)).toEqual(['onFill', 'onPositionOpened']);
+  });
+
+  it('a filled outcome suppresses the disappearance cancellation (issue #112)', async () => {
+    const d = fresh();
+    d.updateFromSim([order('O1')], [], []);
+    await drain(d);
+
+    d.updateFromSim([], [], [], [order('O1', 'filled')]);
+    expect(await drain(d)).toEqual([]);
+  });
+
+  it('a rejected outcome emits onReject once and not onCancel (issue #114)', async () => {
+    const d = fresh();
+    d.updateFromSim([order('O1')], [], []);
+    await drain(d);
+
+    const outcomes = [order('O1', 'rejected_by_broker')];
+    d.updateFromSim([], [], [], outcomes);
+    expect(await drain(d)).toEqual(['onReject']);
+
+    d.updateFromSim([], [], [], outcomes);
+    expect(await drain(d)).toEqual([]);
+  });
+
+  it('a cancelled outcome emits onCancel once', async () => {
+    const d = fresh();
+    d.updateFromSim([order('O1')], [], []);
+    await drain(d);
+
+    const outcomes = [order('O1', 'cancelled')];
+    d.updateFromSim([], [], [], outcomes);
+    expect(await drain(d)).toEqual(['onCancel']);
+
+    d.updateFromSim([], [], [], outcomes);
+    expect(await drain(d)).toEqual([]);
+  });
+
+  it('orders that disappear without an outcome still emit onCancel (cancelAll fallback)', async () => {
+    const d = fresh();
+    d.updateFromSim([order('O1')], [], []);
+    await drain(d);
+
+    d.updateFromSim([], [], []);
+    expect(await drain(d)).toEqual(['onCancel']);
+  });
+});
+
 describe('getEventBuiltins', async () => {
   it('should return event builtin definitions', async () => {
     const selection = createSelectionState();

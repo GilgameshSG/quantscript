@@ -87,6 +87,8 @@ export class EventDispatcher {
   // Fills are immutable and append-only, so the sim path only diffs the tail
   // beyond this index instead of rescanning the whole history every bar.
   private knownFillTail = 0;
+  // Number of terminal order outcomes already processed from SimEngine.
+  private knownOutcomeCount = 0;
 
   private eventQueue: QueuedEvent[] = [];
 
@@ -128,16 +130,56 @@ export class EventDispatcher {
   }
 
   /**
+   * Seed the dispatcher with the current broker entities without emitting any
+   * event. Used after resuming from an imported state snapshot: the restored
+   * fills/positions already happened and must not be announced again.
+   */
+  primeFromSim(orders: QSOrder[], fills: QSFill[], positions: QSPosition[]): void {
+    this.selection.orders = orders;
+    this.selection.fills = fills;
+    this.selection.positions = positions;
+    this.knownOrders = new Map(orders.map(o => [o.id, o]));
+    this.knownFills = new Map(fills.map(f => [f.id, f]));
+    this.knownPositions = new Map(positions.map(p => [p.id, p]));
+    this.knownFillTail = fills.length;
+    this.knownOutcomeCount = 0;
+  }
+
+  /**
    * Update selection state from SimBroker canonical snapshots (backtest/forwardtest).
    * Entities arrive already in canonical QS shape — no broker mapping, only diffing.
+   * `outcomes` is the engine's terminal order outcome log: it is the authoritative
+   * source for onReject/onCancel so orders that leave the book between polls are
+   * reported by what actually happened. Orders that disappear without an outcome
+   * record (cancelAll) still fall back to disappearance detection.
    */
-  updateFromSim(orders: QSOrder[], fills: QSFill[], positions: QSPosition[]): void {
+  updateFromSim(
+    orders: QSOrder[],
+    fills: QSFill[],
+    positions: QSPosition[],
+    outcomes: QSOrder[] = [],
+  ): void {
     this.selection.orders = orders;
     this.selection.fills = fills;
     this.selection.positions = positions;
 
+    // Terminal outcomes, in completion order. Reject and cancel are emitted from
+    // the outcome itself; filled suppresses the disappearance-cancel below.
+    if (outcomes.length < this.knownOutcomeCount) this.knownOutcomeCount = 0;
+    const resolvedIds = new Set<string>();
+    for (let i = this.knownOutcomeCount; i < outcomes.length; i++) {
+      const outcome = outcomes[i];
+      resolvedIds.add(outcome.id);
+      if (outcome.status === 'rejected_by_broker') {
+        this.eventQueue.push({ event: EVENT_NAMES.ON_REJECT, entity: this.orderToQS(outcome) });
+      } else if (outcome.status === 'cancelled') {
+        this.eventQueue.push({ event: EVENT_NAMES.ON_CANCEL, entity: this.orderToQS(outcome) });
+      }
+    }
+    this.knownOutcomeCount = outcomes.length;
+
     // Diff orders — custom logic (reject detection, no create/update noise)
-    this.diffOrders(this.knownOrders, orders);
+    this.diffOrders(this.knownOrders, orders, resolvedIds);
 
     // Diff fills — only new fills matter (onFill). Fills are append-only, so
     // scan only the tail we haven't seen; the knownFills Map grows in place
@@ -293,6 +335,7 @@ export class EventDispatcher {
     this.knownFills.clear();
     this.knownPositions.clear();
     this.knownFillTail = 0;
+    this.knownOutcomeCount = 0;
     this.eventQueue = [];
     this.timerIntervalMs = 0;
     this.lastTimerFireTime = 0;
@@ -352,7 +395,7 @@ export class EventDispatcher {
    * - Order disappeared and NOT "filled" → emit onCancel
    * - New orders / other field changes → no event (silent)
    */
-  private diffOrders(known: Map<string, QSOrder>, current: QSOrder[]): void {
+  private diffOrders(known: Map<string, QSOrder>, current: QSOrder[], resolvedIds: Set<string> = new Set()): void {
     const currentIds = new Set(current.map(o => o.id));
 
     // Detect rejects: order still present but status changed to "rejected_by_broker"
@@ -363,9 +406,10 @@ export class EventDispatcher {
       }
     }
 
-    // Detect disappeared orders: emit onCancel unless last-known status was "filled"
+    // Detect disappeared orders: emit onCancel unless an outcome already resolved
+    // the order (filled/rejected/cancelled) or its last-known status was "filled"
     for (const [id, order] of known) {
-      if (!currentIds.has(id) && order.status !== 'filled') {
+      if (!currentIds.has(id) && !resolvedIds.has(id) && order.status !== 'filled') {
         this.eventQueue.push({ event: EVENT_NAMES.ON_CANCEL, entity: this.orderToQS(order) });
       }
     }

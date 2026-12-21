@@ -748,6 +748,65 @@ describe('Trade Builtins', () => {
       expect(closeParams[0].tags).toEqual(['exit']);
     });
 
+    it('closeAll counts a broker-refused close as failed even when the status probe fails (#122)', async () => {
+      mockBroker.closePosition = async () => ({
+        success: true, orderId: 'C', status: 'rejected_by_broker', filledQty: 0,
+      });
+      mockBroker.getOrderStatus = async () => { throw new Error('404 Not Found'); };
+      const closeAll = builtins().find(b => b.name === 'closeAll')!;
+
+      const result = await closeAll.handler([idArr('P')], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: true });
+      expect(getField(result, 'closed')).toEqual({ kind: 'number', value: 0 });
+      expect(getField(result, 'closeFailed')).toEqual({ kind: 'number', value: 1 });
+    });
+
+    it('closeAll counts a refused close and a filled close separately (#122)', async () => {
+      mockBroker.closePosition = async (p: any) => {
+        if (p.positionId === 'P1') {
+          return { success: true, orderId: 'C1', status: 'rejected_by_broker', filledQty: 0 };
+        }
+        return { success: true };
+      };
+      mockBroker.getOrderStatus = async () => { throw new Error('404 Not Found'); };
+      const closeAll = builtins().find(b => b.name === 'closeAll')!;
+
+      const result = await closeAll.handler([idArr('P1', 'P2')], {} as any);
+
+      expect(getField(result, 'closed')).toEqual({ kind: 'number', value: 1 });
+      expect(getField(result, 'closeFailed')).toEqual({ kind: 'number', value: 1 });
+    });
+
+    it('closePosition returns BROKER_ERROR when the broker call throws (#126)', async () => {
+      mockBroker.closePosition = async () => { throw new Error('timeout'); };
+      const closePosition = builtins().find(b => b.name === 'closePosition')!;
+
+      const result = await closePosition.handler([obj([['positionId', str('P1')]])], {} as any);
+
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: false });
+      const error = getField(result, 'error');
+      expect(error && error.kind === 'object' && error.fields.get('code')).toEqual({ kind: 'string', value: 'BROKER_ERROR' });
+      expect(error && error.kind === 'object' && error.fields.get('message')).toEqual({ kind: 'string', value: 'timeout' });
+    });
+
+    it('closeAll continues after one position times out and counts it as failed (#126)', async () => {
+      const attempted: string[] = [];
+      mockBroker.closePosition = async (p: any) => {
+        attempted.push(p.positionId);
+        if (p.positionId === 'B') throw new Error('timeout');
+        return { success: true };
+      };
+      const closeAll = builtins().find(b => b.name === 'closeAll')!;
+
+      const result = await closeAll.handler([idArr('A', 'B', 'C')], {} as any);
+
+      expect(attempted).toEqual(['A', 'B', 'C']);
+      expect(getField(result, 'success')).toEqual({ kind: 'boolean', value: true });
+      expect(getField(result, 'closed')).toEqual({ kind: 'number', value: 2 });
+      expect(getField(result, 'closeFailed')).toEqual({ kind: 'number', value: 1 });
+    });
+
     it('HISTORICAL_BAR rejections are silently skipped, not counted as failures', async () => {
       let cancelCalls = 0;
       mockBroker.cancelOrder = async () => {

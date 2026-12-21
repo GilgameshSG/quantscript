@@ -188,6 +188,15 @@ export class QuantScriptInterpreter {
   // registerEventDriven() creates the selectionState.
   private _pendingFormingBars: Map<string, import('./types.ts').Candle> = new Map();
 
+  // Entities present in a restored snapshot, seeded into the event dispatcher on
+  // the first sim sync after importState() so restored fills/positions are not
+  // re-announced as new events (#117). Cleared once primed or on reset.
+  private _pendingDispatcherPrime: {
+    orders: import('@quantscript/sim-broker').QSOrder[];
+    fills: import('@quantscript/sim-broker').QSFill[];
+    positions: import('@quantscript/sim-broker').QSPosition[];
+  } | null = null;
+
   // Real bid/ask quotes injected by the host (e.g. CF-DO calling broker.getQuotes()
   // before execution). When present for a symbol, these override the synthesized
   // close ± half-spread quotes everywhere latestQuotes is refreshed — essential for
@@ -913,10 +922,18 @@ export class QuantScriptInterpreter {
     const symbol = this.frameModel.input.series?.instrument.symbol;
     if (symbol) sim.setDefaultSymbol(symbol);
 
-    this.eventMgr.eventDispatcher.updateFromSim(
+    const dispatcher = this.eventMgr.eventDispatcher;
+    if (this._pendingDispatcherPrime) {
+      const prime = this._pendingDispatcherPrime;
+      this._pendingDispatcherPrime = null;
+      dispatcher.primeFromSim(prime.orders, prime.fills, prime.positions);
+    }
+
+    dispatcher.updateFromSim(
       sim.trade.orders(),
       sim.trade.fills(),
       sim.trade.positions(),
+      sim.getOrderOutcomes(),
     );
   }
 
@@ -1094,6 +1111,13 @@ export class QuantScriptInterpreter {
     this._fillWarnEmitted = false;
     this._eventBuiltinsRegistered = false;
     this._setupComplete = false;
+    // Drop any restore state imported by importState() — a full reset starts a
+    // fresh run, so a previously imported snapshot must not seed the next script.
+    this._pendingGlobalsRestore.clear();
+    this._pendingTradingStateRestore = null;
+    this._restoredPendingState = false;
+    this._pendingFormingBars.clear();
+    this._pendingDispatcherPrime = null;
     // Drop stale data.loadCandles() callback results — advanceSecurityResults()
     // would otherwise keep re-defining dead variable names into the next
     // script's globalEnv, clobbering any same-named variables it declares.
@@ -1128,6 +1152,12 @@ export class QuantScriptInterpreter {
     this._fillBarGroups = null;
     this._eventBuiltinsRegistered = false;
     this._setupComplete = false;
+    // Restore state from an earlier importState() belongs to the run being
+    // discarded, not the re-execution.
+    this._pendingGlobalsRestore.clear();
+    this._pendingTradingStateRestore = null;
+    this._restoredPendingState = false;
+    this._pendingDispatcherPrime = null;
     // Callback results are rebuilt by processCallbackLoads() on the next setup
     // cycle (input overrides may have changed the values they close over).
     this._securityResults.clear();
@@ -1439,6 +1469,18 @@ export class QuantScriptInterpreter {
       // should be aware that input-dependent derived values may be stale.
     }
     if (migrated.trading) this._restoredPendingState = true;
+
+    // Snapshot the restored sim state for the event dispatcher's first sync —
+    // fills and positions from before the snapshot are history, not new events.
+    this._pendingDispatcherPrime = null;
+    if (migrated.trading && this.engineLifecycle.simBroker) {
+      const sim = this.engineLifecycle.simBroker;
+      this._pendingDispatcherPrime = {
+        orders: sim.trade.orders(),
+        fills: sim.trade.fills(),
+        positions: sim.trade.positions(),
+      };
+    }
 
     // 4. Restore FrameModel execution state
     this.frameModel.state.executionState = migrated.frameModel.executionState;

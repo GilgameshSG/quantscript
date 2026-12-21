@@ -307,6 +307,17 @@ export interface ActivityStats {
   volume: { lots: number; units: number; notional: number };
 }
 
+// ── Order Outcome (terminal lifecycle record) ─────────────────────────────────────
+
+/** How an order left the working book. */
+export type OrderOutcomeKind = 'filled' | 'rejected' | 'cancelled';
+
+/** Terminal outcome of a pending order, in completion order. */
+export interface OrderOutcomeRecord {
+  order: Order;
+  outcome: OrderOutcomeKind;
+}
+
 // ── Trade Event (for logging / UI) ────────────────────────────────────────────────
 
 export type TradeEventKind =

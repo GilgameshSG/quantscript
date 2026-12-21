@@ -334,30 +334,30 @@ function computeAggregatedRiskMetrics(
 
   // ── Max drawdown ─────────────────────────────────────────────────────────────
   // Peak starts at initialCapital (virtual period 0), so a first-period decline
-  // is a real drawdown from the starting equity.
+  // is a real drawdown from the starting equity. Duration counts consecutive
+  // period ends strictly below the high-water mark; a reading at or above the
+  // peak resets the streak (>= keeps a flat curve at the peak at zero duration,
+  // same rule as the bar-level curve).
   let peak = initialCapital;
   let maxDD = 0;
   let maxDDPct = 0;
   let maxDDDuration = 0;
-  let peakIdx = 0;
+  let periodsUnderwater = 0;
 
   for (let i = 0; i < n; i++) {
     const eq = collapsed[i].equity;
-    const periodIdx = i + 1;
-    if (eq > peak) {
+    if (eq >= peak) {
       peak = eq;
-      const duration = periodIdx - peakIdx;
-      if (duration > maxDDDuration) maxDDDuration = duration;
-      peakIdx = periodIdx;
+      periodsUnderwater = 0;
+    } else {
+      periodsUnderwater++;
+      if (periodsUnderwater > maxDDDuration) maxDDDuration = periodsUnderwater;
     }
     const dd = peak - eq;
     if (dd > maxDD) maxDD = dd;
     const ddPct = peak > 0 ? (dd / peak) * 100 : 0;
     if (ddPct > maxDDPct) maxDDPct = ddPct;
   }
-  // Check trailing drawdown duration
-  const trailingDuration = n - peakIdx;
-  if (trailingDuration > maxDDDuration) maxDDDuration = trailingDuration;
 
   // ── Annualized metrics ───────────────────────────────────────────────────────
   const volatility = stdReturn * Math.sqrt(periodsPerYear);
