@@ -10,11 +10,16 @@ import { DEFAULT_STRATEGY_CONFIG } from '../src/types.ts';
 
 const T0 = 1735689600;
 
-function makeBar(i: number): Candle {
-  return { time: T0 + 3600 * i, open: 1.1, high: 1.1, low: 1.1, close: 1.1, volume: null };
+function makeBar(i: number, price = 1.1): Candle {
+  return { time: T0 + 3600 * i, open: price, high: price, low: price, close: price, volume: null };
 }
 
-function runAtBoundary(marginModel: 'none' | 'simple', initialCapital: number) {
+function runAtBoundary(
+  marginModel: 'none' | 'simple',
+  initialCapital: number,
+  price = 1.1,
+  qty = 100 * (marginModel === 'none' ? 1 : 2),
+) {
   const leverage = marginModel === 'none' ? 1 : 2;
   const engine = new SimEngine({
     ...DEFAULT_STRATEGY_CONFIG,
@@ -25,8 +30,8 @@ function runAtBoundary(marginModel: 'none' | 'simple', initialCapital: number) {
   });
   engine.setExecutionMode('backtest');
   for (let i = 0; i < 3; i++) {
-    engine.beginBar(makeBar(i), i);
-    if (i === 0) engine.order('A', 'buy', 100 * leverage, 'fixed');
+    engine.beginBar(makeBar(i, price), i);
+    if (i === 0) engine.order('A', 'buy', qty, 'fixed');
   }
   return engine.finalize();
 }
@@ -57,10 +62,26 @@ describe('affordability at the exact balance (issue #80)', () => {
     expect(result.finalEquity).toBeCloseTo(110, 10);
   });
 
-  it('a shortfall larger than float noise is still rejected', () => {
-    const result = runAtBoundary('none', 109.999999);
+  it('a shortfall beyond the money tolerance is still rejected', () => {
+    // 109.9999 is ~1e-4 short of the 110 cost — above the 1e-5 tolerance, so it
+    // must reject. (Shortfalls below 1e-5 are accepted by design: sub-cent dust.)
+    const result = runAtBoundary('none', 109.9999);
     expect(result.closedTrades).toHaveLength(0);
     expect(result.activity.rejected.total).toBe(1);
     expect(result.activity.rejected.topReason).toBe('insufficient cash');
+  });
+
+  it('exact fit at large notional still fills (float dust grows with size)', () => {
+    // 1000000.04 * 137 === 137000005.48000002 in binary floats, so an exactly
+    // funded cash balance of 137000005.48 must still cover it. A 1e-9 tolerance
+    // wrongly rejects this; 1e-5 absorbs the ~3e-8 dust. One cent short rejects.
+    const price = 1000000.04, qty = 137, capital = 137000005.48;
+    const exact = runAtBoundary('none', capital, price, qty);
+    expect(exact.activity.rejected.total).toBe(0);
+    expect(exact.closedTrades).toHaveLength(1);
+
+    const short = runAtBoundary('none', capital - 0.01, price, qty);
+    expect(short.closedTrades).toHaveLength(0);
+    expect(short.activity.rejected.total).toBe(1);
   });
 });

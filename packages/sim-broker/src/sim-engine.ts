@@ -20,12 +20,16 @@ import type { TradingEngineSnapshot, RiskStateSnapshot } from './state-snapshot.
 import type { RunLogger } from '@quantscript/journal';
 
 /**
- * Absolute money tolerance for the affordability guards (issue #80).
- * IEEE-754 rounding makes 1.10 * 100 === 110.00000000000001, which used to
- * reject an order that an exactly-110 balance fully covers. 1e-9 is far below
- * one cent and matches the epsilon convention in canonical/resolve-size.ts.
+ * Comparison tolerance for MONEY values only — cash, equity, margin, commission
+ * and P&L — never price/bid/ask triggers (issue #80). IEEE-754 rounding makes
+ * 1.10 * 100 === 110.00000000000001, which used to reject an order an exactly-110
+ * balance fully covers. 1e-5 (5 decimal places) sits in the gap between float
+ * dust (~1e-8 even at $100M+ notionals) and one cent (0.01): it absorbs rounding
+ * noise at any realistic account size yet can never accept a genuinely
+ * unaffordable order. Applied at comparison boundaries only; stored balances are
+ * not rounded, so accumulated P&L and CLI/.mjs parity are unchanged.
  */
-const MONEY_EPSILON = 1e-9;
+const MONEY_DIGITS_TOLERANCE = 1e-5;
 
 export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   config: StrategyConfig;
@@ -1284,7 +1288,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   /** Cash-only accounts must cover the full notional + fee on buys; MT5 rejects with retcode 10019 (no money). */
   private cashCoversEntry(direction: Direction, price: number, qty: number, commission: number, symbol?: string): boolean {
     if (this.strategy.margin.model !== 'none') return true;
-    if (direction === 'buy') return price * qty + commission <= this.cash + MONEY_EPSILON;
+    if (direction === 'buy') return price * qty + commission <= this.cash + MONEY_DIGITS_TOLERANCE;
     // Spot accounts can only sell what they hold — no naked shorts.
     let held = 0;
     for (const t of this.openTrades) {
@@ -1314,7 +1318,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       usedMargin += this.strategy.margin.calculateMargin(t, bar.close, leverage);
     }
     const required = this.strategy.margin.calculateMargin({ qty } as Trade, fillPrice, leverage);
-    return usedMargin + required <= this.getAccountEquity(bar) + MONEY_EPSILON;
+    return usedMargin + required <= this.getAccountEquity(bar) + MONEY_DIGITS_TOLERANCE;
   }
 
   private rejectForInsufficientMargin(order: Order, price: number, qty: number, bar: Candle, barIndex: number): void {
@@ -1342,9 +1346,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     const cost = price * qty;
     if (direction === 'buy') {
       this.cash -= cost + commission;
-      // A fill accepted at the MONEY_EPSILON boundary can leave a tiny negative
+      // A fill accepted at the MONEY_DIGITS_TOLERANCE boundary can leave a tiny negative
       // residue (110 - 110.00000000000001); the balance is actually zero.
-      if (this.cash < 0 && this.cash > -MONEY_EPSILON) this.cash = 0;
+      if (this.cash < 0 && this.cash > -MONEY_DIGITS_TOLERANCE) this.cash = 0;
     } else {
       this.cash += cost - commission;
     }
