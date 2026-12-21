@@ -741,6 +741,11 @@ export class SimBroker implements CanonicalBroker {
     const newEvents = this.engine.getEventsSince(this.fillsEventCursor);
     for (const e of newEvents) {
       if (e.kind !== 'entry_filled' && e.kind !== 'exit_filled') continue;
+      // entry_filled reports the open side; exit_filled reports the position's
+      // direction, but a closing fill executes on the opposite side.
+      const side = e.kind === 'exit_filled'
+        ? (e.direction === 'buy' ? 'sell' : 'buy')
+        : e.direction;
       this.fillsCache.push({
         // Deterministic ID — the EventDispatcher diffs fills by this key, so
         // each fill is announced exactly once as the engine event log grows.
@@ -750,7 +755,7 @@ export class SimBroker implements CanonicalBroker {
         brokerOrderId: null,
         positionId: null,
         symbol: this.defaultSymbol,
-        side: e.direction,
+        side,
         qty: e.qty,
         price: e.price,
         fee: 0, // Commission tracked at trade level in engine
