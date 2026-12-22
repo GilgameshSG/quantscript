@@ -386,6 +386,17 @@ export class SimBroker implements CanonicalBroker {
       return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
     }
 
+    // SimBroker is single-symbol: every fill is priced from the one candle feed
+    // bound to defaultSymbol. An order for a different symbol used to fill
+    // silently at that feed's price with the other symbol's contract specs
+    // (e.g. --symbol BTCUSD + XAUUSD order → 100x XAU notional at BTC prices).
+    // Reject it up front instead of returning a fabricated backtest.
+    if (this.defaultSymbol && symbol !== this.defaultSymbol) {
+      const msg = `Cannot trade ${symbol}: SimBroker is single-symbol and simulating ${this.defaultSymbol}`;
+      this.engine.recordRejectedOrder(msg);
+      return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
+    }
+
     // Resolve structured size (units/lots/cash/equity_percent) → qty.
     if (req.size) {
       const defaults = getSymbolDefaults(symbol);
