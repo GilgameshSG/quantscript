@@ -12,9 +12,9 @@
 // may be named anything ((candle), (c), ...): the generated loop binds the bar
 // to `candle` and aliases the handler's own parameter name to it per iteration.
 // Everything else —
-// ta.*, trade.*, chart.*, strategy.setStatus(), const/let, functions,
-// console.log — passes through as-is and is served by a stub the generated file
-// defines. The onCandle handler is located on a comment/string-masked copy of
+// ta.*, trade.*, chart.*, strategy.setStatus(), Math.*, const/let, functions,
+// console.log — passes through as-is and is served by a stub the generated
+// file defines (Math.* by a shim that reproduces the interpreter's builtins). The onCandle handler is located on a comment/string-masked copy of
 // the source and its body is brace-matched, so neither can shift the extraction.
 //
 // mode(), broker() and candles() must each be called with a SINGLE OBJECT LITERAL.
@@ -1524,9 +1524,9 @@ function generateMjs(parsed, runsDir) {
 
   // 4b. Runtime services the .qs can reach from anywhere, so they must exist
   // before the top-level statements below run: in .qs those statements execute
-  // after builtins are registered, and ta.* / chart.* are builtins. Both are
-  // dependency-free, unlike `logger`/`SYMBOL`/`TIMEFRAME`, which cannot move up
-  // here because they read what the declarations below record.
+  // after builtins are registered, and ta.* / chart.* / Math.* are builtins.
+  // All three are dependency-free, unlike `logger`/`SYMBOL`/`TIMEFRAME`, which
+  // cannot move up here because they read what the declarations below record.
   parts.push(`// ── Streaming TA (mirrors QuantScript interpreter's ta.* API) ─────────────────`);
   parts.push(taInstance);
   // Catch-all stub: any chart.* (and chart.label.*) name exists, takes any
@@ -1534,6 +1534,8 @@ function generateMjs(parsed, runsDir) {
   // chart.fill handlers return qsNull(). This is why chart.* needs no textual
   // strip, which only ever worked on single-line calls.
   parts.push(`const chart = new Proxy({}, { get: () => () => null });  // no-op chart stub for .mjs port`);
+  parts.push(``);
+  parts.push(MATH_SHIM_TEMPLATE);
   parts.push(``);
 
   // 5. Declaration shims + top-level statements (pass-through from .qs)
@@ -2034,6 +2036,127 @@ const FILL_BAR_SECONDS = FILL_TIMEFRAME ? parseTimeframeToSeconds(FILL_TIMEFRAME
 if (FILL_TIMEFRAME && (FILL_BAR_SECONDS >= MAIN_BAR_SECONDS || MAIN_BAR_SECONDS % FILL_BAR_SECONDS !== 0)) {
   throw new Error('broker fill_timeframe "' + FILL_TIMEFRAME + '" must be finer than and evenly divide the primary timeframe "' + TIMEFRAME + '"');
 }`;
+
+const MATH_SHIM_TEMPLATE = `// ── Math shim (mirrors QuantScript's Math.* builtins) ───────────────────────
+// .qs code evaluates Math.* against the interpreter's builtins (packages/lang/
+// src/builtins/math.ts), not against native JavaScript Math: round() takes a
+// precision, log() takes a base, sqrt/log/log10/log2 return null off-domain,
+// NaN/Infinity become null, and avg/sum/todegrees/toradians are QS-only. The
+// shim shadows global Math at module scope and inherits the untouched native
+// methods through its prototype.
+const Math = (() => {
+  const __native = globalThis.Math;
+  const __m = Object.create(__native);
+  const __toNum = (v) => {
+    if (typeof v === 'number') return v;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (v === null) return 0;
+    return NaN;
+  };
+  // Native passthroughs: null-propagate and turn non-finite results into null.
+  const __pass = (fn, args) => {
+    const nativeArgs = [];
+    for (const a of args) {
+      if (a === null || a === undefined) return null;
+      const t = typeof a;
+      if (t !== 'number' && t !== 'string' && t !== 'boolean') return null;
+      nativeArgs.push(a);
+    }
+    const r = fn.apply(null, nativeArgs);
+    if (r === null || r === undefined) return null;
+    if (typeof r === 'number') return Number.isFinite(r) ? r : null;
+    return typeof r === 'string' || typeof r === 'boolean' ? r : null;
+  };
+  for (const name of [
+    'abs', 'ceil', 'floor', 'sign',
+    'sin', 'cos', 'tan', 'asin', 'acos', 'atan',
+    'exp', 'trunc', 'cbrt',
+    'pow', 'atan2', 'min', 'max', 'hypot', 'random',
+  ]) {
+    __m[name] = (...args) => __pass(__native[name], args);
+  }
+  __m.sqrt = (x) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    return v >= 0 ? __native.sqrt(v) : null;
+  };
+  __m.log = (x, base) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    if (v <= 0) return null;
+    if (base !== undefined && base !== null) {
+      return __native.log(v) / __native.log(__toNum(base));
+    }
+    return __native.log(v);
+  };
+  __m.log10 = (x) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    return v > 0 ? __native.log10(v) : null;
+  };
+  __m.log2 = (x) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    return v > 0 ? __native.log2(v) : null;
+  };
+  __m.round = (x, precision) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    const p = precision !== undefined ? __toNum(precision) : 0;
+    const factor = __native.pow(10, p);
+    return __native.round(v * factor) / factor;
+  };
+  __m.avg = (...args) => {
+    let sum = 0;
+    let count = 0;
+    for (const a of args) {
+      if (a !== null && a !== undefined) { sum += __toNum(a); count++; }
+    }
+    return count > 0 ? sum / count : null;
+  };
+  const __sumSlots = new Map();
+  const __sumBufs = new Map();
+  let __sumSerial = 0;
+  const __sumSlot = (caller) => {
+    const holder = {};
+    if (typeof Error.captureStackTrace === 'function') Error.captureStackTrace(holder, caller);
+    else holder.stack = new Error().stack;
+    const frame = String(holder.stack || '').split('\\n')[1] || 'unknown';
+    let slot = __sumSlots.get(frame);
+    if (slot === undefined) { slot = 's' + (__sumSerial++); __sumSlots.set(frame, slot); }
+    return slot;
+  };
+  const __sum = function (source, length) {
+    const len = length ? __toNum(length) : 0;
+    if (len <= 0) return source ?? null;
+    const series = source && source.series;
+    if (series) {
+      let sum = 0;
+      for (let i = 0; i < len; i++) {
+        const v = series.get(i);
+        if (v !== null && v !== undefined) sum += __toNum(v);
+      }
+      return sum;
+    }
+    // The port only has the current scalar per bar; a series source becomes a
+    // rolling window keyed by call site (stack-frame slot, like streaming TA).
+    const key = __sumSlot(__sum) + ':' + len;
+    let buf = __sumBufs.get(key);
+    if (!buf) { buf = []; __sumBufs.set(key, buf); }
+    buf.push(source);
+    if (buf.length > len) buf.shift();
+    let sum = 0;
+    for (const v of buf) {
+      if (v !== null && v !== undefined) sum += __toNum(v);
+    }
+    return sum;
+  };
+  __m.sum = __sum;
+  __m.todegrees = (x) => (x === null || x === undefined ? null : __toNum(x) * (180 / __native.PI));
+  __m.toradians = (x) => (x === null || x === undefined ? null : __toNum(x) * (__native.PI / 180));
+  Object.defineProperty(__m, 'PHI', { value: 1.618033988749895, enumerable: true });
+  return __m;
+})();`;
 
 const HELPERS_TEMPLATE = `// ── Helpers ─────────────────────────────────────────────────────────────────
 function monthToUnix(ym) {
