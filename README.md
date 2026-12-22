@@ -71,6 +71,28 @@ candles({ adapter: "parquet", symbol: "XAUUSD", resolution: "15m" });
 
 and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIMEFRAME}_{YYYY-MM}.parquet` (or `.csv`). See `mybacktests/qs/example-1-rsi-recovery.qs` for a minimal end-to-end strategy.
 
+## Labs (browser workbench)
+
+`apps/labs` is a Vite + React app for charting indicators and running one-shot
+backtests in the browser, built on the same `@quantscript/labs-ui` workbench as
+the hosted platform. It loads **your own local CSV/parquet files only** — there
+are no broker feeds in the open-source build.
+
+```bash
+npm install
+npm run build      # packages must be built first; the app consumes their dist/
+npm run dev:labs   # → http://localhost:5173
+```
+
+A bundled sample (`XAUUSD_1h_2025-01.parquet`) loads on first run. Use
+**Load file…** in the chart toolbar to pick your own OHLC file; name it
+`{SYMBOL}_{TIMEFRAME}[_YYYY-MM].csv|.parquet` (or embed `# symbol:` /
+`# timeframe:` comment headers in CSV) so the instrument metadata resolves.
+Edit the script and press **Run1**; strategy runs open a Backtest Summary.
+
+`npm run build --workspace=apps/labs` produces a static bundle in
+`apps/labs/dist/` (serve it with `npm run preview --workspace=apps/labs`).
+
 ## Example strategy
 
 ```javascript

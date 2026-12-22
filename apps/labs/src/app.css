@@ -1,0 +1,13 @@
+/* The shared workbench sizes itself for the platform's 56px navbar; the OSS
+   shell is the whole page. */
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  background: #0d1117;
+}
+
+body .qs-labs {
+  height: 100vh;
+}
