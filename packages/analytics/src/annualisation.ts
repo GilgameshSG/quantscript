@@ -64,3 +64,60 @@ export function formatAnnualised(
   if (formatted == null || formatted === empty || status === 'insufficient') return empty;
   return status === 'extrapolated' ? `${formatted}*` : formatted;
 }
+
+// ── Display helpers (shared by platform UI and labs-ui) ──────────────────────────
+
+/** Unknown or missing dates are treated as insufficient: no annualised figure is
+ *  shown until 30 covered calendar dates. */
+export function windowForDates(
+  startMs: number | null | undefined,
+  endMs: number | null | undefined,
+): AnnualisationWindow {
+  if (startMs == null || endMs == null || !Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return { calendarDays: 0, status: 'insufficient' };
+  }
+  return classifyAnnualisation(startMs, endMs);
+}
+
+export function windowForIsoDates(
+  start: string | null | undefined,
+  end: string | null | undefined,
+): AnnualisationWindow {
+  if (!start || !end) return { calendarDays: 0, status: 'insufficient' };
+  return windowForDates(new Date(start).getTime(), new Date(end).getTime());
+}
+
+/** Prefer the status recorded on a report, falling back to its covered dates for
+ *  older cached reports that predate the status fields. */
+export function windowForRisk(
+  risk: { annualisationStatus?: AnnualisationStatus; annualisationDays?: number } | null | undefined,
+  startMs: number | null | undefined,
+  endMs: number | null | undefined,
+): AnnualisationWindow {
+  const status = risk?.annualisationStatus;
+  const days = risk?.annualisationDays;
+  if (
+    (status === 'insufficient' || status === 'extrapolated' || status === 'full') &&
+    typeof days === 'number' &&
+    Number.isFinite(days)
+  ) {
+    return { calendarDays: days, status };
+  }
+  return windowForDates(startMs, endMs);
+}
+
+/** Format a number to fixed decimals, returning null when it is not a value. */
+export function fmtNumberOrNull(v: number | null | undefined, decimals = 2): string | null {
+  if (v == null || Number.isNaN(v)) return null;
+  if (!Number.isFinite(v)) return v > 0 ? '∞' : '-';
+  return v.toFixed(decimals);
+}
+
+/** Format an annualised ratio with the shared `*` / em-dash convention. */
+export function fmtAnnualisedNumber(
+  v: number | null | undefined,
+  window: AnnualisationWindow,
+  decimals = 2,
+): string {
+  return formatAnnualised(fmtNumberOrNull(v, decimals), window.status);
+}

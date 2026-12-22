@@ -74,6 +74,13 @@ export interface CsvCandlesFetchOptions {
   textContent?: string;
 
   /**
+   * Original filename, used only for metadata inference when `filePath` is
+   * absent (browser File API). Same `{SYMBOL}_{TIMEFRAME}[_YYYY-MM].csv`
+   * convention; comment metadata and explicit `metadata` still win.
+   */
+  filename?: string;
+
+  /**
    * Explicit instrument metadata. Highest priority in the resolution chain.
    * Any field not specified falls through to comment metadata → filename → defaults.
    */
@@ -368,7 +375,7 @@ export function splitCsvRow(row: string): string[] {
  */
 export function parseCsvText(
   text: string,
-  options: Pick<CsvCandlesFetchOptions, 'columnMap' | 'metadata' | 'log'> & { filePath?: string },
+  options: Pick<CsvCandlesFetchOptions, 'columnMap' | 'metadata' | 'log' | 'filename'> & { filePath?: string },
 ): CandleSeries {
   // Strip BOM
   const clean = text.replace(/^\uFEFF/, '');
@@ -401,9 +408,8 @@ export function parseCsvText(
   const cols = detectColumns(lines[headerIdx], options.columnMap);
 
   // 4. Resolve metadata
-  const filenameMeta = options.filePath
-    ? inferMetadataFromFilename(options.filePath)
-    : {};
+  const filenameSource = options.filePath ?? options.filename;
+  const filenameMeta = filenameSource ? inferMetadataFromFilename(filenameSource) : {};
   const meta = resolveMetadata(options.metadata, commentMeta, filenameMeta);
 
   // 5. Parse data rows
@@ -496,6 +502,7 @@ export async function fetchCandlesFromCsv(
       columnMap: opts.columnMap,
       metadata: opts.metadata,
       log: opts.log,
+      filename: opts.filename,
     });
     series.candles = filterCandleRange(series.candles, opts);
     return series;

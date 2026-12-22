@@ -1,0 +1,29 @@
+// ── @quantscript/labs-ui — public surface ──────────────────────────────────────
+// Shared browser labs workbench. Host shells inject candle sources (LabsDataSource)
+// and own editor source/title plus any cloud-save/auth dialogs. This package never
+// imports a broker adapter or any host-framework code.
+
+export { LabsWorkbench } from './labs-workbench';
+export type { LabsWorkbenchHandle, LabsWorkbenchProps } from './labs-workbench';
+
+export {
+  usePlayground,
+  LEVEL_RANK,
+  DEFAULT_CHART_SYMBOLS,
+  DEFAULT_CHART_TIMEFRAMES,
+  DEFAULT_VIEW_BARS,
+} from './use-playground';
+export type {
+  UsePlaygroundReturn,
+  LabsConfig,
+  ChartSelection,
+  ConsoleEntry,
+  InputOverrides,
+} from './use-playground';
+
+export type { LabsDataSource, CandleQuery } from './data-source';
+
+export { EditorPanel } from './editor-panel';
+export { ConsolePanel } from './console-panel';
+export { InputPanel } from './input-panel';
+export { BacktestSummaryDialog } from './backtest-summary-dialog';

@@ -1,0 +1,30 @@
+{
+  "name": "@quantscript/labs-ui",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./labs.css": "./src/labs.css"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
+    "@lezer/highlight": "^1.2.1",
+    "@quantscript/analytics": "^0.2.0",
+    "@quantscript/data": "^0.2.0",
+    "@quantscript/lang": "^0.2.0",
+    "@quantscript/sim-broker": "^0.2.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GilgameshSG/quantscript.git",
+    "directory": "packages/labs-ui"
+  }
+}

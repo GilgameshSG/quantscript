@@ -356,6 +356,48 @@ describe('fetchCandlesFromParquet (single file)', () => {
   });
 });
 
+describe('fetchCandlesFromParquet (filename inference, browser path)', () => {
+  it('infers symbol and timeframe from filename when given arrayBuffer', async () => {
+    const series = await fetchCandlesFromParquet({
+      arrayBuffer: createTestParquet(),
+      filename: 'XAUUSD_1h_2025-01.parquet',
+    });
+    expect(series.instrument.symbol).toBe('XAUUSD');
+    expect(series.timeframe).toBe('1h');
+  });
+
+  it('footer metadata wins over filename', async () => {
+    const series = await fetchCandlesFromParquet({
+      arrayBuffer: createTestParquet({
+        kvMetadata: [
+          { key: 'symbol', value: 'BTCUSD' },
+          { key: 'timeframe', value: '15m' },
+        ],
+      }),
+      filename: 'XAUUSD_1h.parquet',
+    });
+    expect(series.instrument.symbol).toBe('BTCUSD');
+    expect(series.timeframe).toBe('15m');
+  });
+
+  it('explicit metadata wins over filename', async () => {
+    const series = await fetchCandlesFromParquet({
+      arrayBuffer: createTestParquet(),
+      filename: 'XAUUSD_1h.parquet',
+      metadata: { symbol: 'EURUSD', timeframe: '5m' },
+    });
+    expect(series.instrument.symbol).toBe('EURUSD');
+    expect(series.timeframe).toBe('5m');
+  });
+
+  it('still throws when a non-canonical filename resolves no timeframe', async () => {
+    await expect(fetchCandlesFromParquet({
+      arrayBuffer: createTestParquet(),
+      filename: 'my-candles.parquet',
+    })).rejects.toThrow(ParquetAdapterError);
+  });
+});
+
 describe('fetchCandlesFromParquet (directory chunks)', () => {
   const tmpDir = path.join(os.tmpdir(), 'qs-parquet-dir-test');
 

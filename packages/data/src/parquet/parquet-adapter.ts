@@ -84,6 +84,13 @@ export interface ParquetCandlesFetchOptions {
   arrayBuffer?: ArrayBuffer;
 
   /**
+   * Original filename, used only for metadata inference when `filePath` is
+   * absent (browser File API). Same `{SYMBOL}_{TIMEFRAME}[_YYYY-MM].parquet`
+   * convention; footer metadata and explicit `metadata` still win.
+   */
+  filename?: string;
+
+  /**
    * Explicit instrument metadata. Highest priority in the resolution chain.
    * Any field not specified falls through to Parquet metadata → filename → defaults.
    */
@@ -569,8 +576,9 @@ async function fetchFromParquetSource(
 
   // Resolve metadata
   const footerMeta = parseParquetKeyValueMetadata(kvMetadata);
-  const filenameMeta = source.filePath
-    ? inferMetadataFromParquetFilename(source.filePath)
+  const filenameSource = source.filePath ?? options.filename;
+  const filenameMeta = filenameSource
+    ? inferMetadataFromParquetFilename(filenameSource)
     : {};
   const meta = resolveParquetMetadata(options.metadata, footerMeta, filenameMeta);
 

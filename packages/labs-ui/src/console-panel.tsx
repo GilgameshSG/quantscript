@@ -1,0 +1,273 @@
+"use client";
+
+import { useRef, useEffect, useCallback, useState } from 'react';
+import type { ConsoleEntry } from './use-playground';
+import { LEVEL_RANK } from './use-playground';
+import type { JournalOutput } from '@quantscript/lang';
+
+interface ConsolePanelProps {
+  linesRef: React.MutableRefObject<ConsoleEntry[]>;
+  level: string;
+  onLevelChange: (level: string) => void;
+  onClear: () => void;
+  getJournal: () => JournalOutput | null;
+  hasSummary: boolean;
+  onShowSummary: () => void;
+}
+
+export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJournal, hasSummary, onShowSummary }: ConsolePanelProps) {
+  const outputRef = useRef<HTMLDivElement>(null);
+  const lastRenderedRef = useRef(0);
+  const jsonlPopupRef = useRef<Window | null>(null);
+
+  // Imperatively append new lines as they arrive
+  const renderNewLines = useCallback(() => {
+    const output = outputRef.current;
+    if (!output) return;
+
+    const lines = linesRef.current;
+
+    // Detect clear: if the lines array shrank, the host cleared it (e.g. on re-run).
+    // Reset DOM and tracking index to stay in sync.
+    if (lines.length < lastRenderedRef.current) {
+      output.innerHTML = '';
+      lastRenderedRef.current = 0;
+    }
+
+    const startIndex = lastRenderedRef.current;
+
+    for (let i = startIndex; i < lines.length; i++) {
+      const entry = lines[i];
+      const div = document.createElement('div');
+      div.className = `qs-log-line qs-log-${entry.level}`;
+      div.dataset.rank = String(entry.rank);
+      div.dataset.level = entry.level;
+      div.textContent = entry.line;
+      output.appendChild(div);
+    }
+
+    lastRenderedRef.current = lines.length;
+
+    // Only auto-scroll if user is already near the bottom (within 40px)
+    const isNearBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 40;
+    if (isNearBottom) {
+      output.scrollTop = output.scrollHeight;
+    }
+  }, [linesRef]);
+
+  // Poll for new lines (avoids re-renders per log line)
+  useEffect(() => {
+    const interval = setInterval(renderNewLines, 100);
+    return () => clearInterval(interval);
+  }, [renderNewLines]);
+
+  // Apply level filter
+  useEffect(() => {
+    const output = outputRef.current;
+    if (!output) return;
+
+    const minRank = LEVEL_RANK[level] ?? 1;
+    const lineEls = output.querySelectorAll<HTMLDivElement>('.qs-log-line');
+    for (const el of lineEls) {
+      const rank = parseInt(el.dataset.rank ?? '1', 10);
+      el.style.display = rank >= minRank ? '' : 'none';
+    }
+  }, [level]);
+
+  // Clear console
+  const handleClear = useCallback(() => {
+    const output = outputRef.current;
+    if (output) {
+      output.innerHTML = '';
+    }
+    lastRenderedRef.current = 0;
+    onClear();
+  }, [onClear]);
+
+  // Copy console contents to clipboard
+  const [copied, setCopied] = useState(false);
+  const handleCopy = useCallback(() => {
+    const text = linesRef.current.map((e) => e.line).join('\n');
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  }, [linesRef]);
+
+  // Show JSONL journal popup
+  const handleShowJsonl = useCallback(() => {
+    const journal = getJournal();
+    if (!journal || journal.lines.length === 0) {
+      // Append a message to the console
+      const output = outputRef.current;
+      if (output) {
+        const div = document.createElement('div');
+        div.className = 'qs-log-line qs-log-warn';
+        div.textContent = 'No journal data available. Run the script first.';
+        output.appendChild(div);
+        output.scrollTop = output.scrollHeight;
+      }
+      return;
+    }
+
+    // If popup already open, focus it and refresh content
+    if (jsonlPopupRef.current && !jsonlPopupRef.current.closed) {
+      jsonlPopupRef.current.focus();
+      writeJsonlContent(jsonlPopupRef.current, journal);
+      return;
+    }
+
+    const popup = window.open('', '_blank', 'width=900,height=700');
+    if (!popup) {
+      const output = outputRef.current;
+      if (output) {
+        const div = document.createElement('div');
+        div.className = 'qs-log-line qs-log-error';
+        div.textContent = 'Popup blocked. Please allow popups for this site.';
+        output.appendChild(div);
+        output.scrollTop = output.scrollHeight;
+      }
+      return;
+    }
+    jsonlPopupRef.current = popup;
+    writeJsonlContent(popup, journal);
+  }, [getJournal]);
+
+  return (
+    <div className="qs-console-pane">
+      <div className="qs-console-header">
+        <span className="qs-console-title">Console</span>
+        <div className="qs-console-actions">
+          <select
+            className="qs-console-filter"
+            value={level}
+            onChange={(e) => onLevelChange(e.target.value)}
+            title="Minimum log level"
+          >
+            <option value="debug">DEBUG</option>
+            <option value="info">INFO</option>
+            <option value="notice">NOTICE</option>
+            <option value="warn">WARN</option>
+            <option value="error">ERROR</option>
+          </select>
+          <button
+            className="qs-console-summary"
+            onClick={onShowSummary}
+            disabled={!hasSummary}
+            title={hasSummary ? 'Reopen the last backtest summary' : 'Run a strategy to see its backtest summary'}
+          >
+            Summary
+          </button>
+          <button className="qs-console-jsonl" onClick={handleShowJsonl} title="View structured run journal">
+            JSONL
+          </button>
+          <button className="qs-console-clear" onClick={handleCopy} title="Copy console contents to clipboard">
+            {copied ? 'Copied!' : 'Copy'}
+          </button>
+          <button className="qs-console-clear" onClick={handleClear} title="Clear console">
+            Clear
+          </button>
+        </div>
+      </div>
+      <div ref={outputRef} className="qs-console-output" />
+    </div>
+  );
+}
+
+// ── JSONL Popup Content Writer ──────────────────────────────────────────────
+
+function writeJsonlContent(win: Window, journal: JournalOutput): void {
+  const doc = win.document;
+  doc.open();
+  doc.write(`<!DOCTYPE html>
+<html><head><title>Run Journal</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #1e1e2e; color: #cdd6f4; font-family: 'Cascadia Code', 'Fira Code', monospace; font-size: 12px; padding: 16px; }
+  .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #45475a; }
+  .header h2 { font-size: 14px; color: #89b4fa; font-weight: 600; }
+  .meta { font-size: 11px; color: #6c7086; }
+  .actions { display: flex; gap: 6px; }
+  .actions button { background: #313244; border: 1px solid #45475a; color: #cdd6f4; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 11px; }
+  .actions button:hover { background: #45475a; }
+  .event { margin-bottom: 4px; padding: 6px 8px; border-radius: 4px; background: #181825; border-left: 3px solid #45475a; }
+  .event.INFO { border-left-color: #89b4fa; }
+  .event.NOTICE { border-left-color: #a6e3a1; }
+  .event.WARN { border-left-color: #f9e2af; }
+  .event.ERROR { border-left-color: #f38ba8; }
+  .event.DEBUG { border-left-color: #6c7086; }
+  .event-head { display: flex; gap: 8px; align-items: center; margin-bottom: 3px; }
+  .event-type { color: #cba6f7; font-weight: 600; }
+  .event-level { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #313244; color: #a6adc8; }
+  .event-time { color: #585b70; font-size: 10px; margin-left: auto; }
+  .event-data { color: #a6adc8; white-space: pre-wrap; word-break: break-all; font-size: 11px; padding-left: 8px; }
+  .count { color: #6c7086; font-size: 11px; margin-bottom: 10px; }
+</style></head><body>
+<div class="header">
+  <div><h2>Run Journal</h2><div class="meta" id="runId">loading...</div></div>
+  <div class="actions">
+    <button onclick="copyAll()">Copy All</button>
+    <button onclick="downloadJsonl()">Download .jsonl</button>
+  </div>
+</div>
+<div class="count" id="count">loading...</div>
+<div id="events"></div>
+<script>
+let RAW = '';
+let RUN_ID = '';
+let EVENT_COUNT = 0;
+window.addEventListener('message', function(e) {
+  if (e.data && e.data.type === 'journal-data') {
+    RAW = e.data.lines;
+    RUN_ID = e.data.runId;
+    EVENT_COUNT = e.data.eventCount;
+    document.getElementById('runId').textContent = RUN_ID;
+    document.getElementById('count').textContent = EVENT_COUNT + ' events';
+    document.title = 'Run Journal — ' + RUN_ID;
+    render();
+  }
+});
+function render() {
+  if (!RAW) return;
+  const lines = RAW.split('\\n').filter(l => l.trim());
+  const el = document.getElementById('events');
+  el.innerHTML = lines.map(line => {
+    try {
+      const e = JSON.parse(line);
+      const data = e.data ? JSON.stringify(e.data, null, 2) : '';
+      return '<div class="event ' + (e.level||'') + '">' +
+        '<div class="event-head">' +
+        '<span class="event-type">' + (e.type||'') + '</span>' +
+        '<span class="event-level">' + (e.level||'') + '</span>' +
+        '<span class="event-time">' + (e.ts ? new Date(e.ts).toISOString().slice(11,23) : '') + '</span>' +
+        '</div>' +
+        (data ? '<div class="event-data">' + escapeHtml(data) + '</div>' : '') +
+        '</div>';
+    } catch { return '<div class="event"><div class="event-data">' + escapeHtml(line) + '</div></div>'; }
+  }).join('');
+}
+function escapeHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function copyAll() { if (RAW) navigator.clipboard.writeText(RAW).catch(() => {}); }
+function downloadJsonl() {
+  if (!RAW) return;
+  const blob = new Blob([RAW + '\\n'], { type: 'application/x-jsonl' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'journal.jsonl';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+</script></body></html>`);
+  doc.close();
+
+  // Send journal data via postMessage (avoids HTML injection issues).
+  // Small delay ensures the popup's script has registered its listener.
+  setTimeout(() => {
+    win.postMessage({
+      type: 'journal-data',
+      lines: journal.lines.join('\n'),
+      runId: journal.runId,
+      eventCount: journal.eventCount,
+    }, '*');
+  }, 100);
+}
