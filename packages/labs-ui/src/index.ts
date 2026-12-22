@@ -12,6 +12,7 @@ export {
   DEFAULT_CHART_SYMBOLS,
   DEFAULT_CHART_TIMEFRAMES,
   DEFAULT_VIEW_BARS,
+  VIEW_BARS_OPTIONS,
 } from './use-playground';
 export type {
   UsePlaygroundReturn,
@@ -22,6 +23,9 @@ export type {
 } from './use-playground';
 
 export type { LabsDataSource, CandleQuery } from './data-source';
+
+export { loadLabsSession, saveLabsSession, clearLabsSession } from './session';
+export type { LabsSession } from './session';
 
 export { EditorPanel } from './editor-panel';
 export { ConsolePanel } from './console-panel';

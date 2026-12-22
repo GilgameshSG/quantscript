@@ -33,7 +33,7 @@ import {
 import { buildLabsReport, type LabsReportModel } from '@quantscript/sim-broker';
 import { ANNUALISATION_FOOTNOTE, formatAnnualised } from '@quantscript/analytics/annualisation';
 import { ChartPanel } from './chart-panel';
-import type { FrameModel, JournalOutput, InputDefinition } from '@quantscript/lang';
+import type { FrameModel, JournalOutput, InputDefinition, Candle } from '@quantscript/lang';
 import { qsNumber, qsBool, qsString } from '@quantscript/lang';
 import type { LabsDataSource } from './data-source';
 
@@ -232,6 +232,10 @@ export const DEFAULT_CHART_TIMEFRAMES = ['5m', '15m', '30m', '1h', '4h', '1d'] a
 /** Bars to draw when the script's candles() declares no data window. */
 export const DEFAULT_VIEW_BARS = 500;
 
+/** Bar-count choices offered by the toolbar's Bars selector. 5000 is the
+ *  adapters' single-page cap; 10000 is the backfill pager's default budget. */
+export const VIEW_BARS_OPTIONS = [250, 500, 1000, 2500, 5000, 10000] as const;
+
 export interface ChartSelection {
   symbol: string;
   timeframe: string;
@@ -275,8 +279,8 @@ export interface UsePlaygroundReturn {
   chartSelection: ChartSelection;
   /** Metadata of the last loaded file series (file sources only; null otherwise). */
   fileSeriesMeta: { symbol: string; timeframe: string } | null;
-  /** Load a user-picked file through the active 'file' source into the chart. */
-  loadFileToChart: (file: File) => Promise<void>;
+  /** Load a user-picked file (or several, merged by the source) into the chart. */
+  loadFileToChart: (file: File | File[]) => Promise<void>;
   /** True while the chart's candle reload is in flight. */
   chartLoading: boolean;
   /** Number of candle bars currently loaded into the chart. */
@@ -287,8 +291,10 @@ export interface UsePlaygroundReturn {
   setChartTimeframe: (timeframe: string) => Promise<void>;
   /** Change the candle datasource and reload the chart. */
   setChartDatasource: (datasource: string) => Promise<void>;
-  /** Refetch candles for the current selection. */
-  reloadChart: () => Promise<void>;
+  /** Refetch candles for the current selection, optionally overriding it and the bar count. */
+  reloadChart: (opts?: { selection?: Partial<ChartSelection>; bars?: number }) => Promise<void>;
+  /** Prime input overrides into the registry without executing (session restore). */
+  primeInputOverrides: (overrides: InputOverrides) => void;
 }
 
 // ── usePlayground Hook ────────────────────────────────────────────────
@@ -335,6 +341,24 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // stops touching the interpreter once the page has unmounted.
   const interpreterRef = useRef<QuantScriptInterpreter | null>(null);
 
+  // The ChartPanel built in the mount effect. The history-loading wiring effect
+  // reaches it through this ref; it is nulled in the mount effect's cleanup.
+  const chartPanelRef = useRef<ChartPanel | null>(null);
+
+  // Ref mirror of chartLoading so async callbacks (history paging) can bail
+  // while a series replacement is in flight without stale state reads.
+  const chartLoadingRef = useRef(false);
+
+  // Set during history-page re-executions: the run still refreshes the cached
+  // summary, but the report console lines and the auto-popup are suppressed so
+  // panning left doesn't spam the console or steal focus.
+  const suppressSummaryRef = useRef(false);
+
+  // Selection key (`symbol|timeframe|datasource`) whose history fetch returned
+  // nothing — the start of available data. Stops repeated fetch attempts (and
+  // console messages) while the user keeps panning at the data start.
+  const historyExhaustedKeyRef = useRef<string | null>(null);
+
   // Append a line to console
   const appendLog = useCallback((line: string, level: string) => {
     const rank = LEVEL_RANK[level] ?? 1;
@@ -345,11 +369,16 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   useEffect(() => {
     const interpreter = createLabsInterpreter(appendLog);
     interpreterRef.current = interpreter;
+    // A fresh interpreter has no load in flight; a stale flag from a torn-down
+    // mount's fetch must not wedge history paging off.
+    chartLoadingRef.current = false;
+    historyExhaustedKeyRef.current = null;
     const frameModel = interpreter.getFrameModel();
 
     const chartPanel = chartContainerRef.current
       ? new ChartPanel(chartContainerRef.current)
       : null;
+    chartPanelRef.current = chartPanel;
     chartPanel?.subscribeToModel(frameModel);
 
     // Subscribe to execution-end for status updates and backtest report, and to
@@ -361,12 +390,16 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       if (event === 'execution-end') {
         // Generate backtest report for strategy scripts
         if (model.state.scriptMetadata?.mode === 'strategy' && model.outputs.trading) {
-          const reportLines = generateReportLines(model);
-          for (const line of reportLines) {
-            appendLog(line, 'info');
+          if (!suppressSummaryRef.current) {
+            const reportLines = generateReportLines(model);
+            for (const line of reportLines) {
+              appendLog(line, 'info');
+            }
           }
 
           // Populate backtest summary popup from the shared report model.
+          // Always rebuilt so a reopened summary reflects the latest run; the
+          // auto-open is suppressed during history-page re-executions.
           const trading = model.outputs.trading;
           const candles = model.input.series?.candles ?? [];
           const inputs = Object.fromEntries(
@@ -374,7 +407,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
               .filter(inp => inp.defval != null)
               .map(inp => [inp.title ?? inp.id, inp.defval as number | boolean | string])
           );
-          setBacktestSummaryOpen(true);
+          if (!suppressSummaryRef.current) setBacktestSummaryOpen(true);
           setBacktestSummary(buildLabsReport(trading, candles, {
             symbol: model.input.series?.instrument.symbol ?? '',
             timeframe: model.input.series?.timeframe ?? '',
@@ -396,6 +429,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
     return () => {
       chartPanel?.destroy();
+      chartPanelRef.current = null;
       unsubscribeModel();
       interpreterRef.current = null;
     };
@@ -407,13 +441,20 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // and replaces the chart's series. The script's candles() is overridden, so
   // the window is always the fixed view-bars count ending now. Auto-execute is
   // off for labs, so this repaints candles without executing.
-  const reloadChart = useCallback(async () => {
+  const reloadChart = useCallback(async (opts?: { selection?: Partial<ChartSelection>; bars?: number }) => {
     const interpreter = interpreterRef.current;
     if (!interpreter) return;
 
+    if (opts?.selection) {
+      const next = { ...chartSelectionRef.current, ...opts.selection };
+      chartSelectionRef.current = next;
+      setChartSelection(next);
+      if (opts.selection.datasource !== undefined) setFileSeriesMeta(null);
+    }
+
     const { symbol, timeframe, datasource } = chartSelectionRef.current;
     const { dataSources, viewBars } = configRef.current;
-    const bars = viewBars ?? DEFAULT_VIEW_BARS;
+    const bars = opts?.bars ?? viewBars ?? DEFAULT_VIEW_BARS;
 
     const source = dataSources.find(d => d.id === datasource);
     if (!source) {
@@ -430,6 +471,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
     appendLog(`→ Chart: loading ${symbol} (${timeframe}) from ${source.label} — last ${bars} bars.`, 'info');
 
+    chartLoadingRef.current = true;
     setChartLoading(true);
     try {
       const result = await source.load({
@@ -450,20 +492,27 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       }
 
       await interpreter.loadCandles(result);
+      historyExhaustedKeyRef.current = null;
       appendLog(`✓ Chart: ${result.candles.length} bars of ${symbol} (${timeframe}) from ${source.label}.`, 'info');
     } catch (err) {
       appendLog(`✗ Chart reload failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
-      if (interpreterRef.current === interpreter) setChartLoading(false);
+      if (interpreterRef.current === interpreter) {
+        chartLoadingRef.current = false;
+        setChartLoading(false);
+      }
     }
   }, [appendLog]);
 
   // Load a user-picked file through the active 'file' source. The series' own
   // metadata becomes the toolbar selection so the header never lies about what
-  // is charted; Run1 then executes on exactly these bars.
-  const loadFileToChart = useCallback(async (file: File) => {
+  // is charted; Run1 then executes on exactly these bars. Several files at once
+  // go through the source's loadFiles, which parses and merges them host-side.
+  const loadFileToChart = useCallback(async (fileOrFiles: File | File[]) => {
     const interpreter = interpreterRef.current;
     if (!interpreter) return;
+    const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
+    if (files.length === 0) return;
 
     const { datasource } = chartSelectionRef.current;
     const source = configRef.current.dataSources.find(d => d.id === datasource);
@@ -472,21 +521,33 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       return;
     }
 
-    appendLog(`→ Chart: loading file ${file.name} via ${source.label}.`, 'info');
+    const label = files.length === 1 ? files[0].name : `${files.length} files`;
+    appendLog(`→ Chart: loading ${label} via ${source.label}.`, 'info');
+    chartLoadingRef.current = true;
     setChartLoading(true);
     try {
-      const result = await source.loadFile(file);
+      let result;
+      if (files.length > 1) {
+        if (!source.loadFiles) {
+          appendLog(`✗ File load: ${source.label} does not support loading multiple files at once.`, 'error');
+          return;
+        }
+        result = await source.loadFiles(files);
+      } else {
+        result = await source.loadFile(files[0]);
+      }
 
       // The interpreter may have been torn down while parsing (Strict Mode
       // remount, unmount); its replacement has its own load.
       if (interpreterRef.current !== interpreter) return;
 
       if (result.candles.length === 0) {
-        appendLog(`✗ Chart: ${file.name} contained no candles — chart left unchanged.`, 'error');
+        appendLog(`✗ Chart: ${label} contained no candles — chart left unchanged.`, 'error');
         return;
       }
 
       await interpreter.loadCandles(result);
+      historyExhaustedKeyRef.current = null;
       const next: ChartSelection = {
         symbol: result.instrument.symbol,
         timeframe: result.timeframe,
@@ -495,11 +556,14 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       chartSelectionRef.current = next;
       setChartSelection(next);
       setFileSeriesMeta({ symbol: next.symbol, timeframe: next.timeframe });
-      appendLog(`✓ Chart: ${result.candles.length} bars of ${next.symbol} (${next.timeframe}) from ${file.name}.`, 'info');
+      appendLog(`✓ Chart: ${result.candles.length} bars of ${next.symbol} (${next.timeframe}) from ${label}.`, 'info');
     } catch (err) {
       appendLog(`✗ File load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
-      if (interpreterRef.current === interpreter) setChartLoading(false);
+      if (interpreterRef.current === interpreter) {
+        chartLoadingRef.current = false;
+        setChartLoading(false);
+      }
     }
   }, [appendLog]);
 
@@ -509,6 +573,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     chartSelectionRef.current = next;
     setChartSelection(next);
     if (patch.datasource !== undefined) setFileSeriesMeta(null);
+    historyExhaustedKeyRef.current = null;
     await reloadChart();
   }, [reloadChart]);
 
@@ -644,6 +709,36 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     await executeLabsAst(code);
   }, [executeLabsAst]);
 
+  // Re-execute the cached sanitized AST over the chart's current bars with a
+  // light reset (candles preserved). Shared by the inputs panel and lazy
+  // history prepends — never the script's own declarations, so every re-run
+  // stays inside the labs rules.
+  const reexecuteCachedAst = useCallback(async (): Promise<void> => {
+    const interpreter = interpreterRef.current;
+    const labsAst = labsAstRef.current;
+    if (!interpreter || !labsAst) return;
+
+    const bars = interpreter.getFrameModel().input.series?.candles ?? [];
+    if (bars.length === 0) {
+      appendLog('✗ No candles loaded — nothing to re-run.', 'error');
+      setStatus('error');
+      return;
+    }
+
+    interpreter.resetForReExecution();
+
+    try {
+      await interpreter.executeWithDataFrame(labsAst, new DataFrame(bars), bars, 0);
+    } catch (err) {
+      appendLog(`✗ Execution failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      setStatus('error');
+      return;
+    }
+
+    // Re-collect input definitions
+    setInputDefinitions(interpreter.getInputRegistry().getDefinitions());
+  }, [appendLog]);
+
   // Apply input overrides and re-execute the last script using a light reset.
   // Preserves the chart's candle data and re-runs the sanitized AST from the last
   // Run1 — never the script's own declarations, so a parameter sweep stays inside
@@ -672,20 +767,85 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       registry.setOverride(id, primitiveToQS(val));
     }
 
-    // Light reset — preserves the loaded candle data
-    interpreter.resetForReExecution();
+    await reexecuteCachedAst();
+  }, [appendLog, reexecuteCachedAst]);
 
+  // ── Lazy History Loading ──────────────────────────────────────────────────
+  //
+  // The chart calls this when the user drag-pans left past the loaded window.
+  // Per the settled design (.qoder/plan-dynamic-history-loading.md) the callback
+  // returns null and the chart rebuilds through its FrameModel subscription:
+  // fetch one older page through the injected source, prepend it into the
+  // interpreter's series, and re-execute the cached AST so indicators and
+  // trades recompute over the extended window. chart.prependBars is NOT used —
+  // it would NaN-pad indicators instead of recomputing them.
+  const loadHistoryPage = useCallback(async (beforeTs: number, count: number): Promise<Candle[] | null> => {
+    const interpreter = interpreterRef.current;
+    if (!interpreter || chartLoadingRef.current) return null;
+
+    const { symbol, timeframe, datasource } = chartSelectionRef.current;
+    const selectionKey = `${symbol}|${timeframe}|${datasource}`;
+    if (historyExhaustedKeyRef.current === selectionKey) return null;
+
+    const source = configRef.current.dataSources.find(d => d.id === datasource);
+    if (!source || source.kind !== 'query') return null;
+
+    const bars = Math.max(100, Math.min(5000, Math.ceil(count)));
     try {
-      await interpreter.executeWithDataFrame(labsAst, new DataFrame(bars), bars, 0);
-    } catch (err) {
-      appendLog(`✗ Execution failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-      setStatus('error');
-      return;
-    }
+      const result = await source.load({ symbol, timeframe, bars, to: beforeTs - 1 });
 
-    // Re-collect input definitions
-    setInputDefinitions(interpreter.getInputRegistry().getDefinitions());
-  }, [appendLog]);
+      // Bail if the interpreter was replaced or the selection moved on while
+      // the fetch was in flight — the page belongs to a series no longer shown.
+      if (interpreterRef.current !== interpreter) return null;
+      const cur = chartSelectionRef.current;
+      if (cur.symbol !== symbol || cur.timeframe !== timeframe || cur.datasource !== datasource) return null;
+      if (chartLoadingRef.current) return null;
+
+      // Mandatory: frame-model prepend concatenates without filtering, and the
+      // source's page can overlap the loaded window at its newest edge.
+      const older = result.candles.filter(c => c.time < beforeTs);
+      if (older.length === 0) {
+        historyExhaustedKeyRef.current = selectionKey;
+        appendLog(`→ History: start of available data for ${symbol} (${timeframe}) on ${source.label}.`, 'info');
+        return null;
+      }
+
+      await interpreter.prependCandles(older);
+      appendLog(`← History: +${older.length} earlier bars of ${symbol} (${timeframe}).`, 'info');
+
+      if (labsAstRef.current) {
+        suppressSummaryRef.current = true;
+        try {
+          await reexecuteCachedAst();
+        } finally {
+          suppressSummaryRef.current = false;
+        }
+      }
+    } catch (err) {
+      appendLog(`✗ History load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+    // Null by design: the chart rebuilds from the FrameModel 'prepend' event.
+    return null;
+  }, [appendLog, reexecuteCachedAst]);
+
+  // Wire the chart's pan-left history seam to the loader. The setter takes a
+  // non-nullable function, so teardown installs a no-op rather than null.
+  useEffect(() => {
+    chartPanelRef.current?.setFetchHistoryCallback(loadHistoryPage);
+    return () => {
+      chartPanelRef.current?.setFetchHistoryCallback(async () => null);
+    };
+  }, [loadHistoryPage]);
+
+  // Prime input overrides into the registry without executing — used by
+  // session restore before the first Run1. Overrides survive interpreter resets.
+  const primeInputOverrides = useCallback((overrides: InputOverrides) => {
+    const registry = interpreterRef.current?.getInputRegistry();
+    if (!registry) return;
+    for (const [id, val] of Object.entries(overrides)) {
+      registry.setOverride(id, primitiveToQS(val));
+    }
+  }, []);
 
   // Get JSONL journal from interpreter
   const getJournal = useCallback((): JournalOutput | null => {
@@ -729,5 +889,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setChartTimeframe,
     setChartDatasource,
     reloadChart,
+    primeInputOverrides,
   };
 }

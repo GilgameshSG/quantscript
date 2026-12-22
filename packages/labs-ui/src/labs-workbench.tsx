@@ -1,14 +1,19 @@
 "use client";
 
-import { useRef, useEffect, useState, useCallback, useImperativeHandle, forwardRef, type ChangeEvent } from 'react';
+import { useRef, useEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef, type ChangeEvent } from 'react';
 import {
   usePlayground,
   LEVEL_RANK,
   DEFAULT_CHART_SYMBOLS,
   DEFAULT_CHART_TIMEFRAMES,
+  DEFAULT_VIEW_BARS,
+  VIEW_BARS_OPTIONS,
   type LabsConfig,
   type ConsoleEntry,
+  type ChartSelection,
+  type InputOverrides,
 } from './use-playground';
+import { loadLabsSession, saveLabsSession } from './session';
 import { useHorizontalSplitter, useVerticalSplitter } from './use-splitter';
 import { EditorPanel } from './editor-panel';
 import { ConsolePanel } from './console-panel';
@@ -30,7 +35,11 @@ export interface LabsWorkbenchProps {
   symbols?: readonly string[];
   timeframes?: readonly string[];
   defaultSelection?: LabsConfig['defaultSelection'];
+  /** Initial bar count for the chart window (toolbar Bars selector default). */
   viewBars?: number;
+  /** Opt-in localStorage persistence of code/title/selection/bars/inputs under
+   *  `qs-labs-session:<key>`. Hosts pass distinct keys so surfaces never share. */
+  persistKey?: string;
   /** Controlled editor source (the host owns it, e.g. to load ?scriptId=). */
   code: string;
   onCodeChange: (code: string) => void;
@@ -47,16 +56,40 @@ export interface LabsWorkbenchProps {
  * auth dialogs; everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud },
   ref,
 ) {
+  // Memoized so the prime/restore effect's deps stay stable across host
+  // re-renders (a re-run would re-restore the session over live edits).
+  const chartSymbols = useMemo(() => symbols ?? DEFAULT_CHART_SYMBOLS, [symbols]);
+  const chartTimeframes = useMemo(() => timeframes ?? DEFAULT_CHART_TIMEFRAMES, [timeframes]);
+  const barsOptions = useMemo(() => {
+    const initial = viewBars ?? DEFAULT_VIEW_BARS;
+    const options: number[] = [...VIEW_BARS_OPTIONS];
+    if (!(VIEW_BARS_OPTIONS as readonly number[]).includes(initial)) {
+      options.push(initial);
+      options.sort((a, b) => a - b);
+    }
+    return options;
+  }, [viewBars]);
+
+  const [bars, setBars] = useState<number>(viewBars ?? DEFAULT_VIEW_BARS);
+  const [inputOverrides, setInputOverrides] = useState<InputOverrides>({});
+  // Last bars value the chart was (re)loaded for. The restore effect sets it
+  // before setBars so the bars-change effect doesn't double-fetch; comparing
+  // against it also makes that effect Strict Mode-safe.
+  const prevBarsRef = useRef(bars);
+  // Persistence is gated on restore so the debounced save never writes
+  // defaults over a saved session before it has been read.
+  const restoreDoneRef = useRef(false);
+
   const {
     chartContainerRef, consoleLinesRef, run1, clearConsole, status, getJournal,
     inputDefinitions, applyInputOverrides, backtestSummary, backtestSummaryOpen,
     dismissBacktestSummary, showBacktestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, chartLoading, chartBarCount, setChartSymbol, setChartTimeframe,
-    setChartDatasource, reloadChart,
-  } = usePlayground({ dataSources, symbols, timeframes, defaultSelection, viewBars });
+    setChartDatasource, reloadChart, primeInputOverrides,
+  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars });
 
   const [logLevel, setLogLevel] = useState('debug');
   const [inputPanelOpen, setInputPanelOpen] = useState(false);
@@ -78,37 +111,102 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   } = useVerticalSplitter();
 
   // Open with the default instrument already drawn so the chart is not blank
-  // before the first Run1. The guard lives only for this mount: Strict Mode
-  // tears down the first mount (and its interpreter) and remounts, so a
-  // surviving guard would leave the new interpreter without its initial bars.
-  // File sources are primed by the shell (e.g. a bundled sample) via loadFile.
+  // before the first Run1 — and, when persistence is on, restore the saved
+  // session (code/title/selection/bars/inputs) first. The guard lives only for
+  // this mount: Strict Mode tears down the first mount (and its interpreter)
+  // and remounts, so a surviving guard would leave the new interpreter without
+  // its initial bars. File sources are primed by the shell (e.g. a bundled
+  // sample) via loadFile — file bytes can't rehydrate from a session.
   const chartPrimedRef = useRef(false);
   useEffect(() => {
     if (chartPrimedRef.current) return;
     chartPrimedRef.current = true;
-    const initialId = defaultSelection?.datasource ?? dataSources[0]?.id;
-    const initialSource = dataSources.find(d => d.id === initialId);
-    if (initialSource?.kind !== 'file') void reloadChart();
+
+    const session = persistKey ? loadLabsSession(persistKey) : null;
+
+    // Validate the saved selection against what this host actually offers:
+    // datasource must exist; symbol/timeframe only apply to query sources.
+    const savedSel = session?.selection;
+    const datasource = savedSel?.datasource && dataSources.some(d => d.id === savedSel.datasource)
+      ? savedSel.datasource
+      : defaultSelection?.datasource ?? dataSources[0]?.id;
+    const source = dataSources.find(d => d.id === datasource);
+    const isQuerySource = source != null && source.kind !== 'file';
+
+    const selection: Partial<ChartSelection> = { datasource };
+    if (isQuerySource) {
+      if (savedSel?.symbol && (chartSymbols as readonly string[]).includes(savedSel.symbol)) selection.symbol = savedSel.symbol;
+      if (savedSel?.timeframe && (chartTimeframes as readonly string[]).includes(savedSel.timeframe)) selection.timeframe = savedSel.timeframe;
+    }
+
+    const nextBars = session?.bars != null && barsOptions.includes(session.bars)
+      ? session.bars
+      : prevBarsRef.current;
+    prevBarsRef.current = nextBars;
+    setBars(nextBars);
+
+    if (session?.inputs) {
+      setInputOverrides(session.inputs);
+      primeInputOverrides(session.inputs);
+    }
+    // Controlled callbacks: the host owns code/title, so restoring through them
+    // updates both the host state and the editor. A platform ?scriptId= load
+    // lands after mount and deliberately wins over the session.
+    if (session?.code !== undefined) onCodeChange(session.code);
+    if (session?.title !== undefined) onTitleChange?.(session.title);
+
+    if (isQuerySource) void reloadChart({ selection, bars: nextBars });
+    restoreDoneRef.current = true;
     return () => {
       chartPrimedRef.current = false;
+      restoreDoneRef.current = false;
     };
-  }, [reloadChart, dataSources, defaultSelection]);
+  }, [reloadChart, dataSources, defaultSelection, persistKey, chartSymbols, chartTimeframes, barsOptions, onCodeChange, onTitleChange, primeInputOverrides]);
 
   const activeSource = dataSources.find(d => d.id === chartSelection.datasource);
   const isFileSource = activeSource?.kind === 'file';
 
+  // Bars selector change → reload the window. prevBarsRef was already advanced
+  // by the restore effect when the change came from a restore, so this skips
+  // that case (the restore already reloaded with the right count).
+  useEffect(() => {
+    if (prevBarsRef.current === bars) return;
+    prevBarsRef.current = bars;
+    if (!isFileSource) void reloadChart({ bars });
+  }, [bars, isFileSource, reloadChart]);
+
+  // Debounced session save. Gated on restore-done so defaults never overwrite
+  // a saved session before it was read.
+  useEffect(() => {
+    if (!persistKey || !restoreDoneRef.current) return;
+    const timer = setTimeout(() => {
+      saveLabsSession(persistKey, {
+        version: 1,
+        code,
+        title: initialTitle,
+        selection: chartSelection,
+        bars,
+        inputs: inputOverrides,
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [persistKey, code, initialTitle, chartSelection, bars, inputOverrides]);
+
   const handleFilePicked = useCallback((e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (file) void loadFileToChart(file);
+    if (files.length === 0) return;
+    void loadFileToChart(files.length === 1 ? files[0] : files);
   }, [loadFileToChart]);
 
   const handleEditorTitleChange = useCallback((title: string) => {
     onTitleChange?.(title);
   }, [onTitleChange]);
 
-  const chartSymbols = symbols ?? DEFAULT_CHART_SYMBOLS;
-  const chartTimeframes = timeframes ?? DEFAULT_CHART_TIMEFRAMES;
+  const handleInputsChange = useCallback((overrides: InputOverrides) => {
+    setInputOverrides(overrides);
+    void applyInputOverrides(overrides);
+  }, [applyInputOverrides]);
 
   return (
     <div className="qs-labs">
@@ -138,7 +236,9 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
                   className="qs-chart-select qs-chart-load-file"
                   disabled={chartLoading}
                   onClick={() => fileInputRef.current?.click()}
-                  title="Load a local CSV or parquet file of OHLC candles"
+                  title={activeSource?.loadFiles
+                    ? 'Load local CSV or parquet files of OHLC candles — pick several (e.g. monthly chunks) to merge them into one series'
+                    : 'Load a local CSV or parquet file of OHLC candles'}
                 >
                   Load file…
                 </button>
@@ -146,6 +246,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
                   ref={fileInputRef}
                   type="file"
                   accept={activeSource?.accept ?? '.csv,.parquet'}
+                  multiple={activeSource?.loadFiles != null}
                   style={{ display: 'none' }}
                   onChange={handleFilePicked}
                 />
@@ -176,6 +277,21 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
                   >
                     {chartTimeframes.map(t => (
                       <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="qs-chart-field">
+                  <span className="qs-chart-field-label">Bars</span>
+                  <select
+                    className="qs-chart-select"
+                    value={bars}
+                    disabled={chartLoading}
+                    onChange={e => setBars(Number(e.target.value))}
+                    title="Bars loaded into the chart window. Drag-pan left on the chart to load older history."
+                  >
+                    {barsOptions.map(b => (
+                      <option key={b} value={b}>{b}</option>
                     ))}
                   </select>
                 </label>
@@ -242,8 +358,9 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       {inputDefinitions.length > 0 && inputPanelOpen && (
         <InputPanel
           definitions={inputDefinitions}
-          onChange={applyInputOverrides}
+          onChange={handleInputsChange}
           onClose={() => setInputPanelOpen(false)}
+          initialValues={inputOverrides}
         />
       )}
       {inputDefinitions.length > 0 && !inputPanelOpen && (

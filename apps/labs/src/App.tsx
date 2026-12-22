@@ -1,9 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LabsWorkbench, type LabsWorkbenchHandle, type LabsDataSource } from '@quantscript/labs-ui';
-import { fetchCandlesFromCsv, fetchCandlesFromParquet } from '@quantscript/data';
+import { fetchCandlesFromCsv, fetchCandlesFromParquet, type Candle, type CandleSeries } from '@quantscript/data';
 import sampleUrl from './assets/XAUUSD_1h_2025-01.parquet?url';
 
 const SAMPLE_FILENAME = 'XAUUSD_1h_2025-01.parquet';
+
+async function parseCandleFile(file: File): Promise<CandleSeries> {
+  return file.name.toLowerCase().endsWith('.csv')
+    ? fetchCandlesFromCsv({ textContent: await file.text(), filename: file.name })
+    : fetchCandlesFromParquet({ arrayBuffer: await file.arrayBuffer(), filename: file.name });
+}
+
+/** Merge monthly chunks into one series, mirroring the CLI's directory loader:
+ *  sort by time, later files win boundary duplicates. All files must describe
+ *  the same symbol and timeframe. */
+function mergeCandleSeries(seriesList: CandleSeries[]): CandleSeries {
+  const template = seriesList[0];
+  for (const s of seriesList) {
+    if (s.instrument.symbol !== template.instrument.symbol || s.timeframe !== template.timeframe) {
+      throw new Error(
+        `all files must share one symbol and timeframe — found ${s.instrument.symbol} (${s.timeframe}) ` +
+        `alongside ${template.instrument.symbol} (${template.timeframe})`,
+      );
+    }
+  }
+  const byTime = new Map<number, Candle>();
+  for (const s of seriesList) {
+    for (const c of s.candles) byTime.set(c.time, c);
+  }
+  return {
+    instrument: template.instrument,
+    timeframe: template.timeframe,
+    source: template.source,
+    candles: [...byTime.values()].sort((a, b) => a.time - b.time),
+    fetchTime: Math.floor(Date.now() / 1000),
+  };
+}
 
 const DEFAULT_SCRIPT = `// EMA + RSI — a first indicator to run against the sample candles.
 // Load your own CSV/parquet with "Load file…", edit, and press Run1.
@@ -39,9 +71,15 @@ export default function App() {
     load: async () => {
       throw new Error('Use "Load file…" to pick a CSV/parquet file');
     },
-    loadFile: async file => file.name.toLowerCase().endsWith('.csv')
-      ? fetchCandlesFromCsv({ textContent: await file.text(), filename: file.name })
-      : fetchCandlesFromParquet({ arrayBuffer: await file.arrayBuffer(), filename: file.name }),
+    loadFile: parseCandleFile,
+    loadFiles: async files => {
+      // Filename order = chronological order for monthly chunks, so "later
+      // files win" at boundary overlaps is deterministic regardless of pick order.
+      const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name));
+      const seriesList: CandleSeries[] = [];
+      for (const file of sorted) seriesList.push(await parseCandleFile(file));
+      return mergeCandleSeries(seriesList);
+    },
   }], []);
 
   // Prime the chart with the bundled sample. Strict-safe: the cleanup cancels
@@ -79,6 +117,7 @@ export default function App() {
       onCodeChange={setCode}
       initialTitle={title}
       onTitleChange={setTitle}
+      persistKey="oss-labs"
     />
   );
 }

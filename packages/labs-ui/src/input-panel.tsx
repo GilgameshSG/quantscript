@@ -11,6 +11,9 @@ interface InputPanelProps {
   definitions: InputDefinition[];
   onChange: (overrides: InputOverrides) => void;
   onClose: () => void;
+  /** Values to seed over the definitions' defaults (e.g. restored session or
+   *  the workbench's live overrides, so close/reopen doesn't lose edits). */
+  initialValues?: InputOverrides;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -23,6 +26,19 @@ function defvalToPrimitive(defval: { kind: string; value?: unknown }): number | 
   return '';
 }
 
+/** Seed values from the definitions' defaults, overlaid with initial values
+ *  whose type matches the default (a stale session entry of the wrong type
+ *  falls back to the default rather than breaking the row renderer). */
+function seedValues(definitions: InputDefinition[], initialValues?: InputOverrides): Record<string, number | boolean | string> {
+  const initial: Record<string, number | boolean | string> = {};
+  for (const def of definitions) {
+    const defval = defvalToPrimitive(def.defval as { kind: string; value?: unknown });
+    const override = initialValues?.[def.id];
+    initial[def.id] = override !== undefined && typeof override === typeof defval ? override : defval;
+  }
+  return initial;
+}
+
 // ── InputPanel Component ─────────────────────────────────────────────────────
 
 const DEFAULT_WIDTH = 260;
@@ -30,15 +46,11 @@ const DEFAULT_HEIGHT = 300;
 const MIN_WIDTH = 200;
 const MIN_HEIGHT = 150;
 
-export function InputPanel({ definitions, onChange, onClose }: InputPanelProps) {
+export function InputPanel({ definitions, onChange, onClose, initialValues }: InputPanelProps) {
   // Track current values keyed by input id
-  const [values, setValues] = useState<Record<string, number | boolean | string>>(() => {
-    const initial: Record<string, number | boolean | string> = {};
-    for (const def of definitions) {
-      initial[def.id] = defvalToPrimitive(def.defval as { kind: string; value?: unknown });
-    }
-    return initial;
-  });
+  const [values, setValues] = useState<Record<string, number | boolean | string>>(() =>
+    seedValues(definitions, initialValues)
+  );
 
   // Popup position and size
   const [pos, setPos] = useState({ x: 16, y: 16 });
@@ -66,13 +78,9 @@ export function InputPanel({ definitions, onChange, onClose }: InputPanelProps) 
     const ids = definitions.map(d => d.id).join(',');
     if (ids !== prevIdsRef.current) {
       prevIdsRef.current = ids;
-      const fresh: Record<string, number | boolean | string> = {};
-      for (const def of definitions) {
-        fresh[def.id] = defvalToPrimitive(def.defval as { kind: string; value?: unknown });
-      }
-      setValues(fresh);
+      setValues(seedValues(definitions, initialValues));
     }
-  }, [definitions]);
+  }, [definitions, initialValues]);
 
   // Global mouse handlers for drag and resize
   useEffect(() => {

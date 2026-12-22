@@ -37,4 +37,11 @@ export interface LabsDataSource {
    * never calls load() for a 'file' source.
    */
   loadFile?: (file: File) => Promise<CandleSeries>;
+  /**
+   * 'file' sources: parse several user-picked Files (e.g. monthly chunks of one
+   * symbol/timeframe) and merge them into a single chronological series. When
+   * present, the toolbar's file picker allows multi-select. Merging — ordering,
+   * boundary dedupe, symbol/timeframe agreement — is the host's job.
+   */
+  loadFiles?: (files: File[]) => Promise<CandleSeries>;
 }
