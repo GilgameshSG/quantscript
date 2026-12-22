@@ -402,6 +402,24 @@ export class SimBroker implements CanonicalBroker {
         this.engine.recordRejectedOrder(resolution.error!);
         return { success: false, error: { code: 'VALIDATION_ERROR', message: resolution.error! } };
       }
+      if (resolution.clampedToMinLot) {
+        // Clamping up is intentional (the strategy wanted to trade), but it can
+        // multiply the position many times over (e.g. 0.0007 → 0.01 lots = 14x),
+        // so journal a warning and carry the requested/applied lots as data.
+        const { requestedLots, appliedLots } = resolution.clampedToMinLot;
+        const fmt = (n: number) => Number(n.toPrecision(6)).toString();
+        const mult = (appliedLots / requestedLots).toFixed(1);
+        this.engine.emitBrokerWarning(
+          `Order size ${fmt(requestedLots)} lots is below minLot ${fmt(appliedLots)} for ${symbol}; upsized to ${fmt(appliedLots)} lots (${mult}x the intended size)`,
+          {
+            code: 'SIZE_CLAMPED_TO_MIN_LOT',
+            symbol,
+            requestedLots,
+            appliedLots,
+            multiplier: appliedLots / requestedLots,
+          },
+        );
+      }
       req.size = undefined; // Clear so validation sees only qty
     }
 

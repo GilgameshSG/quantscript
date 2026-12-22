@@ -22,6 +22,18 @@ export interface SizeResolutionContext {
   equity: number;
 }
 
+/** Result of resolving a QSSizeSpec to a concrete qty. */
+export interface SizeResolutionResult {
+  resolved: boolean;
+  error?: string;
+  /**
+   * Set when the resolved size was below the broker's minLot and was clamped UP
+   * to it. Carries the lots the caller intended vs the lots that will trade so
+   * the broker can warn instead of silently upscaling the position.
+   */
+  clampedToMinLot?: { requestedLots: number; appliedLots: number };
+}
+
 /**
  * Resolve a QSSizeSpec to a concrete qty (base units) on the request.
  * Called before validation so downstream code always sees req.qty.
@@ -29,7 +41,7 @@ export interface SizeResolutionContext {
 export function resolveQSOrderSize(
   req: QSOrderRequest,
   ctx: SizeResolutionContext,
-): { resolved: boolean; error?: string } {
+): SizeResolutionResult {
   if (!req.size) return { resolved: true }; // qty already set, nothing to do
 
   const spec = req.size;
@@ -39,11 +51,18 @@ export function resolveQSOrderSize(
     return { resolved: false, error: 'size must have exactly one field: units, lots, cash, or equity_percent' };
   }
 
+  // Lots the caller asked for (before lotStep rounding / minLot clamping), so a
+  // sub-minimum request can be reported as an upsize instead of happening silently.
+  let requestedLots: number | null = null;
+  const lotsOf = (qty: number) => (ctx.contractSize > 0 ? qty / ctx.contractSize : null);
+
   if (spec.units != null) {
     req.qty = spec.units;
+    requestedLots = lotsOf(spec.units);
   } else if (spec.lots != null) {
     const contractSize = ctx.contractSize;
     const lotStep = ctx.lotStep;
+    requestedLots = spec.lots;
     // Round down to lotStep precision in LOT-space (lotStep is in lots, e.g. 0.01).
     // The +1e-9 epsilon (in step units) absorbs float noise so values exactly
     // on the grid don't truncate a step low (0.57 / 0.01 === 56.999999999999993).
@@ -57,11 +76,13 @@ export function resolveQSOrderSize(
     // cash = desired notional in quote currency. qty (base units) = cash / price.
     if (ctx.price <= 0) return { resolved: false, error: 'cannot resolve cash size — no price available' };
     req.qty = spec.cash / ctx.price;
+    requestedLots = lotsOf(req.qty);
   } else if (spec.equity_percent != null) {
     const equity = ctx.equity;
     if (equity <= 0) return { resolved: false, error: 'cannot resolve equity_percent — no account equity available' };
     if (ctx.price <= 0) return { resolved: false, error: 'cannot resolve equity_percent — no price available' };
     req.qty = (spec.equity_percent / 100) * equity / ctx.price;
+    requestedLots = lotsOf(req.qty);
   }
 
   // Round to broker lotStep precision (all sizing paths must produce step-aligned lots).
@@ -75,10 +96,15 @@ export function resolveQSOrderSize(
 
   // Enforce broker min/max lot constraints.
   // Below minLot: clamp UP to minLot (the strategy intended to trade; honour the
-  // intent at the smallest valid size rather than silently dropping the order).
+  // intent at the smallest valid size rather than silently dropping the order) —
+  // but report the upsize so the caller can warn.
+  let clampedToMinLot: { requestedLots: number; appliedLots: number } | undefined;
   if (req.qty != null && ctx.contractSize > 0) {
     let resolvedLots = req.qty / ctx.contractSize;
     if (resolvedLots < ctx.minLot) {
+      if (requestedLots != null && requestedLots > 0 && requestedLots < ctx.minLot) {
+        clampedToMinLot = { requestedLots, appliedLots: ctx.minLot };
+      }
       resolvedLots = ctx.minLot;
       req.qty = resolvedLots * ctx.contractSize;
     }
@@ -87,5 +113,5 @@ export function resolveQSOrderSize(
     }
   }
 
-  return { resolved: true };
+  return clampedToMinLot ? { resolved: true, clampedToMinLot } : { resolved: true };
 }
