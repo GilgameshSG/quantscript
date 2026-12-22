@@ -1111,6 +1111,16 @@ function parseWindowSeconds(flag: string, raw: string): number {
     if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
       const ms = Date.parse(`${raw.slice(0, 10)}T00:00:00Z`);
       if (!isNaN(ms)) hint = ` (did you mean ${Math.floor(ms / 1000)}?)`;
+    } else if (/^\d{4}-\d{2}$/.test(raw)) {
+      // YYYY-MM is the window format the qsto.mjs .mjs ports accept; name the
+      // equivalent Unix seconds for this flag so copying a port's range works.
+      const [y, m] = raw.split('-').map(Number);
+      if (m >= 1 && m <= 12) {
+        const start = Math.floor(Date.UTC(y, m - 1, 1) / 1000);
+        const end = Math.floor(Date.UTC(y, m, 1) / 1000) - 1;
+        const secs = flag === '--to' ? end : start;
+        hint = ` (${raw} is the format .mjs ports take; for run1 use Unix seconds: ${secs})`;
+      }
     }
     console.error(`Invalid ${flag} value "${raw}": expected integer Unix seconds${hint}`);
     process.exit(2);
