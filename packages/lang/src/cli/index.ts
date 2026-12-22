@@ -1289,6 +1289,15 @@ Notes:
 
 switch (subcommand) {
   case 'run1':
+    // Reject unknown options instead of silently dropping them. A typo such as
+    // --fromm (for --from) or --timefrm leaves the token in cleanArgs, where it
+    // used to be ignored: the run then succeeded with the default window / data,
+    // which is easy to miss and breaks reproducibility.
+    const unknownOption = cleanArgs.slice(2).find((a) => a.startsWith('-'));
+    if (unknownOption) {
+      console.error(`Unknown option "${unknownOption.split('=')[0]}". Run "quantscript run1 --help" to list supported options.`);
+      process.exit(2);
+    }
     if (cleanArgs.length < 2) {
       console.error('Usage: quantscript run1 <file.qs> [--symbol <ticker>] [--timeframe <tf>] [--bars <count>] [--adapter <name>] [--renderer <name>] [--poll <seconds>] [--max-polls <count>] [--input <name=value>]...');
       process.exit(1);
