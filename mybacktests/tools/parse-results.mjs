@@ -112,6 +112,16 @@ for (const o of kept) {
   }
 }
 
+// A CLI journal written without --jsonl-trades (the CLI default: summary only)
+// carries no trade.* / position.* / order.* events. The summary still knows
+// totalTrades, so the monthly Trades closed / Lots columns and the Trade Fill
+// Analysis sections cannot be derived — flag them as unavailable instead of
+// printing a silent 0 that contradicts the headline.
+const journalHasTradeEvents = kept.some(
+  (o) => typeof o.type === 'string' && /^(trade\.|position\.|order\.)/.test(o.type)
+);
+const tradeColumnsUnavailable = !journalHasTradeEvents && (summary?.metrics?.totalTrades ?? 0) > 0;
+
 // ── Regime context (dynamic loading based on journal's symbol/timeframe) ────
 // Loads regime data from mybacktests/ohlc/ for the symbol/timeframe in the manifest.
 // Two sources:
@@ -574,8 +584,15 @@ if (visibleMonths.length) {
       ...(showOhlcRegime ? [OHLC_REGIME[month] || ''] : []),
       ...(showLabelerRegime ? [LABELER_REGIME[month] || ''] : []),
     ];
-    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fills} | ${lots.toFixed(2)} |${regimeCells.map(c => ` ${c} |`).join('')}`);
+    const fmtTrades = tradeColumnsUnavailable ? 'n/a' : String(fills);
+    const fmtLots = tradeColumnsUnavailable ? 'n/a' : lots.toFixed(2);
+    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fmtTrades} | ${fmtLots} |${regimeCells.map(c => ` ${c} |`).join('')}`);
     prevEquity = last.equity;
+  }
+  if (tradeColumnsUnavailable) {
+    out('');
+    out('> Trades closed / Lots are n/a: this journal has no trade events (a CLI summary-only journal).');
+    out('> Re-run with --jsonl-trades to populate the monthly trade columns and the Trade Fill Analysis sections.');
   }
 }
 
