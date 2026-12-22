@@ -81,7 +81,7 @@ are no broker feeds in the open-source build.
 ```bash
 npm install
 npm run build      # packages must be built first; the app consumes their dist/
-npm run dev:labs   # → http://localhost:5173
+npm run dev:labs   # → http://localhost:5173/labs/ (the root redirects there)
 ```
 
 A bundled sample (`XAUUSD_1h_2025-01.parquet`) loads on first run. Use
@@ -91,7 +91,8 @@ A bundled sample (`XAUUSD_1h_2025-01.parquet`) loads on first run. Use
 Edit the script and press **Run1**; strategy runs open a Backtest Summary.
 
 `npm run build --workspace=apps/labs` produces a static bundle in
-`apps/labs/dist/` (serve it with `npm run preview --workspace=apps/labs`).
+`apps/labs/dist/` served under `/labs/`; `npm run preview --workspace=apps/labs`
+serves it at `http://localhost:4173/labs/` (the root redirects there).
 
 ## Example strategy
 
