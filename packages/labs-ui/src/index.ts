@@ -28,6 +28,7 @@ export { loadLabsSession, saveLabsSession, clearLabsSession } from './session';
 export type { LabsSession } from './session';
 
 export { EditorPanel } from './editor-panel';
+export { EditorToolbar } from './editor-toolbar';
 export { ConsolePanel } from './console-panel';
 export { InputPanel } from './input-panel';
 export { ReportPane } from './report-pane';

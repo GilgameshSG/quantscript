@@ -16,6 +16,8 @@ import {
 import { loadLabsSession, saveLabsSession } from './session';
 import { useHorizontalSplitter, useVerticalSplitter } from './use-splitter';
 import { EditorPanel } from './editor-panel';
+import { EditorToolbar } from './editor-toolbar';
+import type { CurrentFile } from './use-editor-file';
 import { ConsolePanel } from './console-panel';
 import { InputPanel } from './input-panel';
 import { ReportPane } from './report-pane';
@@ -102,6 +104,9 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // undo history and the native file handle survive open/close cycles.
   const [editorOpen, setEditorOpen] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  // Shared native file handle: a file opened from the main-screen toolbar can be
+  // saved (overwrite) from the overlay editor and vice versa.
+  const currentFileRef = useRef<CurrentFile | null>(null);
   const closeEditor = useCallback(() => {
     setEditorOpen(false);
     editButtonRef.current?.focus();
@@ -344,10 +349,23 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       {/* Bottom pane: report + vertical splitter + console */}
       <div ref={hPaneBRef} className="qs-bottom-pane">
         <div ref={vPaneARef} className="qs-report-pane-wrapper">
+          <EditorToolbar
+            code={code}
+            onCodeChange={onCodeChange}
+            onTitleChange={onTitleChange}
+            initialTitle={initialTitle}
+            onSaveToCloud={onSaveToCloud}
+            onRun={(src) => void run1(src)}
+            running={running}
+            onCancel={cancelRun}
+            status={status}
+            currentFileRef={currentFileRef}
+            onEditCode={() => setEditorOpen(true)}
+            editButtonRef={editButtonRef}
+          />
           <ReportPane
             summary={backtestSummary}
             onEditCode={() => setEditorOpen(true)}
-            editButtonRef={editButtonRef}
           />
         </div>
 
@@ -406,6 +424,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
           onCancel={cancelRun}
           onClose={closeEditor}
           visible={editorOpen}
+          currentFileRef={currentFileRef}
         />
       </div>
 

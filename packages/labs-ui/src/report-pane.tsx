@@ -1,13 +1,11 @@
 "use client";
 
-import type { RefObject } from 'react';
 import type { LabsReportModel } from '@quantscript/sim-broker';
 import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@quantscript/analytics/annualisation';
 
 interface ReportPaneProps {
   summary: LabsReportModel | null;
   onEditCode: () => void;
-  editButtonRef?: RefObject<HTMLButtonElement | null>;
 }
 
 function fmt(n: number | null, decimals = 2): string {
@@ -32,7 +30,7 @@ function fmtDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-export function ReportPane({ summary, onEditCode, editButtonRef }: ReportPaneProps) {
+export function ReportPane({ summary, onEditCode }: ReportPaneProps) {
   if (!summary) {
     return (
       <div className="qs-report-pane">
@@ -42,7 +40,6 @@ export function ReportPane({ summary, onEditCode, editButtonRef }: ReportPanePro
             indicator runs produce no report.
           </p>
           <button
-            ref={editButtonRef}
             className="qs-btn-edit-code qs-btn-edit-code-lg"
             onClick={onEditCode}
           >
@@ -76,13 +73,6 @@ export function ReportPane({ summary, onEditCode, editButtonRef }: ReportPanePro
 
   return (
     <div className="qs-report-pane">
-      <div className="qs-report-header">
-        <span className="qs-report-title">Backtest Report</span>
-        <button ref={editButtonRef} className="qs-btn-edit-code" onClick={onEditCode}>
-          Edit Code
-        </button>
-      </div>
-
       <div className="qs-report-scroll">
         <div className="qs-report-meta qs-bs-subtitle">
           {summary.symbol && <span>{summary.symbol}</span>}
