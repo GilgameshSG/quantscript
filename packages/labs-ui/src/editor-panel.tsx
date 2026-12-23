@@ -20,6 +20,10 @@ interface EditorPanelProps {
   running?: boolean;
   /** Hard-cancel the running execution. */
   onCancel?: () => void;
+  /** When given, a close (×) button is shown — used by the full-screen editor overlay. */
+  onClose?: () => void;
+  /** Overlay visibility. On a false→true transition the editor re-measures and takes focus. */
+  visible?: boolean;
 }
 
 // ── File System Access API Types ──────────────────────────────────────
@@ -57,7 +61,7 @@ const DEFAULT_EDITOR_TITLE = 'untitled.qs';
 
 // ── Editor Panel Component ────────────────────────────────────────────
 
-export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChange, initialTitle, status, running, onCancel }: EditorPanelProps) {
+export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChange, initialTitle, status, running, onCancel, onClose, visible = true }: EditorPanelProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const currentFileRef = useRef<CurrentFile | null>(null);
@@ -117,6 +121,18 @@ export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChang
       });
     }
   }, [code]);
+
+  // The overlay keeps this panel mounted but hidden; CodeMirror measures lazily,
+  // so re-measure and focus when it becomes visible again (not on first mount).
+  const prevVisibleRef = useRef(visible);
+  useEffect(() => {
+    const becameVisible = visible && !prevVisibleRef.current;
+    prevVisibleRef.current = visible;
+    if (becameVisible) {
+      viewRef.current?.requestMeasure();
+      viewRef.current?.focus();
+    }
+  }, [visible]);
 
   // Get current code from editor
   const getCode = useCallback(() => {
@@ -333,6 +349,11 @@ export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChang
             </button>
           )}
           <span className="qs-status">{status}</span>
+          {onClose && (
+            <button className="qs-editor-close" onClick={onClose} title="Close editor (Esc)" aria-label="Close editor">
+              &times;
+            </button>
+          )}
         </div>
       </div>
       <div ref={editorRef} className="qs-editor" />

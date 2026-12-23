@@ -158,7 +158,7 @@
   height: 100%;
 }
 
-/* ── Bottom Pane (editor + console side-by-side) ───────────────────── */
+/* ── Bottom Pane (report + console side-by-side) ───────────────────── */
 
 .qs-labs .qs-bottom-pane {
   flex: 2;
@@ -171,7 +171,7 @@
 
 /* ── Pane Wrappers (for splitter integration) ──────────────────────── */
 
-.qs-labs .qs-editor-pane-wrapper,
+.qs-labs .qs-report-pane-wrapper,
 .qs-labs .qs-console-pane-wrapper {
   display: flex;
   flex-direction: column;
@@ -180,7 +180,7 @@
   min-height: 0;
 }
 
-.qs-labs .qs-editor-pane-wrapper {
+.qs-labs .qs-report-pane-wrapper {
   flex: 3;
 }
 
@@ -444,8 +444,7 @@
   color: var(--qs-text-primary);
 }
 
-.qs-labs .qs-console-jsonl,
-.qs-labs .qs-console-summary {
+.qs-labs .qs-console-jsonl {
   background: none;
   border: 1px solid var(--qs-border);
   color: var(--qs-text-secondary);
@@ -458,15 +457,9 @@
   transition: color 0.15s, border-color 0.15s;
 }
 
-.qs-labs .qs-console-jsonl:hover,
-.qs-labs .qs-console-summary:hover:not(:disabled) {
+.qs-labs .qs-console-jsonl:hover {
   color: var(--qs-accent);
   border-color: var(--qs-accent);
-}
-
-.qs-labs .qs-console-summary:disabled {
-  cursor: default;
-  opacity: 0.45;
 }
 
 .qs-labs .qs-console-output {
@@ -926,83 +919,133 @@
   cursor: pointer;
 }
 
-/* ── Backtest Summary Dialog ───────────────────────────────────────── */
+/* ── Report Pane (bottom-left) ─────────────────────────────────────── */
 
-.qs-labs .qs-bs-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.65);
+.qs-labs .qs-report-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--qs-bg-primary);
+}
+
+.qs-labs .qs-report-header {
   display: flex;
   align-items: center;
-  justify-content: center;
-  z-index: 1100;
-  animation: qs-labs-fade-in 0.15s ease-out;
-}
-
-@keyframes qs-labs-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.qs-labs .qs-bs-dialog {
-  background: var(--qs-bg-secondary);
-  border: 1px solid var(--qs-border);
-  border-radius: 10px;
-  width: 580px;
-  max-width: 92vw;
-  max-height: 85vh;
-  overflow-y: auto;
-  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
-  animation: qs-labs-slide-in 0.18s ease-out;
-}
-
-@keyframes qs-labs-slide-in {
-  from { transform: translateY(12px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
-/* Header */
-.qs-labs .qs-bs-header {
-  display: flex;
-  align-items: flex-start;
   justify-content: space-between;
-  padding: 14px 16px 12px;
+  padding: 4px 12px;
+  background: var(--qs-bg-tertiary);
   border-bottom: 1px solid var(--qs-border);
-}
-
-.qs-labs .qs-bs-header-left {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.qs-labs .qs-bs-icon {
-  font-size: 20px;
-  line-height: 1;
+  min-height: 28px;
   flex-shrink: 0;
-  margin-top: 2px;
 }
 
-.qs-labs .qs-bs-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--qs-text-primary);
-  margin-bottom: 2px;
-}
-
-.qs-labs .qs-bs-subtitle {
+.qs-labs .qs-report-title {
   font-size: 11px;
+  font-weight: 500;
   color: var(--qs-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
 }
 
-.qs-labs .qs-bs-note {
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--qs-text-secondary);
+.qs-labs .qs-report-scroll {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.qs-labs .qs-report-meta {
   padding: 8px 16px 0;
 }
 
-.qs-labs .qs-bs-close {
+.qs-labs .qs-report-placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+}
+
+.qs-labs .qs-report-placeholder p {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--qs-text-secondary);
+  max-width: 340px;
+}
+
+.qs-labs .qs-btn-edit-code {
+  background: none;
+  border: 1px solid var(--qs-border);
+  color: var(--qs-text-secondary);
+  cursor: pointer;
+  font-size: 10px;
+  font-family: var(--qs-font-mono);
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 3px;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.qs-labs .qs-btn-edit-code:hover {
+  color: var(--qs-accent);
+  border-color: var(--qs-accent);
+}
+
+.qs-labs .qs-btn-edit-code-lg {
+  font-size: 12px;
+  padding: 8px 20px;
+  border-radius: 5px;
+  color: var(--qs-text-primary);
+  border-color: var(--qs-accent);
+}
+
+/* The report lives in a resizable pane, not a fixed-width dialog, so hero
+   cards and body columns wrap (hairline gaps) instead of squeezing. */
+.qs-labs .qs-report-pane .qs-bs-hero {
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+}
+
+.qs-labs .qs-report-pane .qs-bs-body {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 1px;
+  background: var(--qs-border);
+}
+
+.qs-labs .qs-report-pane .qs-bs-section {
+  background: var(--qs-bg-primary);
+}
+
+.qs-labs .qs-report-pane .qs-bs-section + .qs-bs-section {
+  border-left: none;
+}
+
+/* ── Full-screen Editor Overlay ────────────────────────────────────── */
+/* Kept mounted but hidden (display:none) so CodeMirror undo history and the
+   native file handle survive open/close cycles. Same z-tier as the inputs
+   popup and host dialogs; DOM order decides stacking. */
+
+.qs-labs .qs-editor-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: none;
+  flex-direction: column;
+  background: var(--qs-bg-primary);
+}
+
+.qs-labs .qs-editor-overlay-open {
+  display: flex;
+}
+
+.qs-labs .qs-editor-overlay .qs-editor-pane {
+  flex: 1;
+  min-height: 0;
+}
+
+.qs-labs .qs-editor-close {
   background: none;
   border: none;
   color: var(--qs-text-muted);
@@ -1014,9 +1057,23 @@
   flex-shrink: 0;
 }
 
-.qs-labs .qs-bs-close:hover {
+.qs-labs .qs-editor-close:hover {
   color: var(--qs-text-primary);
   background: rgba(255, 255, 255, 0.08);
+}
+
+/* ── Report Content (shared qs-bs-* classes) ───────────────────────── */
+
+.qs-labs .qs-bs-subtitle {
+  font-size: 11px;
+  color: var(--qs-text-secondary);
+}
+
+.qs-labs .qs-bs-note {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--qs-text-secondary);
+  padding: 8px 16px 0;
 }
 
 /* Hero metrics row */

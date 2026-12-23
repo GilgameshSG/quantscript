@@ -1,0 +1,233 @@
+"use client";
+
+import type { RefObject } from 'react';
+import type { LabsReportModel } from '@quantscript/sim-broker';
+import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@quantscript/analytics/annualisation';
+
+interface ReportPaneProps {
+  summary: LabsReportModel | null;
+  onEditCode: () => void;
+  editButtonRef?: RefObject<HTMLButtonElement | null>;
+}
+
+function fmt(n: number | null, decimals = 2): string {
+  if (n == null) return '—';
+  if (!isFinite(n)) return '∞';
+  return n.toFixed(decimals);
+}
+
+function fmtDate(iso: string): string {
+  if (!iso) return '—';
+  return iso.slice(0, 10);
+}
+
+function pctClass(n: number): string {
+  if (n > 0) return 'qs-bs-positive';
+  if (n < 0) return 'qs-bs-negative';
+  return '';
+}
+
+function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${ms < 10 ? ms.toFixed(1) : Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+export function ReportPane({ summary, onEditCode, editButtonRef }: ReportPaneProps) {
+  if (!summary) {
+    return (
+      <div className="qs-report-pane">
+        <div className="qs-report-placeholder">
+          <p>
+            No backtest report yet. Edit the code and press Run1 — strategy runs fill this pane;
+            indicator runs produce no report.
+          </p>
+          <button
+            ref={editButtonRef}
+            className="qs-btn-edit-code qs-btn-edit-code-lg"
+            onClick={onEditCode}
+          >
+            Edit Code
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const inputEntries = Object.entries(summary.inputs);
+  const profitClass = pctClass(summary.netProfit);
+  const ddClass = summary.maxDrawdownOpenPercent > 20 ? 'qs-bs-negative' : summary.maxDrawdownOpenPercent > 10 ? 'qs-bs-warn' : '';
+  const window = windowForRisk(
+    summary,
+    summary.startTime ? new Date(summary.startTime).getTime() : null,
+    summary.endTime ? new Date(summary.endTime).getTime() : null,
+  );
+  const ratioWindow = summary.totalTrades > 0 ? window : { ...window, status: 'insufficient' as const };
+  const sharpeText = fmtAnnualisedNumber(summary.sharpeRatio, ratioWindow, 3);
+  const sortinoText = fmtAnnualisedNumber(summary.sortinoRatio, ratioWindow, 3);
+  const calmarText = fmtAnnualisedNumber(summary.calmarRatio, ratioWindow, 3);
+  const sharpeTitle =
+    summary.totalTrades === 0
+      ? 'Needs at least one closed trade'
+      : window.status === 'insufficient'
+        ? 'Needs at least 30 calendar days of data'
+        : window.status === 'extrapolated'
+          ? ANNUALISATION_FOOTNOTE
+          : undefined;
+
+  return (
+    <div className="qs-report-pane">
+      <div className="qs-report-header">
+        <span className="qs-report-title">Backtest Report</span>
+        <button ref={editButtonRef} className="qs-btn-edit-code" onClick={onEditCode}>
+          Edit Code
+        </button>
+      </div>
+
+      <div className="qs-report-scroll">
+        <div className="qs-report-meta qs-bs-subtitle">
+          {summary.symbol && <span>{summary.symbol}</span>}
+          {summary.timeframe && <span> · {summary.timeframe}</span>}
+          <span> · {summary.barCount} bars</span>
+          {summary.executionTimeMs > 0 && <span> · ran in {fmtDuration(summary.executionTimeMs)}</span>}
+          {summary.startTime && <span> · {fmtDate(summary.startTime)} → {fmtDate(summary.endTime)}</span>}
+        </div>
+
+        {/* Toolbar-override disclosure (QL-001): Labs runs the toolbar config, not the script's declarations. */}
+        <div className="qs-bs-note">
+          Toolbar overrides the script — candles come from the chart selection, and broker() runs on the simulator
+          defaults shown under Risk &amp; Capital.
+        </div>
+
+        {/* Key Metrics Row */}
+        <div className="qs-bs-hero">
+          <div className="qs-bs-hero-card">
+            <div className="qs-bs-hero-label">Net Profit</div>
+            <div className={`qs-bs-hero-value ${profitClass}`}>
+              {fmt(summary.netProfit)}
+              <span className="qs-bs-hero-pct">({fmt(summary.netProfitPercent)}%)</span>
+            </div>
+          </div>
+          <div className="qs-bs-hero-card">
+            <div className="qs-bs-hero-label">Max Drawdown</div>
+            <div className={`qs-bs-hero-value ${ddClass}`}>
+              {fmt(summary.maxDrawdownOpen)}
+              <span className="qs-bs-hero-pct">({fmt(summary.maxDrawdownOpenPercent)}%)</span>
+            </div>
+          </div>
+          <div className="qs-bs-hero-card">
+            <div className="qs-bs-hero-label">Win Rate</div>
+            <div className="qs-bs-hero-value">{fmt(summary.winRate, 1)}%</div>
+          </div>
+          <div className="qs-bs-hero-card">
+            <div className="qs-bs-hero-label">Sharpe Ratio</div>
+            <div className="qs-bs-hero-value" title={sharpeTitle}>
+              {sharpeText}
+            </div>
+          </div>
+        </div>
+
+        {/* Two-column body */}
+        <div className="qs-bs-body">
+          {/* Left: Trade Statistics */}
+          <div className="qs-bs-section">
+            <div className="qs-bs-section-title">Trade Statistics</div>
+            <div className="qs-bs-grid">
+              <span className="qs-bs-label">Total Trades</span>
+              <span className="qs-bs-value">{summary.totalTrades}</span>
+
+              <span className="qs-bs-label">Winning</span>
+              <span className="qs-bs-value qs-bs-positive">{summary.winningTrades}</span>
+
+              <span className="qs-bs-label">Losing</span>
+              <span className="qs-bs-value qs-bs-negative">{summary.losingTrades}</span>
+
+              <span className="qs-bs-label">Profit Factor</span>
+              <span className="qs-bs-value">{fmt(summary.profitFactor)}</span>
+
+              <span className="qs-bs-label">Expectancy</span>
+              <span className="qs-bs-value">{fmt(summary.expectancy)}</span>
+
+              <span className="qs-bs-label">Avg Win</span>
+              <span className="qs-bs-value qs-bs-positive">{fmt(summary.avgWin)}</span>
+
+              <span className="qs-bs-label">Avg Loss</span>
+              <span className="qs-bs-value qs-bs-negative">{fmt(-Math.abs(summary.avgLoss))}</span>
+
+              <span className="qs-bs-label">Largest Win</span>
+              <span className="qs-bs-value qs-bs-positive">{fmt(summary.largestWin)}</span>
+
+              <span className="qs-bs-label">Largest Loss</span>
+              <span className="qs-bs-value qs-bs-negative">{fmt(summary.largestLoss)}</span>
+            </div>
+          </div>
+
+          {/* Right: Risk & Capital */}
+          <div className="qs-bs-section">
+            <div className="qs-bs-section-title">Risk &amp; Capital</div>
+            <div className="qs-bs-grid">
+              <span className="qs-bs-label">Initial Capital</span>
+              <span className="qs-bs-value">{fmt(summary.initialCapital)}</span>
+
+              <span className="qs-bs-label">Final Equity</span>
+              <span className="qs-bs-value">{fmt(summary.finalEquity)}</span>
+
+              <span className="qs-bs-label">Min Balance</span>
+              <span className="qs-bs-value">{fmt(summary.minimumBalance)}</span>
+
+              <span className="qs-bs-label">Max DD (open)</span>
+              <span className={`qs-bs-value ${ddClass}`}>{fmt(summary.maxDrawdownOpen)} ({fmt(summary.maxDrawdownOpenPercent)}%)</span>
+
+              <span className="qs-bs-label">Max DD (realized)</span>
+              <span className="qs-bs-value">{fmt(summary.maxDrawdownClosed)} ({fmt(summary.maxDrawdownClosedPercent)}%)</span>
+
+              <span className="qs-bs-label">Sharpe Ratio</span>
+              <span className="qs-bs-value">{sharpeText}</span>
+
+              <span className="qs-bs-label">Sortino Ratio</span>
+              <span className="qs-bs-value">{sortinoText}</span>
+
+              <span className="qs-bs-label">Calmar Ratio</span>
+              <span className="qs-bs-value">{calmarText}</span>
+
+              <span className="qs-bs-label">Commission</span>
+              <span className="qs-bs-value">{fmt(summary.totalCommission)}</span>
+
+              <span className="qs-bs-label">Swap</span>
+              <span className="qs-bs-value">{fmt(summary.totalSwap)}</span>
+            </div>
+          </div>
+        </div>
+
+        {summary.totalTrades === 0 ? (
+          <div className="qs-bs-note">
+            Annualised ratios need at least one closed trade.
+          </div>
+        ) : window.status === 'insufficient' ? (
+          <div className="qs-bs-note">
+            Sharpe, Sortino and Calmar are annualised — they are omitted until the backtest covers at least 30 calendar days.
+            At the 500-bar Labs window, pick 4h or higher so the run spans 30+ days.
+          </div>
+        ) : window.status === 'extrapolated' ? (
+          <div className="qs-bs-note">
+            {ANNUALISATION_FOOTNOTE}
+          </div>
+        ) : null}
+
+        {/* Inputs (if any) */}
+        {inputEntries.length > 0 && (
+          <div className="qs-bs-inputs">
+            <div className="qs-bs-section-title">Inputs</div>
+            <div className="qs-bs-input-chips">
+              {inputEntries.map(([key, val]) => (
+                <span key={key} className="qs-bs-chip">
+                  <span className="qs-bs-chip-key">{key}</span>
+                  <span className="qs-bs-chip-val">{String(val)}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

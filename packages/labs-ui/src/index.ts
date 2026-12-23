@@ -30,4 +30,4 @@ export type { LabsSession } from './session';
 export { EditorPanel } from './editor-panel';
 export { ConsolePanel } from './console-panel';
 export { InputPanel } from './input-panel';
-export { BacktestSummaryDialog } from './backtest-summary-dialog';
+export { ReportPane } from './report-pane';

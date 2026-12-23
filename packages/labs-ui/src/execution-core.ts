@@ -27,7 +27,6 @@ import type {
   CandleSeries,
 } from '@quantscript/lang';
 import { buildLabsReport, type LabsReportModel } from '@quantscript/sim-broker';
-import { ANNUALISATION_FOOTNOTE, formatAnnualised } from '@quantscript/analytics/annualisation';
 import type { InputOverrides, RunReason, ExecutionEndPayload } from './execution-protocol';
 
 // ── Interpreter Factory ─────────────────────────────────────────────────────
@@ -86,96 +85,6 @@ export function sanitizeAstForLabs<T extends { brokerDecls?: unknown[]; dataLoad
       ? ast.candlesDecls
       : [{ type: 'CandlesDeclaration', args: [] }],
   } as T;
-}
-
-// ── Backtest Report Generator ─────────────────────────────────────────
-
-function fmtDuration(ms: number): string {
-  if (ms < 1000) return `${ms < 10 ? ms.toFixed(1) : Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
-}
-
-export function generateReportLines(
-  model: FrameModel,
-  symbol?: string,
-  timeframe?: string,
-): string[] {
-  const lines: string[] = [];
-  const chart = model.outputs.chart;
-  const trading = model.outputs.trading;
-  const inputs = model.outputs.inputs;
-  const candles = model.input.series?.candles ?? [];
-  const separator = '━'.repeat(48);
-
-  const plotCount = chart.plots.length;
-  const hlineCount = chart.hlines.length;
-  const shapeCount = chart.shapes.length;
-  const barCount = candles.length;
-
-  const parts: string[] = [`${barCount} bar${barCount !== 1 ? 's' : ''}`];
-  if (plotCount > 0) parts.push(`${plotCount} plot${plotCount !== 1 ? 's' : ''}`);
-  if (hlineCount > 0) parts.push(`${hlineCount} hline${hlineCount !== 1 ? 's' : ''}`);
-  if (shapeCount > 0) parts.push(`${shapeCount} trade_marker${shapeCount !== 1 ? 's' : ''}`);
-
-  lines.push('');
-  lines.push(separator);
-  lines.push(`Chart model: ${parts.join(', ')}`);
-  lines.push(`Backtest time: ${fmtDuration(model.state.executionTimeMs)} over ${barCount} candles`);
-
-  if (trading || (inputs && inputs.length > 0)) {
-    lines.push(`━━━ Backtest Inputs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-    const ohlcvParts: string[] = [];
-    if (symbol) ohlcvParts.push(`symbol=${symbol}`);
-    if (timeframe) ohlcvParts.push(`tf=${timeframe}`);
-    if (candles.length > 0) {
-      ohlcvParts.push(`start=${candles[0].time}`);
-      ohlcvParts.push(`end=${candles[candles.length - 1].time}`);
-    }
-    if (ohlcvParts.length > 0) {
-      lines.push(`OHLCV: ${ohlcvParts.join(',')}`);
-    }
-    if (inputs && inputs.length > 0) {
-      const inputStrs = inputs.map(inp => {
-        const label = inp.title ?? inp.id;
-        return `${label}=${inp.defval}`;
-      });
-      lines.push(`Inputs: ${inputStrs.join(',')}`);
-    }
-  }
-
-  if (trading) {
-    const m = trading.metrics;
-    lines.push(`━━━ Backtest Results ━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-    lines.push(`Net Profit: ${m.netProfit.toFixed(2)} (${m.netProfitPercent.toFixed(2)}%)`);
-    lines.push(`Gross Profit: ${m.grossProfit.toFixed(2)}`);
-    lines.push(`Gross Loss: ${m.grossLoss.toFixed(2)}`);
-    lines.push(`Profit Factor: ${m.profitFactor.toFixed(2)}`);
-    lines.push(`Total Trades: ${m.totalTrades}`);
-    lines.push(`Winning Trades: ${m.winningTrades}`);
-    lines.push(`Losing Trades: ${m.losingTrades}`);
-    lines.push(`Win Rate: ${m.winRate.toFixed(1)}%`);
-    lines.push(`Avg Win: ${m.avgWin.toFixed(2)}`);
-    lines.push(`Avg Loss: ${m.avgLoss.toFixed(2)}`);
-    lines.push(`Largest Win: ${m.largestWin.toFixed(2)}`);
-    lines.push(`Largest Loss: ${m.largestLoss.toFixed(2)}`);
-    lines.push(`Max Drawdown: ${m.maxDrawdownOpen.toFixed(2)} (${m.maxDrawdownOpenPercent.toFixed(2)}%)`);
-    lines.push(`Max Drawdown (realized): ${m.maxDrawdownClosed.toFixed(2)} (${m.maxDrawdownClosedPercent.toFixed(2)}%)`);
-    lines.push(`Sharpe Ratio: ${formatAnnualised(m.sharpeRatio != null ? m.sharpeRatio.toFixed(3) : null, m.annualisationStatus)}`);
-    if (m.totalTrades === 0) {
-      lines.push('  Annualised ratios need at least one closed trade.');
-    } else if (m.annualisationStatus === 'insufficient') {
-      lines.push('  Annualised ratios need at least 30 calendar days of equity history.');
-    } else if (m.annualisationStatus === 'extrapolated' && m.sharpeRatio != null) {
-      lines.push(`  ${ANNUALISATION_FOOTNOTE}`);
-    }
-    lines.push(`Expectancy: ${m.expectancy.toFixed(2)}`);
-    lines.push(`Initial Capital: ${trading.initialCapital.toFixed(2)}`);
-    lines.push(`Final Equity: ${trading.finalEquity.toFixed(2)}`);
-    lines.push(`Minimum Balance: ${m.minimumBalance.toFixed(2)}`);
-  }
-
-  lines.push(separator);
-  return lines;
 }
 
 // ── Input Overrides ─────────────────────────────────────────────────────────
@@ -284,9 +193,7 @@ export class LabsExecutionCore {
     const candles = model.input.series?.candles ?? [];
 
     let report: LabsReportModel | null = null;
-    let reportLines: string[] = [];
     if (metadata?.mode === 'strategy' && trading) {
-      reportLines = generateReportLines(model);
       const inputs = Object.fromEntries(
         (model.outputs.inputs ?? [])
           .filter(inp => inp.defval != null)
@@ -311,7 +218,6 @@ export class LabsExecutionCore {
       totalFrames: model.state.totalFrames,
       executionTimeMs: model.state.executionTimeMs,
       report,
-      reportLines,
       hasCachedAst: this.cachedLabsAst !== null,
       journalEventCount: this.interpreter.getRunJournal()?.eventCount ?? 0,
     };

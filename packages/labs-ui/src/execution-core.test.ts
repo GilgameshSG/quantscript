@@ -118,7 +118,7 @@ describe('LabsExecutionCore.run', () => {
     expect(lines.some(l => l.line.includes('No candles available'))).toBe(true);
   });
 
-  it('builds a strategy report and report lines at execution end', async () => {
+  it('builds a strategy report at execution end', async () => {
     const { core, lines } = makeCore();
     await core.setCandles(makeSeries(generateBars(20)));
     const result = await core.run(STRATEGY);
@@ -130,8 +130,6 @@ describe('LabsExecutionCore.run', () => {
     expect(payload.metadata?.mode).toBe('strategy');
     expect(payload.report).not.toBeNull();
     expect(payload.report?.executionTimeMs).toBe(payload.executionTimeMs);
-    expect(payload.reportLines.some(l => l.includes('Backtest Results'))).toBe(true);
-    expect(payload.reportLines.some(l => /^Backtest time: .+ over 20 candles$/.test(l))).toBe(true);
     expect(payload.trades.length).toBeGreaterThan(0);
     expect(payload.journalEventCount).toBeGreaterThan(0);
     expect(payload.hasCachedAst).toBe(true);
@@ -146,7 +144,6 @@ describe('LabsExecutionCore.run', () => {
     await core.run(INDICATOR);
     const payload = core.buildEndPayload('run1');
     expect(payload.report).toBeNull();
-    expect(payload.reportLines).toEqual([]);
   });
 });
 

@@ -13,11 +13,9 @@ interface ConsolePanelProps {
   getJournal: () => Promise<JournalOutput | null>;
   /** True when the latest execution produced a journal worth opening. */
   journalReady: boolean;
-  hasSummary: boolean;
-  onShowSummary: () => void;
 }
 
-export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJournal, journalReady, hasSummary, onShowSummary }: ConsolePanelProps) {
+export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJournal, journalReady }: ConsolePanelProps) {
   const outputRef = useRef<HTMLDivElement>(null);
   const lastRenderedRef = useRef(0);
   const jsonlPopupRef = useRef<Window | null>(null);
@@ -157,14 +155,6 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
             <option value="warn">WARN</option>
             <option value="error">ERROR</option>
           </select>
-          <button
-            className="qs-console-summary"
-            onClick={onShowSummary}
-            disabled={!hasSummary}
-            title={hasSummary ? 'Reopen the last backtest summary' : 'Run a strategy to see its backtest summary'}
-          >
-            Summary
-          </button>
           <button className="qs-console-jsonl" onClick={handleShowJsonl} title="View structured run journal">
             JSONL
           </button>

@@ -95,14 +95,8 @@ export interface UsePlaygroundReturn {
   inputDefinitions: InputDefinition[];
   /** Apply input overrides and re-execute the last script. */
   applyInputOverrides: (overrides: InputOverrides) => void;
-  /** Backtest summary populated at the end of a successful strategy run (null otherwise). Stays cached after the popup is dismissed. */
+  /** Backtest report from the latest strategy run, shown in the report pane (null before the first strategy run / for indicator runs). */
   backtestSummary: LabsReportModel | null;
-  /** Whether the backtest summary popup is currently shown. */
-  backtestSummaryOpen: boolean;
-  /** Dismiss the backtest summary popup without discarding the cached summary. */
-  dismissBacktestSummary: () => void;
-  /** Reopen the cached backtest summary popup from the last run. */
-  showBacktestSummary: () => void;
   /** The chart's instrument selection. Also the source of truth for a run's data fetch. */
   chartSelection: ChartSelection;
   /** Metadata of the last loaded file series (file sources only; null otherwise). */
@@ -149,10 +143,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const consoleLinesRef = useRef<ConsoleEntry[]>([]);
   const [status, setStatus] = useState('idle');
   const [inputDefinitions, setInputDefinitions] = useState<InputDefinition[]>([]);
-  // Backtest summary state: the cached result outlives the popup so the user
-  // can close the popup to inspect the chart and reopen the same run later.
+  // Backtest report shown in the persistent report pane; null until a strategy
+  // run completes (indicator runs produce no report).
   const [backtestSummary, setBacktestSummary] = useState<LabsReportModel | null>(null);
-  const [backtestSummaryOpen, setBacktestSummaryOpen] = useState(false);
   // Chart instrument selection. The ref is what run1 reads, so a fetch
   // always uses the selection shown in the chart header even if it changed
   // between render and the await inside a run.
@@ -223,15 +216,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setInputDefinitions(ev.inputDefinitions);
         hasCachedAstRef.current = ev.hasCachedAst;
         setJournalReady(ev.journalEventCount > 0);
-        // Always refresh the cached summary; report lines + auto-popup are
-        // suppressed for history-page re-executions (reason === 'history').
-        if (ev.report) {
-          setBacktestSummary(ev.report);
-          if (ev.reason !== 'history') {
-            for (const line of ev.reportLines) appendLog(line, 'info');
-            setBacktestSummaryOpen(true);
-          }
-        }
+        // Refresh the report pane on every completed strategy run, including
+        // history-page re-executions, so it tracks the loaded window.
+        if (ev.report) setBacktestSummary(ev.report);
         if (ev.errorCount === 0) {
           const ms = ev.executionTimeMs < 10 ? ev.executionTimeMs.toFixed(1) : Math.round(ev.executionTimeMs);
           setStatus(`Done ${ev.framesExecuted}/${ev.totalFrames} in ${ms}ms`);
@@ -482,7 +469,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setStatus('running...');
     consoleLinesRef.current = [];
     setBacktestSummary(null);
-    setBacktestSummaryOpen(false);
     setJournalReady(false);
 
     // If Run1 was pressed before the chart's own load landed, load the current
@@ -504,7 +490,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setStatus('running...');
     consoleLinesRef.current = [];
     setBacktestSummary(null);
-    setBacktestSummaryOpen(false);
     setJournalReady(false);
 
     overridesRef.current = { ...overridesRef.current, ...overrides };
@@ -616,15 +601,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setStatus('idle');
   }, []);
 
-  // Hide the popup; keep the cached summary so it can be reopened.
-  const dismissBacktestSummary = useCallback(() => {
-    setBacktestSummaryOpen(false);
-  }, []);
-
-  const showBacktestSummary = useCallback(() => {
-    setBacktestSummaryOpen(true);
-  }, []);
-
   return {
     chartContainerRef,
     consoleLinesRef,
@@ -635,9 +611,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     inputDefinitions,
     applyInputOverrides,
     backtestSummary,
-    backtestSummaryOpen,
-    dismissBacktestSummary,
-    showBacktestSummary,
     chartSelection,
     fileSeriesMeta,
     loadFileToChart,

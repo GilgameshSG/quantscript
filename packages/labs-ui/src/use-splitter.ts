@@ -132,8 +132,8 @@ export function useHorizontalSplitter() {
 export function useVerticalSplitter() {
   return useSplitter({
     axis: 'vertical',
-    storageKey: 'qs-labs-v-splitter',
-    paneAKey: 'editor',
+    storageKey: 'qs-labs-v-splitter-v2',
+    paneAKey: 'report',
     paneBKey: 'console',
     defaultA: 3,
     defaultB: 2,

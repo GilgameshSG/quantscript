@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef, type ChangeEvent } from 'react';
+import { useRef, useEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef, type ChangeEvent, type ReactNode } from 'react';
 import {
   usePlayground,
   LEVEL_RANK,
@@ -18,7 +18,7 @@ import { useHorizontalSplitter, useVerticalSplitter } from './use-splitter';
 import { EditorPanel } from './editor-panel';
 import { ConsolePanel } from './console-panel';
 import { InputPanel } from './input-panel';
-import { BacktestSummaryDialog } from './backtest-summary-dialog';
+import { ReportPane } from './report-pane';
 import type { LabsDataSource } from './data-source';
 import './labs.css';
 
@@ -47,16 +47,20 @@ export interface LabsWorkbenchProps {
   onTitleChange?: (title: string) => void;
   /** When absent, the editor's Save to Cloud item is hidden (e.g. OSS labs). */
   onSaveToCloud?: (code: string, name: string) => void;
+  /** Host dialogs (cloud save / auth gate) rendered last inside the .qs-labs
+   *  root so they pick up its scoped CSS and paint above the editor overlay. */
+  children?: ReactNode;
 }
 
 /**
- * The labs workbench layout: chart pane, editor + console split, inputs popup and
- * backtest summary. Shared by the private platform shell and the OSS shell. The
- * host injects candle sources and owns editor source/title plus any cloud-save or
- * auth dialogs; everything else lives here.
+ * The labs workbench layout: chart pane, report + console split, inputs popup and
+ * a full-screen code-editor overlay opened from the report pane. Shared by the
+ * private platform shell and the OSS shell. The host injects candle sources and
+ * owns editor source/title plus any cloud-save or auth dialogs (passed as
+ * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -85,8 +89,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
 
   const {
     chartContainerRef, consoleLinesRef, run1, clearConsole, status, getJournal,
-    inputDefinitions, applyInputOverrides, backtestSummary, backtestSummaryOpen,
-    dismissBacktestSummary, showBacktestSummary, chartSelection, fileSeriesMeta,
+    inputDefinitions, applyInputOverrides, backtestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, chartLoading, chartBarCount, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
   } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars });
@@ -94,6 +97,19 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   const [logLevel, setLogLevel] = useState('debug');
   const [inputPanelOpen, setInputPanelOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Full-screen code-editor overlay. EditorPanel stays mounted while hidden so
+  // undo history and the native file handle survive open/close cycles.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeEditor = useCallback(() => {
+    setEditorOpen(false);
+    editButtonRef.current?.focus();
+  }, []);
+  const handleEditorRun = useCallback((src: string) => {
+    closeEditor();
+    void run1(src);
+  }, [closeEditor, run1]);
 
   useImperativeHandle(ref, () => ({
     appendConsole: (line: string, level: string) => {
@@ -325,19 +341,13 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       {/* Horizontal splitter */}
       <div ref={hSplitterRef} className="qs-splitter qs-splitter-horizontal" onMouseDown={onHSplitterDown} />
 
-      {/* Bottom pane: editor + vertical splitter + console */}
+      {/* Bottom pane: report + vertical splitter + console */}
       <div ref={hPaneBRef} className="qs-bottom-pane">
-        <div ref={vPaneARef} className="qs-editor-pane-wrapper">
-          <EditorPanel
-            code={code}
-            onChange={onCodeChange}
-            onRun={run1}
-            onSaveToCloud={onSaveToCloud}
-            onTitleChange={handleEditorTitleChange}
-            initialTitle={initialTitle}
-            status={status}
-            running={running}
-            onCancel={cancelRun}
+        <div ref={vPaneARef} className="qs-report-pane-wrapper">
+          <ReportPane
+            summary={backtestSummary}
+            onEditCode={() => setEditorOpen(true)}
+            editButtonRef={editButtonRef}
           />
         </div>
 
@@ -351,8 +361,6 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onClear={clearConsole}
             getJournal={getJournal}
             journalReady={journalReady}
-            hasSummary={backtestSummary != null}
-            onShowSummary={showBacktestSummary}
           />
         </div>
       </div>
@@ -372,10 +380,37 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
         </button>
       )}
 
-      {/* Backtest Summary Popup */}
-      {backtestSummary && backtestSummaryOpen && (
-        <BacktestSummaryDialog summary={backtestSummary} onClose={dismissBacktestSummary} />
-      )}
+      {/* Full-screen code editor overlay. Rendered after the inputs popup so it
+          covers it; kept mounted (hidden via CSS) to preserve editor state. */}
+      <div
+        className={editorOpen ? 'qs-editor-overlay qs-editor-overlay-open' : 'qs-editor-overlay'}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Code editor"
+        onKeyDown={e => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            closeEditor();
+          }
+        }}
+      >
+        <EditorPanel
+          code={code}
+          onChange={onCodeChange}
+          onRun={handleEditorRun}
+          onSaveToCloud={onSaveToCloud}
+          onTitleChange={handleEditorTitleChange}
+          initialTitle={initialTitle}
+          status={status}
+          running={running}
+          onCancel={cancelRun}
+          onClose={closeEditor}
+          visible={editorOpen}
+        />
+      </div>
+
+      {/* Host dialogs paint above the overlay (later in DOM, same z-tier). */}
+      {children}
     </div>
   );
 });

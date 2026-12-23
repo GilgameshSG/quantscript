@@ -51,7 +51,6 @@ function endPayload(over: Partial<ExecutionEndPayload> = {}): ExecutionEndPayloa
     totalFrames: 10,
     executionTimeMs: 5,
     report: null,
-    reportLines: [],
     hasCachedAst: true,
     journalEventCount: 0,
     ...over,

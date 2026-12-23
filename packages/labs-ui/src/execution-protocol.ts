@@ -20,7 +20,7 @@ import type { LabsReportModel } from '@quantscript/sim-broker';
 /** Toolbar input overrides keyed by input id/title. */
 export type InputOverrides = Record<string, number | boolean | string>;
 
-/** Why a run happened. 'history' suppresses report lines and the auto-popup. */
+/** Why a run happened. 'history' marks a pan-triggered re-execution. */
 export type RunReason = 'run1' | 'inputs' | 'history';
 
 export interface ConsoleLine {
@@ -65,7 +65,6 @@ export interface ExecutionEndPayload {
   totalFrames: number;
   executionTimeMs: number;
   report: LabsReportModel | null;
-  reportLines: string[];
   hasCachedAst: boolean;
   journalEventCount: number;
 }
