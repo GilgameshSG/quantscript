@@ -88,7 +88,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     inputDefinitions, applyInputOverrides, backtestSummary, backtestSummaryOpen,
     dismissBacktestSummary, showBacktestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, chartLoading, chartBarCount, setChartSymbol, setChartTimeframe,
-    setChartDatasource, reloadChart, primeInputOverrides,
+    setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
   } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars });
 
   const [logLevel, setLogLevel] = useState('debug');
@@ -336,6 +336,8 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onTitleChange={handleEditorTitleChange}
             initialTitle={initialTitle}
             status={status}
+            running={running}
+            onCancel={cancelRun}
           />
         </div>
 
@@ -348,6 +350,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onLevelChange={setLogLevel}
             onClear={clearConsole}
             getJournal={getJournal}
+            journalReady={journalReady}
             hasSummary={backtestSummary != null}
             onShowSummary={showBacktestSummary}
           />

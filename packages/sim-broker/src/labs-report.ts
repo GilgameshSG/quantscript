@@ -12,6 +12,8 @@ export interface LabsReportModel {
   symbol: string;
   timeframe: string;
   barCount: number;
+  /** Wall-clock time the backtest took to run over those bars. */
+  executionTimeMs: number;
   startTime: string;
   endTime: string;
   initialCapital: number;
@@ -51,6 +53,8 @@ export interface LabsReportContext {
   timeframe?: string;
   /** Resolved script inputs as label=value (already primitive). */
   inputs?: Record<string, number | boolean | string>;
+  /** Wall-clock time the backtest took to run. */
+  executionTimeMs?: number;
 }
 
 /** Map a trading result + its candles into the labs summary model. */
@@ -64,6 +68,7 @@ export function buildLabsReport(
     symbol: ctx.symbol ?? '',
     timeframe: ctx.timeframe ?? '',
     barCount: candles.length,
+    executionTimeMs: ctx.executionTimeMs ?? 0,
     startTime: candles.length > 0 ? new Date(candles[0].time * 1000).toISOString() : '',
     endTime: candles.length > 0 ? new Date(candles[candles.length - 1].time * 1000).toISOString() : '',
     initialCapital: trading.initialCapital,

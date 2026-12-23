@@ -235,6 +235,22 @@ describe('StdoutSink', () => {
     expect(logFn.mock.calls[1][1]).toBe(LogLevel.DEBUG);
   });
 
+  it('suppresses account.snapshot console echo', () => {
+    const logFn = vi.fn();
+    const stderrFn = vi.fn();
+    const sink = new StdoutSink(logFn, stderrFn);
+
+    sink.write({
+      seq: 1, ts: 0, bar_time: null,
+      run_id: '', mode: 'backtest', level: 'INFO', type: 'account.snapshot',
+      source: 'engine', symbol: 'XAUUSD', timeframe: '1h',
+      data: { equity: 100500, drawdown: 0 },
+    });
+
+    expect(logFn).not.toHaveBeenCalled();
+    expect(stderrFn).not.toHaveBeenCalled();
+  });
+
   // ── Standardized payload fields (qty / price / pnl) ──────────────────────
 
   function lineFor(type: RunEvent['type'], data: Record<string, unknown>): string {

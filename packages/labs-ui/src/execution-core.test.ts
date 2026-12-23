@@ -1,0 +1,204 @@
+import { describe, it, expect } from 'vitest';
+import { parse } from '@quantscript/lang';
+import type { Candle, CandleSeries } from '@quantscript/lang';
+import {
+  LabsExecutionCore,
+  sanitizeAstForLabs,
+  resolveLabsMode,
+} from './execution-core';
+
+function generateBars(count: number): Candle[] {
+  const bars: Candle[] = [];
+  let price = 100;
+  const baseTime = 1700000000;
+  for (let i = 0; i < count; i++) {
+    const open = price;
+    const close = price + (i % 3 - 1) * 0.5;
+    const high = Math.max(open, close) + 0.3;
+    const low = Math.min(open, close) - 0.3;
+    bars.push({ time: baseTime + i * 3600, open, high, low, close, volume: 1000 + i * 10 });
+    price = close;
+  }
+  return bars;
+}
+
+function makeSeries(bars: Candle[]): CandleSeries {
+  return {
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    timeframe: '1h',
+    source: 'test',
+    candles: bars,
+    fetchTime: Math.floor(Date.now() / 1000),
+  };
+}
+
+/** Collects the core's console queue so assertions can read emitted lines. */
+function makeCore() {
+  const lines: { line: string; level: string }[] = [];
+  const core = new LabsExecutionCore((line, level) => lines.push({ line, level }));
+  return { core, lines };
+}
+
+const INDICATOR = `
+  let p = input.int(14, "Period", 1, 100);
+  console.log("P=" + p);
+  event.onCandle((frame) => { chart.plot(frame.close, "Close"); });
+`;
+
+const STRATEGY = `
+  mode({ mode_type: 'backtest', script_name: 'core-test' });
+  candles({ symbol: "TEST", resolution: "1h", bars: 20 });
+  event.onCandle((frame) => {
+    if (candleIndex == 5) { trade.buy({ symbol: "TEST", qty: 1 }); }
+  });
+`;
+
+describe('resolveLabsMode', () => {
+  it('downgrades forwardtest and live to backtest', () => {
+    expect(resolveLabsMode('live')).toBe('backtest');
+    expect(resolveLabsMode('forwardtest')).toBe('backtest');
+    expect(resolveLabsMode('backtest')).toBe('backtest');
+  });
+  it('keeps indicator (and no mode) as indicator', () => {
+    expect(resolveLabsMode('indicator')).toBe('indicator');
+    expect(resolveLabsMode(undefined)).toBe('indicator');
+    expect(resolveLabsMode('')).toBe('indicator');
+  });
+});
+
+describe('sanitizeAstForLabs', () => {
+  it('strips broker/data declarations and keeps a candles placeholder', () => {
+    const source = `
+      mode({ type: "backtest" });
+      broker({ config: { allocated_capital: 5000 } });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
+      event.onCandle((f) => { chart.plot(f.close, "C"); });
+    `;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const sanitized = sanitizeAstForLabs(ast!);
+    expect(sanitized.brokerDecls).toEqual([]);
+    expect(sanitized.dataLoadCalls).toEqual([]);
+    expect(sanitized.candlesDecls?.length).toBeGreaterThan(0);
+  });
+
+  it('injects a placeholder candles declaration when none exists', () => {
+    const { ast } = parse(`event.onCandle((f) => { chart.plot(f.close, "C"); });`);
+    const sanitized = sanitizeAstForLabs(ast!);
+    expect(sanitized.candlesDecls).toEqual([{ type: 'CandlesDeclaration', args: [] }]);
+  });
+});
+
+describe('LabsExecutionCore.run', () => {
+  it('reports a parse error without executing', async () => {
+    const { core, lines } = makeCore();
+    const result = await core.run('this is not valid quantscript (((');
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('parse error');
+    expect(lines.some(l => l.level === 'error')).toBe(true);
+    expect(core.hasCachedAst()).toBe(false);
+  });
+
+  it('downgrades a live mode declaration and notifies the console', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(`
+      mode({ type: "live" });
+      event.onCandle((f) => { chart.plot(f.close, "C"); });
+    `);
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line.includes('overridden by labs — running as backtest'))).toBe(true);
+  });
+
+  it('errors loudly when no candles are loaded', async () => {
+    const { core, lines } = makeCore();
+    const result = await core.run(INDICATOR);
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('error');
+    expect(lines.some(l => l.line.includes('No candles available'))).toBe(true);
+  });
+
+  it('builds a strategy report and report lines at execution end', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(STRATEGY);
+    expect(result.ok).toBe(true);
+    expect(core.hasCachedAst()).toBe(true);
+
+    const payload = core.buildEndPayload('run1');
+    expect(payload.reason).toBe('run1');
+    expect(payload.metadata?.mode).toBe('strategy');
+    expect(payload.report).not.toBeNull();
+    expect(payload.report?.executionTimeMs).toBe(payload.executionTimeMs);
+    expect(payload.reportLines.some(l => l.includes('Backtest Results'))).toBe(true);
+    expect(payload.reportLines.some(l => /^Backtest time: .+ over 20 candles$/.test(l))).toBe(true);
+    expect(payload.trades.length).toBeGreaterThan(0);
+    expect(payload.journalEventCount).toBeGreaterThan(0);
+    expect(payload.hasCachedAst).toBe(true);
+    expect(payload.errorCount).toBe(0);
+    // Snapshots stay in the journal but never echo as console lines.
+    expect(lines.every(l => !l.line.startsWith('account.snapshot'))).toBe(true);
+  });
+
+  it('produces no report for an indicator run', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    await core.run(INDICATOR);
+    const payload = core.buildEndPayload('run1');
+    expect(payload.report).toBeNull();
+    expect(payload.reportLines).toEqual([]);
+  });
+});
+
+describe('LabsExecutionCore overrides', () => {
+  it('re-executes the cached AST with an applied override', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    await core.run(INDICATOR);
+    expect(lines.some(l => l.line === 'P=14')).toBe(true);
+
+    // Overrides are keyed by the registered input id (as the inputs panel does).
+    const id = core.buildEndPayload('run1').inputDefinitions[0].id;
+    lines.length = 0;
+    const result = await core.applyOverrides({ [id]: 42 });
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line === 'P=42')).toBe(true);
+  });
+
+  it('primes overrides without executing', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    core.primeOverrides({ input_int_1: 42 });
+    expect(lines).toHaveLength(0);
+    expect(core.hasCachedAst()).toBe(false);
+
+    // The primed override is honored by the first run.
+    await core.run(INDICATOR);
+    expect(lines.some(l => l.line === 'P=42')).toBe(true);
+  });
+});
+
+describe('LabsExecutionCore prepend', () => {
+  it('does not auto-execute on prepend (auto-execute is off)', async () => {
+    const { core, lines } = makeCore();
+    const bars = generateBars(20);
+    await core.setCandles(makeSeries(bars));
+    await core.run(INDICATOR);
+    expect(core.hasCachedAst()).toBe(true);
+
+    lines.length = 0;
+    const older: Candle[] = [
+      { time: bars[0].time - 3600, open: 99, high: 100, low: 98, close: 99.5, volume: 1 },
+    ];
+    await core.prependCandles(older);
+    // No re-execution: the script's top-level console marker must not reappear.
+    expect(lines.some(l => l.line === 'P=14')).toBe(false);
+    expect(core.getFrameModel().input.series?.candles.length).toBe(21);
+
+    // Explicit re-execute recomputes over the extended window.
+    lines.length = 0;
+    const result = await core.reexecute();
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line === 'P=14')).toBe(true);
+  });
+});

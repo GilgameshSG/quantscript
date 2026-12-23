@@ -25,6 +25,11 @@ function pctClass(n: number): string {
   return '';
 }
 
+function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${ms < 10 ? ms.toFixed(1) : Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
 export function BacktestSummaryDialog({ summary, onClose }: BacktestSummaryDialogProps) {
   const inputEntries = Object.entries(summary.inputs);
   const profitClass = pctClass(summary.netProfit);
@@ -60,6 +65,7 @@ export function BacktestSummaryDialog({ summary, onClose }: BacktestSummaryDialo
                 {summary.symbol && <span>{summary.symbol}</span>}
                 {summary.timeframe && <span> · {summary.timeframe}</span>}
                 <span> · {summary.barCount} bars</span>
+                {summary.executionTimeMs > 0 && <span> · ran in {fmtDuration(summary.executionTimeMs)}</span>}
                 {summary.startTime && <span> · {fmtDate(summary.startTime)} → {fmtDate(summary.endTime)}</span>}
               </div>
             </div>

@@ -16,6 +16,10 @@ interface EditorPanelProps {
   onTitleChange?: (title: string) => void;
   initialTitle?: string;
   status: string;
+  /** True while a worker execution is in flight; Run1 is replaced by Cancel. */
+  running?: boolean;
+  /** Hard-cancel the running execution. */
+  onCancel?: () => void;
 }
 
 // ── File System Access API Types ──────────────────────────────────────
@@ -53,7 +57,7 @@ const DEFAULT_EDITOR_TITLE = 'untitled.qs';
 
 // ── Editor Panel Component ────────────────────────────────────────────
 
-export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChange, initialTitle, status }: EditorPanelProps) {
+export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChange, initialTitle, status, running, onCancel }: EditorPanelProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const currentFileRef = useRef<CurrentFile | null>(null);
@@ -247,11 +251,13 @@ export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChang
     onSaveToCloud?.(getCode(), editorTitle);
   }, [getCode, editorTitle, onSaveToCloud]);
 
-  // Handle Run — single execution over the loaded historical window (Run1)
+  // Handle Run — single execution over the loaded historical window (Run1).
+  // Ignored while a run is in flight (the toolbar shows Cancel instead).
   const handleRun = useCallback(() => {
+    if (running) return;
     const currentCode = getCode();
     onRun(currentCode);
-  }, [getCode, onRun]);
+  }, [getCode, onRun, running]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -317,9 +323,15 @@ export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChang
           </div>
         </div>
         <div className="qs-editor-header-actions">
-          <button className="qs-btn-run" onClick={handleRun} title="Run once over the loaded history (Ctrl+Enter)">
-            <span className="qs-run-icon">&#9654;</span> Run1
-          </button>
+          {running ? (
+            <button className="qs-btn-cancel" onClick={onCancel} title="Cancel the running execution">
+              <span className="qs-run-icon">&#9632;</span> Cancel
+            </button>
+          ) : (
+            <button className="qs-btn-run" onClick={handleRun} title="Run once over the loaded history (Ctrl+Enter)">
+              <span className="qs-run-icon">&#9654;</span> Run1
+            </button>
+          )}
           <span className="qs-status">{status}</span>
         </div>
       </div>

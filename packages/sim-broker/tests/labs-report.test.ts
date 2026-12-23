@@ -77,11 +77,13 @@ describe('buildLabsReport', () => {
       symbol: 'XAUUSD',
       timeframe: '1h',
       inputs: { length: 14 },
+      executionTimeMs: 42,
     });
 
     expect(report.symbol).toBe('XAUUSD');
     expect(report.timeframe).toBe('1h');
     expect(report.barCount).toBe(2);
+    expect(report.executionTimeMs).toBe(42);
     expect(report.startTime).toBe(new Date(T0 * 1000).toISOString());
     expect(report.endTime).toBe(new Date((T0 + 86_400) * 1000).toISOString());
     expect(report.initialCapital).toBe(100_000);
@@ -105,6 +107,7 @@ describe('buildLabsReport', () => {
     expect(report.symbol).toBe('');
     expect(report.timeframe).toBe('');
     expect(report.barCount).toBe(0);
+    expect(report.executionTimeMs).toBe(0);
     expect(report.startTime).toBe('');
     expect(report.endTime).toBe('');
     expect(report.inputs).toEqual({});

@@ -346,6 +346,25 @@
   opacity: 0.8;
 }
 
+.qs-labs .qs-btn-cancel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  font-size: 11px;
+  font-family: var(--qs-font-mono);
+  font-weight: 500;
+  color: var(--qs-red);
+  background: none;
+  border: none;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.qs-labs .qs-btn-cancel:hover {
+  opacity: 0.8;
+}
+
 .qs-labs .qs-run-icon {
   font-size: 10px;
 }

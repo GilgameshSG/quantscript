@@ -15,27 +15,25 @@
  *               script's capital / spread / fee settings are not applied.
  *   data()    — not loaded. No secondary feeds are fetched or registered.
  *
- * Candles are loaded through an injected LabsDataSource, so this shared engine
- * never imports a broker adapter. The host shell decides which sources exist
- * (broker feeds in the private platform, local files in OSS). Every execution
- * goes through executeLabsAst, which applies the rules above to the AST before
- * the interpreter sees it.
+ * Execution runs in a Web Worker (execution.worker.ts over execution-core.ts).
+ * This hook is the main-thread orchestrator: it owns the authoritative candle
+ * series and input overrides, hosts data loading through the injected
+ * LabsDataSource (so the shared engine never imports a broker adapter), and
+ * feeds a FrameModelMirror that ChartPanel subscribes to. Cancel is a hard
+ * worker terminate + lazy respawn; the worker is re-seeded from the refs here.
  */
 import { useRef, useState, useCallback, useEffect } from 'react';
-import {
-  QuantScriptInterpreter,
-  DataFrame,
-  LogLevel,
-  logLevelName,
-  parse,
-  extractModeConfig,
-} from '@quantscript/lang';
-import { buildLabsReport, type LabsReportModel } from '@quantscript/sim-broker';
-import { ANNUALISATION_FOOTNOTE, formatAnnualised } from '@quantscript/analytics/annualisation';
+import type { LabsReportModel } from '@quantscript/sim-broker';
 import { ChartPanel } from './chart-panel';
-import type { FrameModel, JournalOutput, InputDefinition, Candle } from '@quantscript/lang';
-import { qsNumber, qsBool, qsString } from '@quantscript/lang';
+import type { JournalOutput, InputDefinition, Candle, CandleSeries } from '@quantscript/lang';
 import type { LabsDataSource } from './data-source';
+import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
+import { FrameModelMirror } from './frame-model-mirror';
+import type { InputOverrides, LabsWorkerEvent } from './execution-protocol';
+
+// InputOverrides now lives in the wire protocol; re-exported so the public
+// surface (index.ts) and existing consumers keep importing it from here.
+export type { InputOverrides } from './execution-protocol';
 
 // ── Log Level Rankings ────────────────────────────────────────────────
 
@@ -49,176 +47,6 @@ export interface ConsoleEntry {
   line: string;
   level: string;
   rank: number;
-}
-
-// ── Interpreter Factory ─────────────────────────────────────────────────────
-
-/**
- * Builds the labs interpreter: console and journal output are routed to the
- * page's log buffer, and auto-execute is switched off so loading candles
- * repaints the chart without re-running a cached script. Called only from the
- * mount effect below — the interpreter's log callbacks write to a ref, which is
- * not something to do while rendering.
- */
-function createLabsInterpreter(
-  appendLog: (line: string, level: string) => void,
-): QuantScriptInterpreter {
-  const logFn = (msg: string, level: LogLevel): void => {
-    appendLog(msg, logLevelName(level));
-  };
-
-  const interpreter = new QuantScriptInterpreter({
-    log: logFn,
-    stdout: (msg: string) => appendLog(msg, 'info'),
-    stderr: (msg: string) => appendLog(msg, 'error'),
-    journalMode: 'buffer',
-  });
-
-  // Labs never auto-executes on a data change: loading candles repaints the
-  // chart, and only Run1 (or the inputs panel) executes. Turning this off here
-  // removes the whole class of "loadCandles re-ran a cached script".
-  interpreter.setAutoExecute(false);
-
-  return interpreter;
-}
-
-// ── Labs Declaration Rules ──────────────────────────────────────────────────
-//
-// In labs the toolbar decides what runs; script declarations are overridden:
-//   mode()    — forwardtest and live are downgraded to backtest; indicator (or
-//               no mode() at all) stays indicator.
-//   candles() — the bars are whatever the chart has loaded, which the header's
-//               symbol / timeframe / datasource selectors chose.
-//   broker()  — the sim engine runs on its own defaults.
-//   data()    — no secondary feeds are fetched or registered.
-// Every execution path goes through executeLabsAst, so no route reaches the
-// interpreter with a declaration labs is supposed to disregard.
-
-/** The only modes labs supports. */
-type LabsMode = 'backtest' | 'indicator';
-
-/**
- * Map a script's declared mode onto the modes labs supports. forwardtest and
- * live both become backtest; indicator — and a script with no mode() at all —
- * stays indicator, which is also the interpreter's own default.
- */
-function resolveLabsMode(declaredMode: string | undefined): LabsMode {
-  const m = (declaredMode ?? '').toLowerCase();
-  return m === '' || m === 'indicator' ? 'indicator' : 'backtest';
-}
-
-/**
- * Strip the declarations labs overrides so the interpreter cannot act on them.
- *
- * candles() keeps a placeholder entry when the script declares none: the
- * interpreter's backtest path refuses to run without at least one candles
- * declaration, and in labs the bars always come from the chart rather than from
- * anything the declaration says. The placeholder carries no arguments, so there
- * is no symbol, resolution or window for anything downstream to read.
- */
-function sanitizeAstForLabs<T extends { brokerDecls?: unknown[]; dataLoadCalls?: unknown[]; candlesDecls?: unknown[] }>(ast: T): T {
-  return {
-    ...ast,
-    brokerDecls: [],
-    dataLoadCalls: [],
-    candlesDecls: ast.candlesDecls?.length
-      ? ast.candlesDecls
-      : [{ type: 'CandlesDeclaration', args: [] }],
-  } as T;
-}
-
-// ── Backtest Report Generator ─────────────────────────────────────────
-
-function generateReportLines(
-  model: FrameModel,
-  symbol?: string,
-  timeframe?: string,
-): string[] {
-  const lines: string[] = [];
-  const chart = model.outputs.chart;
-  const trading = model.outputs.trading;
-  const inputs = model.outputs.inputs;
-  const candles = model.input.series?.candles ?? [];
-  const separator = '━'.repeat(48);
-
-  const plotCount = chart.plots.length;
-  const hlineCount = chart.hlines.length;
-  const shapeCount = chart.shapes.length;
-  const barCount = candles.length;
-
-  const parts: string[] = [`${barCount} bar${barCount !== 1 ? 's' : ''}`];
-  if (plotCount > 0) parts.push(`${plotCount} plot${plotCount !== 1 ? 's' : ''}`);
-  if (hlineCount > 0) parts.push(`${hlineCount} hline${hlineCount !== 1 ? 's' : ''}`);
-  if (shapeCount > 0) parts.push(`${shapeCount} trade_marker${shapeCount !== 1 ? 's' : ''}`);
-
-  lines.push('');
-  lines.push(separator);
-  lines.push(`Chart model: ${parts.join(', ')}`);
-
-  if (trading || (inputs && inputs.length > 0)) {
-    lines.push(`━━━ Backtest Inputs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-    const ohlcvParts: string[] = [];
-    if (symbol) ohlcvParts.push(`symbol=${symbol}`);
-    if (timeframe) ohlcvParts.push(`tf=${timeframe}`);
-    if (candles.length > 0) {
-      ohlcvParts.push(`start=${candles[0].time}`);
-      ohlcvParts.push(`end=${candles[candles.length - 1].time}`);
-    }
-    if (ohlcvParts.length > 0) {
-      lines.push(`OHLCV: ${ohlcvParts.join(',')}`);
-    }
-    if (inputs && inputs.length > 0) {
-      const inputStrs = inputs.map(inp => {
-        const label = inp.title ?? inp.id;
-        return `${label}=${inp.defval}`;
-      });
-      lines.push(`Inputs: ${inputStrs.join(',')}`);
-    }
-  }
-
-  if (trading) {
-    const m = trading.metrics;
-    lines.push(`━━━ Backtest Results ━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-    lines.push(`Net Profit: ${m.netProfit.toFixed(2)} (${m.netProfitPercent.toFixed(2)}%)`);
-    lines.push(`Gross Profit: ${m.grossProfit.toFixed(2)}`);
-    lines.push(`Gross Loss: ${m.grossLoss.toFixed(2)}`);
-    lines.push(`Profit Factor: ${m.profitFactor.toFixed(2)}`);
-    lines.push(`Total Trades: ${m.totalTrades}`);
-    lines.push(`Winning Trades: ${m.winningTrades}`);
-    lines.push(`Losing Trades: ${m.losingTrades}`);
-    lines.push(`Win Rate: ${m.winRate.toFixed(1)}%`);
-    lines.push(`Avg Win: ${m.avgWin.toFixed(2)}`);
-    lines.push(`Avg Loss: ${m.avgLoss.toFixed(2)}`);
-    lines.push(`Largest Win: ${m.largestWin.toFixed(2)}`);
-    lines.push(`Largest Loss: ${m.largestLoss.toFixed(2)}`);
-    lines.push(`Max Drawdown: ${m.maxDrawdownOpen.toFixed(2)} (${m.maxDrawdownOpenPercent.toFixed(2)}%)`);
-    lines.push(`Max Drawdown (realized): ${m.maxDrawdownClosed.toFixed(2)} (${m.maxDrawdownClosedPercent.toFixed(2)}%)`);
-    lines.push(`Sharpe Ratio: ${formatAnnualised(m.sharpeRatio != null ? m.sharpeRatio.toFixed(3) : null, m.annualisationStatus)}`);
-    if (m.totalTrades === 0) {
-      lines.push('  Annualised ratios need at least one closed trade.');
-    } else if (m.annualisationStatus === 'insufficient') {
-      lines.push('  Annualised ratios need at least 30 calendar days of equity history.');
-    } else if (m.annualisationStatus === 'extrapolated' && m.sharpeRatio != null) {
-      lines.push(`  ${ANNUALISATION_FOOTNOTE}`);
-    }
-    lines.push(`Expectancy: ${m.expectancy.toFixed(2)}`);
-    lines.push(`Initial Capital: ${trading.initialCapital.toFixed(2)}`);
-    lines.push(`Final Equity: ${trading.finalEquity.toFixed(2)}`);
-    lines.push(`Minimum Balance: ${m.minimumBalance.toFixed(2)}`);
-  }
-
-  lines.push(separator);
-  return lines;
-}
-
-// ── Input Overrides Type ─────────────────────────────────────────────────────
-
-export type InputOverrides = Record<string, number | boolean | string>;
-
-function primitiveToQS(v: number | boolean | string) {
-  if (typeof v === 'boolean') return qsBool(v);
-  if (typeof v === 'number')  return qsNumber(v);
-  return qsString(v);
 }
 
 // ── Chart Instrument Selection ─────────────────────────────────────────────────
@@ -261,8 +89,8 @@ export interface UsePlaygroundReturn {
   run1: (code: string) => Promise<void>;
   clearConsole: () => void;
   status: string;
-  /** Get the JSONL run journal from the interpreter (null if no journal available). */
-  getJournal: () => JournalOutput | null;
+  /** Get the JSONL run journal from the worker (null if no journal available). */
+  getJournal: () => Promise<JournalOutput | null>;
   /** Input definitions collected after the latest execution. */
   inputDefinitions: InputDefinition[];
   /** Apply input overrides and re-execute the last script. */
@@ -295,6 +123,12 @@ export interface UsePlaygroundReturn {
   reloadChart: (opts?: { selection?: Partial<ChartSelection>; bars?: number }) => Promise<void>;
   /** Prime input overrides into the registry without executing (session restore). */
   primeInputOverrides: (overrides: InputOverrides) => void;
+  /** True while a worker execution is in flight (Run1 / inputs / history re-run). */
+  running: boolean;
+  /** Hard-cancel the running execution: terminate the worker and reset the chart to raw candles. */
+  cancelRun: () => void;
+  /** True when the latest execution produced a journal worth opening. */
+  journalReady: boolean;
 }
 
 // ── usePlayground Hook ────────────────────────────────────────────────
@@ -332,14 +166,25 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // toolbar selection until a file is picked, so the header reads this instead
   // of chartSelection (which would show stale query values).
   const [fileSeriesMeta, setFileSeriesMeta] = useState<{ symbol: string; timeframe: string } | null>(null);
+  // Execution lifecycle surfaced to the toolbar (Run↔Cancel) and console.
+  const [running, setRunning] = useState(false);
+  const [journalReady, setJournalReady] = useState(false);
 
   // The chart's container div. The ChartPanel is built in the mount effect below,
-  // alongside the interpreter, so the two can never describe different FrameModels.
+  // alongside the mirror, so the two can never describe different FrameModels.
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
 
-  // Reads inside async callbacks go through this ref so an in-flight fetch or run
-  // stops touching the interpreter once the page has unmounted.
-  const interpreterRef = useRef<QuantScriptInterpreter | null>(null);
+  // The live worker client. Async callbacks guard on its identity so a torn-down
+  // mount's fetch/run stops touching the UI (StrictMode remount, cancel, error).
+  const clientRef = useRef<ExecutionWorkerClient | null>(null);
+  // Main-side model the ChartPanel subscribes to; fed by worker messages.
+  const mirrorRef = useRef<FrameModelMirror | null>(null);
+  // Authoritative candle series + overrides. The worker is re-seeded from these
+  // on (re)spawn, so they — not the worker — are the source of truth.
+  const candlesRef = useRef<CandleSeries | null>(null);
+  const overridesRef = useRef<InputOverrides>({});
+  const hasCachedAstRef = useRef(false);
+  const runningRef = useRef(false);
 
   // The ChartPanel built in the mount effect. The history-loading wiring effect
   // reaches it through this ref; it is nulled in the mount effect's cleanup.
@@ -348,11 +193,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // Ref mirror of chartLoading so async callbacks (history paging) can bail
   // while a series replacement is in flight without stale state reads.
   const chartLoadingRef = useRef(false);
-
-  // Set during history-page re-executions: the run still refreshes the cached
-  // summary, but the report console lines and the auto-popup are suppressed so
-  // panning left doesn't spam the console or steal focus.
-  const suppressSummaryRef = useRef(false);
 
   // Selection key (`symbol|timeframe|datasource`) whose history fetch returned
   // nothing — the start of available data. Stops repeated fetch attempts (and
@@ -365,75 +205,111 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     consoleLinesRef.current.push({ line, level, rank });
   }, []);
 
-  // Create the interpreter, subscribe to its FrameModel, and attach the chart.
+  // ── Worker Message Handling ───────────────────────────────────────────────
+  const handleWorkerEvent = useCallback((ev: LabsWorkerEvent) => {
+    const mirror = mirrorRef.current;
+    switch (ev.type) {
+      case 'console':
+        for (const { line, level } of ev.lines) appendLog(line, level);
+        break;
+      case 'execution-start':
+        mirror?.applyExecutionStart(ev.metadata);
+        break;
+      case 'frame-batch':
+        mirror?.applyFrameBatch(ev.frames);
+        break;
+      case 'execution-end': {
+        mirror?.applyExecutionEnd(ev);
+        setInputDefinitions(ev.inputDefinitions);
+        hasCachedAstRef.current = ev.hasCachedAst;
+        setJournalReady(ev.journalEventCount > 0);
+        // Always refresh the cached summary; report lines + auto-popup are
+        // suppressed for history-page re-executions (reason === 'history').
+        if (ev.report) {
+          setBacktestSummary(ev.report);
+          if (ev.reason !== 'history') {
+            for (const line of ev.reportLines) appendLog(line, 'info');
+            setBacktestSummaryOpen(true);
+          }
+        }
+        if (ev.errorCount === 0) {
+          const ms = ev.executionTimeMs < 10 ? ev.executionTimeMs.toFixed(1) : Math.round(ev.executionTimeMs);
+          setStatus(`Done ${ev.framesExecuted}/${ev.totalFrames} in ${ms}ms`);
+        } else {
+          setStatus(`${ev.errorCount} error(s)`);
+        }
+        runningRef.current = false;
+        setRunning(false);
+        break;
+      }
+      case 'run-failed':
+        hasCachedAstRef.current = ev.hasCachedAst;
+        setStatus(ev.status);
+        runningRef.current = false;
+        setRunning(false);
+        break;
+    }
+  }, [appendLog]);
+
+  // Reuse the live client or create one and re-seed it from the authoritative
+  // refs (covers first mount, post-cancel respawn, and session priming).
+  const ensureWorker = useCallback((): ExecutionWorkerClient => {
+    if (clientRef.current) return clientRef.current;
+    const client = new ExecutionWorkerClient(createExecutionWorker(), {
+      onEvent: (ev) => {
+        if (clientRef.current !== client) return;
+        handleWorkerEvent(ev);
+      },
+      onError: (message) => {
+        if (clientRef.current !== client) return;
+        appendLog(`✗ Worker error: ${message}`, 'error');
+        setStatus('error');
+        runningRef.current = false;
+        setRunning(false);
+        client.terminate();
+        clientRef.current = null;
+      },
+    });
+    clientRef.current = client;
+    client.post({ type: 'init', series: candlesRef.current, overrides: overridesRef.current });
+    return client;
+  }, [appendLog, handleWorkerEvent]);
+
+  // Create the mirror, attach the chart, and spin up the execution worker.
   useEffect(() => {
-    const interpreter = createLabsInterpreter(appendLog);
-    interpreterRef.current = interpreter;
-    // A fresh interpreter has no load in flight; a stale flag from a torn-down
-    // mount's fetch must not wedge history paging off.
+    // A fresh mount has no load in flight; a stale flag from a torn-down mount's
+    // fetch must not wedge history paging off.
     chartLoadingRef.current = false;
     historyExhaustedKeyRef.current = null;
-    const frameModel = interpreter.getFrameModel();
+
+    const mirror = new FrameModelMirror();
+    mirrorRef.current = mirror;
 
     const chartPanel = chartContainerRef.current
       ? new ChartPanel(chartContainerRef.current)
       : null;
     chartPanelRef.current = chartPanel;
-    chartPanel?.subscribeToModel(frameModel);
+    chartPanel?.subscribeToModel(mirror);
 
-    // Subscribe to execution-end for status updates and backtest report, and to
-    // data changes for the chart's loaded-bar count.
-    const unsubscribeModel = frameModel.subscribe((event, model) => {
+    // The mirror only drives the header's loaded-bar count here; ChartPanel has
+    // its own subscription for rendering.
+    const unsubscribeModel = mirror.subscribe((event, model) => {
       if (event === 'candles' || event === 'clear') {
         setChartBarCount(model.input.series?.candles?.length ?? 0);
       }
-      if (event === 'execution-end') {
-        // Generate backtest report for strategy scripts
-        if (model.state.scriptMetadata?.mode === 'strategy' && model.outputs.trading) {
-          if (!suppressSummaryRef.current) {
-            const reportLines = generateReportLines(model);
-            for (const line of reportLines) {
-              appendLog(line, 'info');
-            }
-          }
-
-          // Populate backtest summary popup from the shared report model.
-          // Always rebuilt so a reopened summary reflects the latest run; the
-          // auto-open is suppressed during history-page re-executions.
-          const trading = model.outputs.trading;
-          const candles = model.input.series?.candles ?? [];
-          const inputs = Object.fromEntries(
-            (model.outputs.inputs ?? [])
-              .filter(inp => inp.defval != null)
-              .map(inp => [inp.title ?? inp.id, inp.defval as number | boolean | string])
-          );
-          if (!suppressSummaryRef.current) setBacktestSummaryOpen(true);
-          setBacktestSummary(buildLabsReport(trading, candles, {
-            symbol: model.input.series?.instrument.symbol ?? '',
-            timeframe: model.input.series?.timeframe ?? '',
-            inputs,
-          }));
-        }
-
-        // Update status badge with execution summary
-        const errorCount = model.state.errorCount;
-        if (errorCount === 0) {
-          const { framesExecuted, totalFrames, executionTimeMs } = model.state;
-          const ms = executionTimeMs < 10 ? executionTimeMs.toFixed(1) : Math.round(executionTimeMs);
-          setStatus(`Done ${framesExecuted}/${totalFrames} in ${ms}ms`);
-        } else {
-          setStatus(`${errorCount} error(s)`);
-        }
-      }
     });
+
+    ensureWorker();
 
     return () => {
       chartPanel?.destroy();
       chartPanelRef.current = null;
       unsubscribeModel();
-      interpreterRef.current = null;
+      clientRef.current?.terminate();
+      clientRef.current = null;
+      mirrorRef.current = null;
     };
-  }, [appendLog]);
+  }, [appendLog, ensureWorker]);
 
   // ── Chart Instrument Reload ───────────────────────────────────────────────
   //
@@ -442,8 +318,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // the window is always the fixed view-bars count ending now. Auto-execute is
   // off for labs, so this repaints candles without executing.
   const reloadChart = useCallback(async (opts?: { selection?: Partial<ChartSelection>; bars?: number }) => {
-    const interpreter = interpreterRef.current;
-    if (!interpreter) return;
+    const mirror = mirrorRef.current;
+    if (!mirror) return;
 
     if (opts?.selection) {
       const next = { ...chartSelectionRef.current, ...opts.selection };
@@ -481,36 +357,38 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         to: Math.floor(Date.now() / 1000),
       });
 
-      // The interpreter this load was started for may have been torn down while
-      // the fetch was in flight (Strict Mode remount, unmount); its replacement
-      // has its own load.
-      if (interpreterRef.current !== interpreter) return;
+      // The mirror this load was started for may have been torn down while the
+      // fetch was in flight (Strict Mode remount, unmount); its replacement has
+      // its own load.
+      if (mirrorRef.current !== mirror) return;
 
       if (result.candles.length === 0) {
         appendLog(`✗ Chart: ${source.label} returned no candles for ${symbol} (${timeframe}) — chart left unchanged.`, 'error');
         return;
       }
 
-      await interpreter.loadCandles(result);
+      candlesRef.current = result;
+      mirror.setCandles(result);
+      ensureWorker().post({ type: 'setCandles', series: result });
       historyExhaustedKeyRef.current = null;
       appendLog(`✓ Chart: ${result.candles.length} bars of ${symbol} (${timeframe}) from ${source.label}.`, 'info');
     } catch (err) {
       appendLog(`✗ Chart reload failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
-      if (interpreterRef.current === interpreter) {
+      if (mirrorRef.current === mirror) {
         chartLoadingRef.current = false;
         setChartLoading(false);
       }
     }
-  }, [appendLog]);
+  }, [appendLog, ensureWorker]);
 
   // Load a user-picked file through the active 'file' source. The series' own
   // metadata becomes the toolbar selection so the header never lies about what
   // is charted; Run1 then executes on exactly these bars. Several files at once
   // go through the source's loadFiles, which parses and merges them host-side.
   const loadFileToChart = useCallback(async (fileOrFiles: File | File[]) => {
-    const interpreter = interpreterRef.current;
-    if (!interpreter) return;
+    const mirror = mirrorRef.current;
+    if (!mirror) return;
     const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
     if (files.length === 0) return;
 
@@ -537,16 +415,18 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         result = await source.loadFile(files[0]);
       }
 
-      // The interpreter may have been torn down while parsing (Strict Mode
-      // remount, unmount); its replacement has its own load.
-      if (interpreterRef.current !== interpreter) return;
+      // The mirror may have been torn down while parsing (Strict Mode remount,
+      // unmount); its replacement has its own load.
+      if (mirrorRef.current !== mirror) return;
 
       if (result.candles.length === 0) {
         appendLog(`✗ Chart: ${label} contained no candles — chart left unchanged.`, 'error');
         return;
       }
 
-      await interpreter.loadCandles(result);
+      candlesRef.current = result;
+      mirror.setCandles(result);
+      ensureWorker().post({ type: 'setCandles', series: result });
       historyExhaustedKeyRef.current = null;
       const next: ChartSelection = {
         symbol: result.instrument.symbol,
@@ -560,12 +440,12 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     } catch (err) {
       appendLog(`✗ File load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
-      if (interpreterRef.current === interpreter) {
+      if (mirrorRef.current === mirror) {
         chartLoadingRef.current = false;
         setChartLoading(false);
       }
     }
-  }, [appendLog]);
+  }, [appendLog, ensureWorker]);
 
   // Apply one selector change, then repaint the chart with the new selection.
   const applyChartSelection = useCallback(async (patch: Partial<ChartSelection>) => {
@@ -592,196 +472,55 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
   // ── Execution Under the Labs Rules ────────────────────────────────────────
 
-  // The sanitized AST from the last parse. The inputs panel re-executes this one,
-  // so a parameter change cannot slip back to the script's own declarations.
-  const labsAstRef = useRef<ReturnType<typeof parse>['ast']>(null);
+  // Run once: execute the script over the bars the chart has loaded. The worker
+  // owns parsing/sanitizing/execution; this guards re-entrancy, resets the UI,
+  // and handles the empty-bars fallback (host-side data load) before posting.
+  const run1 = useCallback(async (code: string) => {
+    if (runningRef.current) return;
+    runningRef.current = true;
+    setRunning(true);
+    setStatus('running...');
+    consoleLinesRef.current = [];
+    setBacktestSummary(null);
+    setBacktestSummaryOpen(false);
+    setJournalReady(false);
 
-  /**
-   * Parse, sanitize and execute a script the labs way: mode forced by
-   * resolveLabsMode, broker()/data()/candles() stripped, and the bars taken from
-   * whatever the chart has loaded. Both entry points (Run1 and the inputs panel)
-   * come through here.
-   */
-  const executeLabsAst = useCallback(async (code: string): Promise<boolean> => {
-    const interpreter = interpreterRef.current;
-    if (!interpreter) return false;
-
-    let ast: NonNullable<ReturnType<typeof parse>['ast']> | null = null;
-    try {
-      const parsed = parse(code);
-      if (parsed.errors.length > 0 || !parsed.ast) {
-        appendLog('✗ Script has parse errors. Fix them and try again.', 'error');
-        for (const err of parsed.errors) {
-          appendLog(`  ${err}`, 'error');
-        }
-        setStatus('parse error');
-        return false;
-      }
-      ast = parsed.ast;
-    } catch (err) {
-      appendLog(`✗ Parse error: ${err instanceof Error ? err.message : String(err)}`, 'error');
-      setStatus('parse error');
-      return false;
-    }
-    if (!ast) return false;
-
-    // mode() is overridden by labs; forwardtest and live are downgraded to backtest.
-    const declaredMode = ast.modeDecl ? extractModeConfig(ast.modeDecl).mode : undefined;
-    const labsMode = resolveLabsMode(declaredMode);
-    if (declaredMode) {
-      if (declaredMode.toLowerCase() !== labsMode) {
-        appendLog(`↷ mode() "${declaredMode}" overridden by labs — running as ${labsMode}.`, 'warn');
-      } else {
-        appendLog(`↷ mode() "${declaredMode}" — labs runs ${labsMode} on the toolbar's candles.`, 'info');
-      }
-    }
-    interpreter.setModeOverride(labsMode);
-
-    // Say which script declarations the toolbar replaces, so the console states
-    // which configuration actually took effect.
-    if (ast.candlesDecls?.length) {
-      appendLog('↷ candles() overridden by the toolbar — runs use the chart’s symbol / timeframe / source selection.', 'info');
-    }
-    if (ast.brokerDecls?.length) {
-      appendLog('↷ broker() overridden by labs — the simulator’s own defaults apply; the effective capital, fees and spread are shown in the Backtest Summary.', 'info');
-    }
-    if (ast.dataLoadCalls?.length) {
-      appendLog(`↷ data() not loaded — labs fetches no secondary feeds; references to them read as null.`, 'warn');
-    }
-    if (ast.ticksDecls?.length) {
-      appendLog('↷ ticks() not streamed — labs runs on historical candles only.', 'info');
-    }
-
-    // The bars are the chart's. If Run1 was pressed before the chart's own load
-    // landed, load the current selection first rather than executing on nothing.
-    let bars = interpreter.getFrameModel().input.series?.candles ?? [];
-    if (bars.length === 0) {
+    // If Run1 was pressed before the chart's own load landed, load the current
+    // selection first rather than executing on nothing.
+    if (!candlesRef.current || candlesRef.current.candles.length === 0) {
       appendLog('→ No candles loaded — loading the current chart selection first.', 'info');
       await reloadChart();
-      bars = interpreter.getFrameModel().input.series?.candles ?? [];
-    }
-    if (bars.length === 0) {
-      appendLog('✗ No candles available for this selection — nothing to execute.', 'error');
-      setStatus('error');
-      return false;
     }
 
-    const labsAst = sanitizeAstForLabs(ast);
-    labsAstRef.current = labsAst;
+    ensureWorker().post({ type: 'run', code });
+  }, [appendLog, reloadChart, ensureWorker]);
 
-    // updateCode primes the interpreter's cached code and clears its setup flag so
-    // this is a cold cycle. It does not execute (auto-execute is off), and the run
-    // below uses the sanitized AST rather than the cached one.
-    interpreter.updateCode(code);
-
-    try {
-      await interpreter.executeWithDataFrame(labsAst, new DataFrame(bars), bars, 0);
-    } catch (err) {
-      appendLog(`✗ Execution failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-      setStatus('error');
-      return false;
-    }
-
-    setInputDefinitions(interpreter.getInputRegistry().getDefinitions());
-    return true;
-  }, [appendLog, reloadChart]);
-
-  // Run once: execute the script over the bars the chart has loaded.
-  const run1 = useCallback(async (code: string) => {
-    const interpreter = interpreterRef.current;
-    if (!interpreter) return;
-
+  // Apply input overrides and re-execute the last script in the worker using a
+  // light reset. Ignored while a run is in flight or before the first Run1.
+  const applyInputOverrides = useCallback((overrides: InputOverrides) => {
+    if (runningRef.current || !hasCachedAstRef.current) return;
+    runningRef.current = true;
+    setRunning(true);
     setStatus('running...');
-
-    // reset() clears the FrameModel, which in labs is where the chart's data
-    // lives — so keep the series and put it straight back rather than re-fetch.
-    const series = interpreter.getFrameModel().input.series;
-
-    interpreter.reset();
     consoleLinesRef.current = [];
     setBacktestSummary(null);
     setBacktestSummaryOpen(false);
+    setJournalReady(false);
 
-    if (series && series.candles.length > 0) {
-      await interpreter.loadCandles(series);
-    }
-
-    await executeLabsAst(code);
-  }, [executeLabsAst]);
-
-  // Re-execute the cached sanitized AST over the chart's current bars with a
-  // light reset (candles preserved). Shared by the inputs panel and lazy
-  // history prepends — never the script's own declarations, so every re-run
-  // stays inside the labs rules.
-  const reexecuteCachedAst = useCallback(async (): Promise<void> => {
-    const interpreter = interpreterRef.current;
-    const labsAst = labsAstRef.current;
-    if (!interpreter || !labsAst) return;
-
-    const bars = interpreter.getFrameModel().input.series?.candles ?? [];
-    if (bars.length === 0) {
-      appendLog('✗ No candles loaded — nothing to re-run.', 'error');
-      setStatus('error');
-      return;
-    }
-
-    interpreter.resetForReExecution();
-
-    try {
-      await interpreter.executeWithDataFrame(labsAst, new DataFrame(bars), bars, 0);
-    } catch (err) {
-      appendLog(`✗ Execution failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-      setStatus('error');
-      return;
-    }
-
-    // Re-collect input definitions
-    setInputDefinitions(interpreter.getInputRegistry().getDefinitions());
-  }, [appendLog]);
-
-  // Apply input overrides and re-execute the last script using a light reset.
-  // Preserves the chart's candle data and re-runs the sanitized AST from the last
-  // Run1 — never the script's own declarations, so a parameter sweep stays inside
-  // the labs rules.
-  const applyInputOverrides = useCallback(async (overrides: InputOverrides) => {
-    const interpreter = interpreterRef.current;
-    const labsAst = labsAstRef.current;
-    if (!interpreter || !labsAst) return;
-
-    const bars = interpreter.getFrameModel().input.series?.candles ?? [];
-    if (bars.length === 0) {
-      appendLog('✗ No candles loaded — nothing to re-run.', 'error');
-      setStatus('error');
-      return;
-    }
-
-    setStatus('running...');
-    consoleLinesRef.current = [];
-    // Dismiss stale summary so the old popup doesn't linger while re-executing
-    setBacktestSummary(null);
-    setBacktestSummaryOpen(false);
-
-    // Apply overrides to the interpreter's input registry
-    const registry = interpreter.getInputRegistry();
-    for (const [id, val] of Object.entries(overrides)) {
-      registry.setOverride(id, primitiveToQS(val));
-    }
-
-    await reexecuteCachedAst();
-  }, [appendLog, reexecuteCachedAst]);
+    overridesRef.current = { ...overridesRef.current, ...overrides };
+    ensureWorker().post({ type: 'applyOverrides', overrides });
+  }, [ensureWorker]);
 
   // ── Lazy History Loading ──────────────────────────────────────────────────
   //
   // The chart calls this when the user drag-pans left past the loaded window.
-  // Per the settled design (.qoder/plan-dynamic-history-loading.md) the callback
-  // returns null and the chart rebuilds through its FrameModel subscription:
-  // fetch one older page through the injected source, prepend it into the
-  // interpreter's series, and re-execute the cached AST so indicators and
-  // trades recompute over the extended window. chart.prependBars is NOT used —
-  // it would NaN-pad indicators instead of recomputing them.
+  // Per the settled design the callback returns null and the chart rebuilds
+  // through its FrameModel subscription: fetch one older page through the
+  // injected source, prepend it into the mirror + worker series, and let the
+  // worker re-execute the cached AST (reason 'history' — no report spam/popup).
   const loadHistoryPage = useCallback(async (beforeTs: number, count: number): Promise<Candle[] | null> => {
-    const interpreter = interpreterRef.current;
-    if (!interpreter || chartLoadingRef.current) return null;
+    const mirror = mirrorRef.current;
+    if (!mirror || chartLoadingRef.current || runningRef.current) return null;
 
     const { symbol, timeframe, datasource } = chartSelectionRef.current;
     const selectionKey = `${symbol}|${timeframe}|${datasource}`;
@@ -794,12 +533,12 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     try {
       const result = await source.load({ symbol, timeframe, bars, to: beforeTs - 1 });
 
-      // Bail if the interpreter was replaced or the selection moved on while
-      // the fetch was in flight — the page belongs to a series no longer shown.
-      if (interpreterRef.current !== interpreter) return null;
+      // Bail if the mirror was replaced or the selection moved on while the
+      // fetch was in flight — the page belongs to a series no longer shown.
+      if (mirrorRef.current !== mirror) return null;
       const cur = chartSelectionRef.current;
       if (cur.symbol !== symbol || cur.timeframe !== timeframe || cur.datasource !== datasource) return null;
-      if (chartLoadingRef.current) return null;
+      if (chartLoadingRef.current || runningRef.current) return null;
 
       // Mandatory: frame-model prepend concatenates without filtering, and the
       // source's page can overlap the loaded window at its newest edge.
@@ -810,23 +549,24 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         return null;
       }
 
-      await interpreter.prependCandles(older);
+      const series = candlesRef.current;
+      if (!series) return null;
+      candlesRef.current = { ...series, candles: [...older, ...series.candles] };
+      mirror.prependCandles(older);
+      ensureWorker().post({ type: 'prependCandles', bars: older });
       appendLog(`← History: +${older.length} earlier bars of ${symbol} (${timeframe}).`, 'info');
 
-      if (labsAstRef.current) {
-        suppressSummaryRef.current = true;
-        try {
-          await reexecuteCachedAst();
-        } finally {
-          suppressSummaryRef.current = false;
-        }
+      // The worker re-executes iff a cached AST exists; mirror that in the UI.
+      if (hasCachedAstRef.current) {
+        runningRef.current = true;
+        setRunning(true);
       }
     } catch (err) {
       appendLog(`✗ History load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     }
     // Null by design: the chart rebuilds from the FrameModel 'prepend' event.
     return null;
-  }, [appendLog, reexecuteCachedAst]);
+  }, [appendLog, ensureWorker]);
 
   // Wire the chart's pan-left history seam to the loader. The setter takes a
   // non-nullable function, so teardown installs a no-op rather than null.
@@ -837,20 +577,38 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     };
   }, [loadHistoryPage]);
 
-  // Prime input overrides into the registry without executing — used by
-  // session restore before the first Run1. Overrides survive interpreter resets.
+  // Prime input overrides into the worker registry without executing — used by
+  // session restore before the first Run1. Merged into the authoritative ref so
+  // a respawn re-seeds them too.
   const primeInputOverrides = useCallback((overrides: InputOverrides) => {
-    const registry = interpreterRef.current?.getInputRegistry();
-    if (!registry) return;
-    for (const [id, val] of Object.entries(overrides)) {
-      registry.setOverride(id, primitiveToQS(val));
-    }
+    overridesRef.current = { ...overridesRef.current, ...overrides };
+    ensureWorker().post({ type: 'primeOverrides', overrides });
+  }, [ensureWorker]);
+
+  // Get the JSONL journal from the worker (lazy RPC; null if no client/journal).
+  const getJournal = useCallback((): Promise<JournalOutput | null> => {
+    return clientRef.current?.getJournal() ?? Promise.resolve(null);
   }, []);
 
-  // Get JSONL journal from interpreter
-  const getJournal = useCallback((): JournalOutput | null => {
-    return interpreterRef.current?.getRunJournal() ?? null;
-  }, []);
+  // Hard-cancel: terminate the worker (kills runaway sync builtins too), reset
+  // the chart to raw candles, and let the next command respawn + re-seed.
+  const cancelRun = useCallback(() => {
+    const client = clientRef.current;
+    if (client) {
+      client.terminate();
+      clientRef.current = null;
+    }
+    runningRef.current = false;
+    setRunning(false);
+    setStatus('cancelled');
+    appendLog('✗ Execution cancelled.', 'warn');
+    setJournalReady(false);
+    const mirror = mirrorRef.current;
+    if (mirror) {
+      mirror.clear();
+      if (candlesRef.current) mirror.setCandles(candlesRef.current);
+    }
+  }, [appendLog]);
 
   // Clear console
   const clearConsole = useCallback(() => {
@@ -890,5 +648,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setChartDatasource,
     reloadChart,
     primeInputOverrides,
+    running,
+    cancelRun,
+    journalReady,
   };
 }

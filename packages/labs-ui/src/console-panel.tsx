@@ -10,12 +10,14 @@ interface ConsolePanelProps {
   level: string;
   onLevelChange: (level: string) => void;
   onClear: () => void;
-  getJournal: () => JournalOutput | null;
+  getJournal: () => Promise<JournalOutput | null>;
+  /** True when the latest execution produced a journal worth opening. */
+  journalReady: boolean;
   hasSummary: boolean;
   onShowSummary: () => void;
 }
 
-export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJournal, hasSummary, onShowSummary }: ConsolePanelProps) {
+export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJournal, journalReady, hasSummary, onShowSummary }: ConsolePanelProps) {
   const outputRef = useRef<HTMLDivElement>(null);
   const lastRenderedRef = useRef(0);
   const jsonlPopupRef = useRef<Window | null>(null);
@@ -94,11 +96,11 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
     }).catch(() => {});
   }, [linesRef]);
 
-  // Show JSONL journal popup
+  // Show JSONL journal popup. The journal lives in the worker, so it arrives via
+  // an async RPC; the popup must still be opened synchronously in this click
+  // handler to stay popup-blocker safe, then filled once the RPC resolves.
   const handleShowJsonl = useCallback(() => {
-    const journal = getJournal();
-    if (!journal || journal.lines.length === 0) {
-      // Append a message to the console
+    if (!journalReady) {
       const output = outputRef.current;
       if (output) {
         const div = document.createElement('div');
@@ -110,10 +112,13 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
       return;
     }
 
-    // If popup already open, focus it and refresh content
+    // If popup already open, focus it and refresh content after the RPC.
     if (jsonlPopupRef.current && !jsonlPopupRef.current.closed) {
-      jsonlPopupRef.current.focus();
-      writeJsonlContent(jsonlPopupRef.current, journal);
+      const existing = jsonlPopupRef.current;
+      existing.focus();
+      void getJournal().then(journal => {
+        if (journal && !existing.closed) writeJsonlContent(existing, journal);
+      });
       return;
     }
 
@@ -130,8 +135,10 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
       return;
     }
     jsonlPopupRef.current = popup;
-    writeJsonlContent(popup, journal);
-  }, [getJournal]);
+    void getJournal().then(journal => {
+      if (journal && !popup.closed) writeJsonlContent(popup, journal);
+    });
+  }, [getJournal, journalReady]);
 
   return (
     <div className="qs-console-pane">

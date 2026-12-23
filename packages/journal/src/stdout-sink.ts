@@ -47,6 +47,11 @@ export class StdoutSink implements RunSink {
   }
 
   write(event: RunEvent): void {
+    // account.snapshot fires once per simulated day and its stdout line has no
+    // data summary — echoing every snapshot floods the console on long
+    // backtests. The JSONL sink still records every snapshot for parsers.
+    if (event.type === 'account.snapshot') return;
+
     const line = this.format(event);
     // trade.requested and console.journal are high-volume machine-readable
     // events (per-bar reconcile / basket geometry in grid strategies) — demote
