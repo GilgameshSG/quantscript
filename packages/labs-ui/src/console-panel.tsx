@@ -7,18 +7,15 @@ import type { JournalOutput } from '@quantscript/lang';
 
 interface ConsolePanelProps {
   linesRef: React.MutableRefObject<ConsoleEntry[]>;
-  level: string;
-  onLevelChange: (level: string) => void;
-  onClear: () => void;
-  getJournal: () => Promise<JournalOutput | null>;
-  /** True when the latest execution produced a journal worth opening. */
-  journalReady: boolean;
+  /** The output element the controls also write to (inline notices, clear). */
+  outputRef: React.RefObject<HTMLDivElement | null>;
+  /** Warn/error tallies updated by the existing polling loop (no extra timers). */
+  onCountsChange?: (counts: { warn: number; error: number }) => void;
 }
 
-export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJournal, journalReady }: ConsolePanelProps) {
-  const outputRef = useRef<HTMLDivElement>(null);
+export function ConsolePanel({ linesRef, outputRef, onCountsChange }: ConsolePanelProps) {
   const lastRenderedRef = useRef(0);
-  const jsonlPopupRef = useRef<Window | null>(null);
+  const countsRef = useRef({ warn: 0, error: 0 });
 
   // Imperatively append new lines as they arrive
   const renderNewLines = useCallback(() => {
@@ -32,9 +29,12 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
     if (lines.length < lastRenderedRef.current) {
       output.innerHTML = '';
       lastRenderedRef.current = 0;
+      countsRef.current = { warn: 0, error: 0 };
+      onCountsChange?.({ ...countsRef.current });
     }
 
     const startIndex = lastRenderedRef.current;
+    let countsChanged = false;
 
     for (let i = startIndex; i < lines.length; i++) {
       const entry = lines[i];
@@ -44,16 +44,19 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
       div.dataset.level = entry.level;
       div.textContent = entry.line;
       output.appendChild(div);
+      if (entry.level === 'warn') { countsRef.current.warn++; countsChanged = true; }
+      if (entry.level === 'error') { countsRef.current.error++; countsChanged = true; }
     }
 
     lastRenderedRef.current = lines.length;
+    if (countsChanged) onCountsChange?.({ ...countsRef.current });
 
     // Only auto-scroll if user is already near the bottom (within 40px)
     const isNearBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 40;
     if (isNearBottom) {
       output.scrollTop = output.scrollHeight;
     }
-  }, [linesRef]);
+  }, [linesRef, outputRef, onCountsChange]);
 
   // Poll for new lines (avoids re-renders per log line)
   useEffect(() => {
@@ -61,18 +64,66 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
     return () => clearInterval(interval);
   }, [renderNewLines]);
 
-  // Apply level filter
-  useEffect(() => {
-    const output = outputRef.current;
-    if (!output) return;
+  return (
+    <div className="qs-console-pane">
+      <div ref={outputRef} className="qs-console-output" />
+    </div>
+  );
+}
 
-    const minRank = LEVEL_RANK[level] ?? 1;
-    const lineEls = output.querySelectorAll<HTMLDivElement>('.qs-log-line');
-    for (const el of lineEls) {
-      const rank = parseInt(el.dataset.rank ?? '1', 10);
-      el.style.display = rank >= minRank ? '' : 'none';
-    }
-  }, [level]);
+// ── Controls (rendered in the accordion section header) ────────────────────
+
+interface ConsoleControlsProps {
+  level: string;
+  onLevelChange: (level: string) => void;
+  copied: boolean;
+  onCopy: () => void;
+  onClear: () => void;
+  onJsonl: () => void;
+}
+
+export function ConsoleControls({ level, onLevelChange, copied, onCopy, onClear, onJsonl }: ConsoleControlsProps) {
+  return (
+    <div className="qs-console-controls">
+      <select
+        className="qs-console-filter"
+        value={level}
+        onChange={(e) => onLevelChange(e.target.value)}
+        title="Minimum log level"
+      >
+        <option value="debug">DEBUG</option>
+        <option value="info">INFO</option>
+        <option value="notice">NOTICE</option>
+        <option value="warn">WARN</option>
+        <option value="error">ERROR</option>
+      </select>
+      <button className="qs-console-jsonl" onClick={onJsonl} title="View structured run journal">
+        JSONL
+      </button>
+      <button className="qs-console-clear" onClick={onCopy} title="Copy console contents to clipboard">
+        {copied ? 'Copied!' : 'Copy'}
+      </button>
+      <button className="qs-console-clear" onClick={onClear} title="Clear console">
+        Clear
+      </button>
+    </div>
+  );
+}
+
+interface UseConsoleControlsOptions {
+  linesRef: React.MutableRefObject<ConsoleEntry[]>;
+  outputRef: React.RefObject<HTMLDivElement | null>;
+  onClear: () => void;
+  getJournal: () => Promise<JournalOutput | null>;
+  /** True when the latest execution produced a journal worth opening. */
+  journalReady: boolean;
+}
+
+/** Handlers for the console controls. Lives with the workbench so the controls
+ *  can render inside the accordion header row (one header row, no second bar). */
+export function useConsoleControls({ linesRef, outputRef, onClear, getJournal, journalReady }: UseConsoleControlsOptions) {
+  const jsonlPopupRef = useRef<Window | null>(null);
+  const [copied, setCopied] = useState(false);
 
   // Clear console
   const handleClear = useCallback(() => {
@@ -80,12 +131,10 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
     if (output) {
       output.innerHTML = '';
     }
-    lastRenderedRef.current = 0;
     onClear();
-  }, [onClear]);
+  }, [outputRef, onClear]);
 
   // Copy console contents to clipboard
-  const [copied, setCopied] = useState(false);
   const handleCopy = useCallback(() => {
     const text = linesRef.current.map((e) => e.line).join('\n');
     navigator.clipboard.writeText(text).then(() => {
@@ -136,39 +185,22 @@ export function ConsolePanel({ linesRef, level, onLevelChange, onClear, getJourn
     void getJournal().then(journal => {
       if (journal && !popup.closed) writeJsonlContent(popup, journal);
     });
-  }, [getJournal, journalReady]);
+  }, [getJournal, journalReady, outputRef]);
 
-  return (
-    <div className="qs-console-pane">
-      <div className="qs-console-header">
-        <span className="qs-console-title">Console</span>
-        <div className="qs-console-actions">
-          <select
-            className="qs-console-filter"
-            value={level}
-            onChange={(e) => onLevelChange(e.target.value)}
-            title="Minimum log level"
-          >
-            <option value="debug">DEBUG</option>
-            <option value="info">INFO</option>
-            <option value="notice">NOTICE</option>
-            <option value="warn">WARN</option>
-            <option value="error">ERROR</option>
-          </select>
-          <button className="qs-console-jsonl" onClick={handleShowJsonl} title="View structured run journal">
-            JSONL
-          </button>
-          <button className="qs-console-clear" onClick={handleCopy} title="Copy console contents to clipboard">
-            {copied ? 'Copied!' : 'Copy'}
-          </button>
-          <button className="qs-console-clear" onClick={handleClear} title="Clear console">
-            Clear
-          </button>
-        </div>
-      </div>
-      <div ref={outputRef} className="qs-console-output" />
-    </div>
-  );
+  return { copied, handleClear, handleCopy, handleShowJsonl };
+}
+
+// ── Level filter ────────────────────────────────────────────────────────────
+
+/** Hide lines below the selected level. DOM-driven so it needs no re-render. */
+export function applyConsoleLevelFilter(output: HTMLDivElement | null, level: string): void {
+  if (!output) return;
+  const minRank = LEVEL_RANK[level] ?? 1;
+  const lineEls = output.querySelectorAll<HTMLDivElement>('.qs-log-line');
+  for (const el of lineEls) {
+    const rank = parseInt(el.dataset.rank ?? '1', 10);
+    el.style.display = rank >= minRank ? '' : 'none';
+  }
 }
 
 // ── JSONL Popup Content Writer ──────────────────────────────────────────────
@@ -187,7 +219,7 @@ function writeJsonlContent(win: Window, journal: JournalOutput): void {
   .actions { display: flex; gap: 6px; }
   .actions button { background: #313244; border: 1px solid #45475a; color: #cdd6f4; padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 11px; }
   .actions button:hover { background: #45475a; }
-  .event { margin-bottom: 4px; padding: 6px 8px; border-radius: 4px; background: #181825; border-left: 3px solid #45475a; }
+  .event { margin-bottom: 4px; padding: 6px 8px; background: #181825; border-left: 3px solid #45475a; }
   .event.INFO { border-left-color: #89b4fa; }
   .event.NOTICE { border-left-color: #a6e3a1; }
   .event.WARN { border-left-color: #f9e2af; }
@@ -236,7 +268,7 @@ function render() {
         '<div class="event-head">' +
         '<span class="event-type">' + (e.type||'') + '</span>' +
         '<span class="event-level">' + (e.level||'') + '</span>' +
-        '<span class="event-time">' + (e.ts ? new Date(e.ts).toISOString().slice(11,23) : '') + '</span>' +
+        '<span class="event-time">' + (e.ts ? new Date(e.ts).toISOString() : '') + '</span>' +
         '</div>' +
         (data ? '<div class="event-data">' + escapeHtml(data) + '</div>' : '') +
         '</div>';

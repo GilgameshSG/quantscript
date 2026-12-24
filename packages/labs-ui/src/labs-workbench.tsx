@@ -18,10 +18,20 @@ import { useHorizontalSplitter, useVerticalSplitter } from './use-splitter';
 import { EditorPanel } from './editor-panel';
 import { EditorToolbar } from './editor-toolbar';
 import type { CurrentFile } from './use-editor-file';
-import { ConsolePanel } from './console-panel';
-import { InputPanel } from './input-panel';
+import { ConsolePanel, ConsoleControls, useConsoleControls, applyConsoleLevelFilter } from './console-panel';
+import { InputsForm } from './input-panel';
+import { SimBrokerPanel } from './sim-broker-panel';
+import { AccordionSection } from './accordion-section';
 import { ReportPane } from './report-pane';
 import { extractDeclaredCandles } from './declared-candles';
+import {
+  DEFAULT_BROKER_FORM,
+  formToOverride,
+  overrideToForm,
+  extractBrokerSeed,
+  sanitizeBrokerForm,
+  type BrokerFormState,
+} from './broker-config';
 import type { LabsDataSource } from './data-source';
 import './labs.css';
 
@@ -60,6 +70,10 @@ export interface LabsWorkbenchProps {
   /** When false, query sources are not fetched on mount; the chart starts
    *  blank until a selector changes or Run1 loads the current selection. */
   autoLoadChart?: boolean;
+  /** When true (default), a session-restored script runs automatically on
+   *  load. Hosts that are about to load a script of their own (e.g. a pending
+   *  ?scriptId= fetch) pass false so the two runs don't race. */
+  autoRunOnRestore?: boolean;
   /** Host dialogs (cloud save / auth gate) rendered last inside the .qs-labs
    *  root so they pick up its scoped CSS and paint above the editor overlay. */
   children?: ReactNode;
@@ -73,7 +87,7 @@ export interface LabsWorkbenchProps {
  * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, onScriptLoaded, autoLoadChart = true, children },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, onScriptLoaded, autoLoadChart = true, autoRunOnRestore = true, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -108,25 +122,54 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
 
   const {
     chartContainerRef, consoleLinesRef, run1, clearConsole, status, getJournal,
-    inputDefinitions, applyInputOverrides, backtestSummary, chartSelection, fileSeriesMeta,
+    inputDefinitions, applyInputOverrides, setBrokerConfig, runErrorSignal, backtestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, chartLoading, chartBarCount, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
   } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars });
 
   const [logLevel, setLogLevel] = useState('debug');
-  const [inputPanelOpen, setInputPanelOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Console output element is shared by the panel and its header controls.
+  const consoleOutputRef = useRef<HTMLDivElement | null>(null);
+  const consoleControls = useConsoleControls({
+    linesRef: consoleLinesRef,
+    outputRef: consoleOutputRef,
+    onClear: clearConsole,
+    getJournal,
+    journalReady,
+  });
+  useEffect(() => {
+    applyConsoleLevelFilter(consoleOutputRef.current, logLevel);
+  }, [logLevel]);
+
+  // Right-pane accordion: Parameters / Sim Broker / Console. Sections collapse
+  // independently; content stays mounted so console polling and form state survive.
+  const [accordion, setAccordion] = useState({ parameters: true, simBroker: false, console: true });
+  const [consoleCounts, setConsoleCounts] = useState({ warn: 0, error: 0 });
+  // Sim Broker form. broker() seeds it while pristine; the first user edit (or
+  // a session-restored form) makes it user-owned and it wins from then on.
+  const [brokerForm, setBrokerForm] = useState<BrokerFormState>({ ...DEFAULT_BROKER_FORM });
+  const [brokerDirty, setBrokerDirty] = useState(false);
+  const lastSeedSigRef = useRef<string | null>(null);
+  const lastSeedErrRef = useRef<string | null>(null);
 
   // Full-screen code-editor overlay. EditorPanel stays mounted while hidden so
   // undo history and the native file handle survive open/close cycles.
   const [editorOpen, setEditorOpen] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
+  // Whichever button opened the overlay gets focus back on close.
+  const lastOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const paramsEditRef = useRef<HTMLButtonElement | null>(null);
   // Shared native file handle: a file opened from the main-screen toolbar can be
   // saved (overwrite) from the overlay editor and vice versa.
   const currentFileRef = useRef<CurrentFile | null>(null);
+  const openEditor = useCallback((opener?: HTMLButtonElement | null) => {
+    lastOpenerRef.current = opener ?? null;
+    setEditorOpen(true);
+  }, []);
   const closeEditor = useCallback(() => {
     setEditorOpen(false);
-    editButtonRef.current?.focus();
+    (lastOpenerRef.current ?? editButtonRef.current)?.focus();
   }, []);
   const handleEditorRun = useCallback((src: string) => {
     closeEditor();
@@ -188,11 +231,31 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       setInputOverrides(session.inputs);
       primeInputOverrides(session.inputs);
     }
+    // A saved broker form is user-owned: it beats script seeding on this load.
+    if (session?.brokerConfig) {
+      const form = sanitizeBrokerForm(session.brokerConfig);
+      setBrokerForm(form);
+      setBrokerDirty(true);
+      setBrokerConfig(formToOverride(form));
+    }
+    const acc = session?.accordion;
+    if (acc) {
+      setAccordion({
+        parameters: typeof acc.parameters === 'boolean' ? acc.parameters : true,
+        simBroker: typeof acc.simBroker === 'boolean' ? acc.simBroker : false,
+        console: typeof acc.console === 'boolean' ? acc.console : true,
+      });
+    }
     // Controlled callbacks: the host owns code/title, so restoring through them
     // updates both the host state and the editor. A platform ?scriptId= load
     // lands after mount and deliberately wins over the session.
     if (session?.code !== undefined) onCodeChange(session.code);
     if (session?.title !== undefined) onTitleChange?.(session.title);
+
+    // A restored script is a loaded script: run it instead of leaving the
+    // chart blank with "Press Run". Hosts with their own pending script load
+    // pass autoRunOnRestore={false} so the two runs don't race.
+    if (autoRunOnRestore && session?.code?.trim()) void run1(session.code);
 
     if (isQuerySource && autoLoadChart) void reloadChart({ selection, bars: nextBars });
     restoreDoneRef.current = true;
@@ -200,7 +263,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       chartPrimedRef.current = false;
       restoreDoneRef.current = false;
     };
-  }, [reloadChart, dataSources, defaultSelection, persistKey, chartSymbols, chartTimeframes, barsOptions, onCodeChange, onTitleChange, primeInputOverrides, autoLoadChart]);
+  }, [reloadChart, dataSources, defaultSelection, persistKey, chartSymbols, chartTimeframes, barsOptions, onCodeChange, onTitleChange, primeInputOverrides, setBrokerConfig, autoLoadChart, autoRunOnRestore, run1]);
 
   const activeSource = dataSources.find(d => d.id === chartSelection.datasource);
   const isFileSource = activeSource?.kind === 'file';
@@ -226,8 +289,45 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     void reloadChart({ selection: patch });
   }, [declaredCandles, isFileSource, chartLoading, chartSelection.symbol, chartSelection.timeframe, reloadChart]);
 
+  // broker() seeds the Sim Broker form while it is pristine. The signature
+  // check means ordinary keystrokes never re-seed; editing broker() itself
+  // re-seeds only until the first form edit (or a session restore) makes the
+  // form user-owned. Deferred parse keeps typing responsive.
+  const brokerSeed = useMemo(() => extractBrokerSeed(deferredCode), [deferredCode]);
+  useEffect(() => {
+    if (!brokerSeed.cfg) return;
+    const sig = JSON.stringify(brokerSeed.cfg);
+    if (sig === lastSeedSigRef.current) return;
+    lastSeedSigRef.current = sig;
+    if (brokerDirty) return;
+    const form = overrideToForm(brokerSeed.cfg);
+    setBrokerForm(form);
+    setBrokerConfig(formToOverride(form));
+  }, [brokerSeed, brokerDirty, setBrokerConfig]);
+
+  // A broker() config that throws in extraction (e.g. removed commission keys)
+  // is reported once; the form stays at its current values and the run proceeds.
+  useEffect(() => {
+    if (!brokerSeed.error || brokerSeed.error === lastSeedErrRef.current) return;
+    lastSeedErrRef.current = brokerSeed.error;
+    consoleLinesRef.current.push({
+      line: `⚠ broker() config not seeded into the Sim Broker form: ${brokerSeed.error}`,
+      level: 'warn',
+      rank: LEVEL_RANK.warn,
+    });
+  }, [brokerSeed.error, consoleLinesRef]);
+
+  // A failed run auto-expands the Console section so errors are never hidden.
+  const prevErrorSignalRef = useRef(runErrorSignal);
+  useEffect(() => {
+    if (runErrorSignal === prevErrorSignalRef.current) return;
+    prevErrorSignalRef.current = runErrorSignal;
+    setAccordion(a => (a.console ? a : { ...a, console: true }));
+  }, [runErrorSignal]);
+
   // Debounced session save. Gated on restore-done so defaults never overwrite
-  // a saved session before it was read.
+  // a saved session before it was read. The broker form is saved only once
+  // user-owned, so a pristine form never blocks seeding on the next load.
   useEffect(() => {
     if (!persistKey || !restoreDoneRef.current) return;
     const timer = setTimeout(() => {
@@ -238,10 +338,12 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
         selection: chartSelection,
         bars,
         inputs: inputOverrides,
+        brokerConfig: brokerDirty ? brokerForm : undefined,
+        accordion,
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [persistKey, code, initialTitle, chartSelection, bars, inputOverrides]);
+  }, [persistKey, code, initialTitle, chartSelection, bars, inputOverrides, brokerDirty, brokerForm, accordion]);
 
   const handleFilePicked = useCallback((e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -259,18 +361,50 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     void applyInputOverrides(overrides);
   }, [applyInputOverrides]);
 
+  // Open File / New File replace the whole script: a loaded script runs
+  // immediately instead of waiting for Run1; New File (empty) runs nothing.
+  const handleScriptLoaded = useCallback((loadedCode: string) => {
+    onScriptLoaded?.();
+    if (loadedCode.trim()) void run1(loadedCode);
+  }, [onScriptLoaded, run1]);
+
+  // Broker form edits are stored immediately and apply on the next execution
+  // of any kind (Run1, inputs change, history pan) — no per-keystroke re-run.
+  const handleBrokerFormChange = useCallback((form: BrokerFormState) => {
+    setBrokerDirty(true);
+    setBrokerForm(form);
+    setBrokerConfig(formToOverride(form));
+  }, [setBrokerConfig]);
+
+  const handleResetToScript = useCallback(() => {
+    const seed = extractBrokerSeed(code);
+    const form = seed.cfg ? overrideToForm(seed.cfg) : { ...DEFAULT_BROKER_FORM };
+    lastSeedSigRef.current = seed.cfg ? JSON.stringify(seed.cfg) : null;
+    setBrokerDirty(false);
+    setBrokerForm(form);
+    setBrokerConfig(formToOverride(form));
+  }, [code, setBrokerConfig]);
+
+  const toggleSection = useCallback((key: 'parameters' | 'simBroker' | 'console') => {
+    setAccordion(a => ({ ...a, [key]: !a[key] }));
+  }, []);
+
+  const handleConsoleCounts = useCallback((counts: { warn: number; error: number }) => {
+    setConsoleCounts(counts);
+  }, []);
+
   return (
     <div className="qs-labs">
       {/* Chart pane */}
       <div ref={hPaneARef} className="qs-chart-pane">
-        <div className="qs-chart-header" title="The script's candles() declaration sets symbol and timeframe when present; the Bars selector and panning set the window. broker() runs on the simulator's own defaults, and mode() is forced to backtest / indicator.">
+        <div className="qs-chart-header" title="The script's candles() declaration sets symbol and timeframe when present; the Bars selector and panning set the window. broker() seeds the Sim Broker form, whose settings apply; mode() is forced to backtest / indicator. Labs always runs on the simulated broker, never live.">
           <span className="qs-chart-title">Chart</span>
           <div className="qs-chart-controls">
             <span
               className="qs-chart-override"
               title={scriptPicksSymbol || scriptPicksTimeframe
-                ? "The script's candles() sets symbol / timeframe; the Bars selector and panning set the window. broker() runs on the simulator defaults (capital, fees and spread shown in the Backtest Summary)."
-                : "No candles() declaration: the chart selection sets the candles. broker() runs on the simulator defaults (capital, fees and spread shown in the Backtest Summary)."}
+                ? "The script's candles() sets symbol / timeframe; the Bars selector and panning set the window. broker() seeds the Sim Broker form — the form's settings apply (capital, fees and spread shown in the Backtest Summary)."
+                : "No candles() declaration: the chart selection sets the candles. broker() seeds the Sim Broker form — the form's settings apply (capital, fees and spread shown in the Backtest Summary)."}
             >
               {scriptPicksSymbol || scriptPicksTimeframe ? 'Script picks symbol / timeframe' : 'Toolbar picks the candles'}
             </span>
@@ -405,18 +539,18 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onTitleChange={onTitleChange}
             initialTitle={initialTitle}
             onSaveToCloud={onSaveToCloud}
-            onScriptLoaded={onScriptLoaded}
+            onScriptLoaded={handleScriptLoaded}
             onRun={(src) => void run1(src)}
             running={running}
             onCancel={cancelRun}
             status={status}
             currentFileRef={currentFileRef}
-            onEditCode={() => setEditorOpen(true)}
+            onEditCode={() => openEditor(editButtonRef.current)}
             editButtonRef={editButtonRef}
           />
           <ReportPane
             summary={backtestSummary}
-            onEditCode={() => setEditorOpen(true)}
+            onEditCode={() => openEditor(editButtonRef.current)}
             hasCode={code.trim().length > 0}
             onLoadExample={onLoadExample}
             exampleHref={exampleHref}
@@ -426,34 +560,88 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
         <div ref={vSplitterRef} className="qs-splitter qs-splitter-vertical" onMouseDown={onVSplitterDown} />
 
         <div ref={vPaneBRef} className="qs-console-pane-wrapper">
-          <ConsolePanel
-            linesRef={consoleLinesRef}
-            level={logLevel}
-            onLevelChange={setLogLevel}
-            onClear={clearConsole}
-            getJournal={getJournal}
-            journalReady={journalReady}
-          />
+          <div className="qs-accordion">
+            <AccordionSection
+              title="Strategy Parameters"
+              open={accordion.parameters}
+              onToggle={() => toggleSection('parameters')}
+              headerExtra={
+                <button
+                  type="button"
+                  className="qs-accordion-action"
+                  ref={paramsEditRef}
+                  onClick={() => openEditor(paramsEditRef.current)}
+                  title="Open the full-screen code editor"
+                >
+                  Edit Code
+                </button>
+              }
+            >
+              {inputDefinitions.length > 0 ? (
+                <InputsForm
+                  definitions={inputDefinitions}
+                  onChange={handleInputsChange}
+                  initialValues={inputOverrides}
+                />
+              ) : (
+                <div className="qs-accordion-hint">Run a script to see its input parameters.</div>
+              )}
+            </AccordionSection>
+
+            <AccordionSection
+              title="Sim Broker Settings"
+              open={accordion.simBroker}
+              onToggle={() => toggleSection('simBroker')}
+            >
+              <SimBrokerPanel
+                form={brokerForm}
+                onChange={handleBrokerFormChange}
+                onResetToScript={handleResetToScript}
+                canResetToScript={brokerSeed.cfg != null}
+              />
+            </AccordionSection>
+
+            <AccordionSection
+              title="Console"
+              open={accordion.console}
+              onToggle={() => toggleSection('console')}
+              className="qs-accordion-console-section"
+              bodyClassName="qs-accordion-console-body"
+              headerExtra={
+                <>
+                  {consoleCounts.error > 0 || consoleCounts.warn > 0 ? (
+                    <span className="qs-console-badges">
+                      {consoleCounts.error > 0 && (
+                        <span className="qs-badge qs-badge-error">{consoleCounts.error} error{consoleCounts.error === 1 ? '' : 's'}</span>
+                      )}
+                      {consoleCounts.warn > 0 && (
+                        <span className="qs-badge qs-badge-warn">{consoleCounts.warn} warn</span>
+                      )}
+                    </span>
+                  ) : null}
+                  <ConsoleControls
+                    level={logLevel}
+                    onLevelChange={setLogLevel}
+                    copied={consoleControls.copied}
+                    onCopy={consoleControls.handleCopy}
+                    onClear={consoleControls.handleClear}
+                    onJsonl={consoleControls.handleShowJsonl}
+                  />
+                </>
+              }
+            >
+              <ConsolePanel
+                linesRef={consoleLinesRef}
+                outputRef={consoleOutputRef}
+                onCountsChange={handleConsoleCounts}
+              />
+            </AccordionSection>
+          </div>
         </div>
       </div>
 
-      {/* Inputs popup (rendered at top level so it's viewport-relative) */}
-      {inputDefinitions.length > 0 && inputPanelOpen && (
-        <InputPanel
-          definitions={inputDefinitions}
-          onChange={handleInputsChange}
-          onClose={() => setInputPanelOpen(false)}
-          initialValues={inputOverrides}
-        />
-      )}
-      {inputDefinitions.length > 0 && !inputPanelOpen && (
-        <button className="qs-input-toggle-btn" onClick={() => setInputPanelOpen(true)} title="Open inputs panel">
-          &#9881; Inputs
-        </button>
-      )}
-
-      {/* Full-screen code editor overlay. Rendered after the inputs popup so it
-          covers it; kept mounted (hidden via CSS) to preserve editor state. */}
+      {/* Full-screen code editor overlay. Kept mounted (hidden via CSS) to
+          preserve editor state. */}
       <div
         className={editorOpen ? 'qs-editor-overlay qs-editor-overlay-open' : 'qs-editor-overlay'}
         role="dialog"

@@ -15,7 +15,7 @@ import type {
   InputDefinition,
   JournalOutput,
 } from '@quantscript/lang';
-import type { LabsReportModel } from '@quantscript/sim-broker';
+import type { LabsReportModel, StrategyConfig } from '@quantscript/sim-broker';
 
 /** Toolbar input overrides keyed by input id/title. */
 export type InputOverrides = Record<string, number | boolean | string>;
@@ -43,12 +43,13 @@ export interface FrameDelta {
 // ── Main → worker requests ──────────────────────────────────────────────────
 
 export type LabsWorkerRequest =
-  | { type: 'init'; series: CandleSeries | null; overrides: InputOverrides }
+  | { type: 'init'; series: CandleSeries | null; overrides: InputOverrides; brokerConfig?: Partial<StrategyConfig> | null }
   | { type: 'setCandles'; series: CandleSeries }
   | { type: 'prependCandles'; bars: Candle[] } // re-executes iff a cached AST exists
   | { type: 'run'; code: string } // full reset + parse + sanitize + execute
   | { type: 'applyOverrides'; overrides: InputOverrides } // light reset + re-execute cached AST
   | { type: 'primeOverrides'; overrides: InputOverrides } // registry only, no execution
+  | { type: 'setBrokerConfig'; config: Partial<StrategyConfig> | null } // stored, applies on next execution
   | { type: 'getJournal'; requestId: number };
 
 // ── Worker → main events ────────────────────────────────────────────────────

@@ -9,8 +9,8 @@ interface EditorToolbarProps {
   onTitleChange?: (title: string) => void;
   initialTitle?: string;
   onSaveToCloud?: (code: string, name: string) => void;
-  /** Called when Open File or New File replaces the current script. */
-  onScriptLoaded?: () => void;
+  /** Called when Open File or New File replaces the current script, with the new source. */
+  onScriptLoaded?: (code: string) => void;
   onRun: (code: string) => void;
   running?: boolean;
   onCancel?: () => void;

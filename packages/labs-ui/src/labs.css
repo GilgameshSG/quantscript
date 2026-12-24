@@ -386,25 +386,8 @@
   overflow: hidden;
 }
 
-.qs-labs .qs-console-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 12px;
-  background: var(--qs-bg-tertiary);
-  border-bottom: 1px solid var(--qs-border);
-  min-height: 28px;
-}
-
-.qs-labs .qs-console-title {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--qs-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.qs-labs .qs-console-actions {
+/* Controls live in the accordion section header row (one row, no second bar). */
+.qs-labs .qs-console-controls {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -756,92 +739,199 @@
   opacity: 0.85;
 }
 
-/* ── Input Panel (Popup) ─────────────────────────────────────────────── */
+/* ── Right-pane accordion (Parameters / Sim Broker / Console) ───────── */
 
-.qs-labs .qs-input-panel-popup {
-  position: fixed;
-  z-index: 1000;
-  background: var(--qs-bg-secondary);
-  border: 1px solid var(--qs-border);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+.qs-labs .qs-accordion {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
+  background: var(--qs-bg-secondary);
 }
 
-.qs-labs .qs-input-panel-drag-handle {
+.qs-labs .qs-accordion-section {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 10px;
-  cursor: move;
-  user-select: none;
+  flex-direction: column;
+  min-height: 0;
   border-bottom: 1px solid var(--qs-border);
-  background: var(--qs-bg-tertiary);
   flex-shrink: 0;
 }
 
-.qs-labs .qs-input-panel-title {
+/* The open console section fills the remaining pane height. */
+.qs-labs .qs-accordion-console-section.qs-accordion-open {
+  flex: 1;
+  flex-shrink: 1;
+}
+
+.qs-labs .qs-accordion-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  background: var(--qs-bg-tertiary);
+  min-height: 28px;
+  flex-shrink: 0;
+}
+
+.qs-labs .qs-accordion-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 6px 8px;
+  font-family: var(--qs-font-mono);
+  color: var(--qs-text-secondary);
+}
+
+.qs-labs .qs-accordion-toggle:hover {
+  color: var(--qs-text-primary);
+}
+
+.qs-labs .qs-accordion-caret {
+  font-size: 10px;
+  width: 10px;
+}
+
+.qs-labs .qs-accordion-title {
   font-size: 11px;
   font-weight: 500;
-  color: var(--qs-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
-.qs-labs .qs-input-panel-close {
-  background: none;
-  border: none;
-  color: var(--qs-text-muted);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0 2px;
-  border-radius: 2px;
-}
-
-.qs-labs .qs-input-panel-close:hover {
-  color: var(--qs-text-primary);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.qs-labs .qs-input-panel-body {
-  flex: 1;
+.qs-labs .qs-accordion-body {
+  min-height: 0;
   overflow-y: auto;
-  padding: 4px 0 8px 0;
 }
 
-.qs-labs .qs-input-panel-resize-handle {
-  position: absolute;
-  bottom: 0;
-  right: 0;
-  width: 14px;
-  height: 14px;
-  cursor: nwse-resize;
-  background: linear-gradient(135deg, transparent 50%, var(--qs-border) 50%);
-  border-bottom-right-radius: 6px;
-  flex-shrink: 0;
+/* Collapsed content stays mounted (imperative console state survives). */
+.qs-labs .qs-accordion-hidden {
+  display: none;
 }
 
-.qs-labs .qs-input-toggle-btn {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 90;
-  background: var(--qs-bg-secondary);
-  border: 1px solid var(--qs-border);
-  border-radius: 4px;
-  color: var(--qs-text-secondary);
+.qs-labs .qs-accordion-console-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 120px;
+  overflow: hidden;
+}
+
+.qs-labs .qs-accordion-hint {
+  padding: 8px 12px;
   font-size: 11px;
-  font-family: var(--qs-font-mono);
-  padding: 4px 10px;
-  cursor: pointer;
+  color: var(--qs-text-muted);
 }
 
-.qs-labs .qs-input-toggle-btn:hover {
+.qs-labs .qs-console-badges {
+  display: flex;
+  gap: 4px;
+}
+
+/* Action button floated right on an accordion header row (e.g. Edit Code). */
+.qs-labs .qs-accordion-action {
+  margin-left: auto;
+  background: none;
+  border: 1px solid var(--qs-border);
+  color: var(--qs-text-secondary);
+  font-size: 10px;
+  font-family: var(--qs-font-mono);
+  padding: 2px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.qs-labs .qs-accordion-action:hover {
   border-color: var(--qs-accent);
   color: var(--qs-text-primary);
+}
+
+.qs-labs .qs-badge {
+  font-size: 9px;
+  font-family: var(--qs-font-mono);
+  padding: 1px 6px;
+  border-radius: 8px;
+  border: 1px solid;
+}
+
+.qs-labs .qs-badge-error {
+  color: var(--qs-red);
+  border-color: var(--qs-red);
+}
+
+.qs-labs .qs-badge-warn {
+  color: #f9e2af;
+  border-color: #f9e2af;
+}
+
+/* ── Parameters / Sim Broker forms (accordion bodies) ───────────────── */
+
+.qs-labs .qs-inputs-form {
+  padding: 4px 0 8px;
+}
+
+.qs-labs .qs-sim-broker-form {
+  padding: 4px 0 8px;
+}
+
+/* Accordion forms: labels take the remaining width; text fields and dropdowns
+   get a fixed reserved width so both ends stay stable. */
+.qs-labs .qs-inputs-form .qs-input-label,
+.qs-labs .qs-sim-broker-form .qs-input-label {
+  flex: 1 1 auto;
+  width: auto;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.qs-labs .qs-inputs-form .qs-input-field,
+.qs-labs .qs-sim-broker-form .qs-input-field {
+  flex: 0 0 120px;
+  width: 120px;
+}
+
+.qs-labs .qs-sim-broker-note {
+  padding: 6px 12px;
+  font-size: 10px;
+  color: var(--qs-text-muted);
+  line-height: 1.5;
+}
+
+.qs-labs .qs-sim-broker-error {
+  padding: 2px 12px 4px;
+  font-size: 10px;
+  color: var(--qs-red);
+}
+
+.qs-labs .qs-sim-broker-actions {
+  padding: 6px 12px 2px;
+}
+
+.qs-labs .qs-sim-broker-reset {
+  background: none;
+  border: 1px solid var(--qs-border);
+  color: var(--qs-text-secondary);
+  font-size: 10px;
+  font-family: var(--qs-font-mono);
+  padding: 3px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.qs-labs .qs-sim-broker-reset:hover:not(:disabled) {
+  border-color: var(--qs-accent);
+  color: var(--qs-text-primary);
+}
+
+.qs-labs .qs-sim-broker-reset:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .qs-labs .qs-input-group-label {

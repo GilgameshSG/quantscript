@@ -273,3 +273,43 @@ describe('candles() declaration rules', () => {
     expect(lines.some(l => l.line.includes('candles()'))).toBe(false);
   });
 });
+
+describe('Sim Broker config override', () => {
+  it('applies the override on Run1 and reports the effective capital', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    core.setBrokerConfigOverride({ initialCapital: 50_000 });
+    const result = await core.run(STRATEGY);
+    expect(result.ok).toBe(true);
+    expect(core.buildEndPayload('run1').report?.initialCapital).toBe(50_000);
+  });
+
+  it('persists across inputs re-execution and history re-execution', async () => {
+    const { core } = makeCore();
+    const bars = generateBars(20);
+    await core.setCandles(makeSeries(bars));
+    core.setBrokerConfigOverride({ initialCapital: 50_000 });
+    await core.run(STRATEGY);
+
+    const inputs = await core.applyOverrides({});
+    expect(inputs.ok).toBe(true);
+    expect(core.buildEndPayload('inputs').report?.initialCapital).toBe(50_000);
+
+    await core.prependCandles([
+      { time: bars[0].time - 3600, open: 99, high: 100, low: 98, close: 99.5, volume: 1 },
+    ]);
+    const history = await core.reexecute();
+    expect(history.ok).toBe(true);
+    expect(core.buildEndPayload('history').report?.initialCapital).toBe(50_000);
+  });
+
+  it('clearing with null restores simulator defaults', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    core.setBrokerConfigOverride({ initialCapital: 50_000 });
+    await core.run(STRATEGY);
+    core.setBrokerConfigOverride(null);
+    await core.run(STRATEGY);
+    expect(core.buildEndPayload('run1').report?.initialCapital).toBe(100_000);
+  });
+});

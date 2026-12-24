@@ -21,7 +21,7 @@ import { withLazySeries, setTaRuntimeContext } from './builtins/ta.ts';
 import { tagSeriesColumn } from './builtins/indicator-state.ts';
 import type { Candle } from './types.ts';
 import type { ITradeEngine } from './trading/trade-engine.ts';
-import { DEFAULT_STRATEGY_CONFIG } from './trading/types.ts';
+import { DEFAULT_STRATEGY_CONFIG, type StrategyConfig } from './trading/types.ts';
 import { sanitizeStrategyId } from './trading/strategy-identity.ts';
 import { confirmedCandleCount, parseTimeframeToSeconds, alignIntrabar } from '@quantscript/data';
 import { extractScriptName, extractRiskConfig, extractModeConfig, extractSimEngineConfigFromBrokerDecl, extractBrokerConfigFromDecl } from './strategy-config.ts';
@@ -100,6 +100,8 @@ export class QuantScriptInterpreter {
   private mode: 'indicator' | 'backtest' | 'forwardtest' | 'live' = 'indicator';
   /** When set by the host environment, overrides the script's mode() declaration. Used by CLI `run` to downgrade live→forwardtest. */
   private modeOverride: 'backtest' | 'forwardtest' | 'indicator' | null = null;
+  /** When set by the host environment, overrides the simulator config (labs Sim Broker form). Applied on every engine creation. */
+  private simConfigOverride: Partial<StrategyConfig> | null = null;
   private scriptName: string = '';
   /** Symbols declared in ticks() for TickEngine subscription. */
   private tickSymbols: string[] = [];
@@ -328,6 +330,16 @@ export class QuantScriptInterpreter {
     if (mode) {
       this.mode = mode;
     }
+  }
+
+  /**
+   * Host-side simulator config override (labs Sim Broker form). Merged over
+   * defaults and the script's broker() config on every engine creation;
+   * executionOverrides merge per key so unrelated axes survive. Pass null to
+   * clear and restore script-declared config behavior.
+   */
+  setSimConfigOverride(cfg: Partial<StrategyConfig> | null): void {
+    this.simConfigOverride = cfg;
   }
 
   /** Get the current execution mode. */
@@ -666,8 +678,14 @@ export class QuantScriptInterpreter {
       ? extractSimEngineConfigFromBrokerDecl(ast.brokerDecls[0])
       : {};
 
-    // Config: defaults < broker("sim") SimEngine config
-    const initialConfig = { ...DEFAULT_STRATEGY_CONFIG, ...simEngineCfg };
+    // Config: defaults < broker("sim") SimEngine config < host override (labs form)
+    const initialConfig = { ...DEFAULT_STRATEGY_CONFIG, ...simEngineCfg, ...this.simConfigOverride };
+    if (simEngineCfg.executionOverrides || this.simConfigOverride?.executionOverrides) {
+      initialConfig.executionOverrides = {
+        ...simEngineCfg.executionOverrides,
+        ...this.simConfigOverride?.executionOverrides,
+      };
+    }
 
     // ── fill_timeframe validation (intrabar fill simulation) ──
     this._fillTimeframe = null;

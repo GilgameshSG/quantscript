@@ -27,7 +27,7 @@ import type {
   Candle,
   CandleSeries,
 } from '@quantscript/lang';
-import { buildLabsReport, type LabsReportModel } from '@quantscript/sim-broker';
+import { buildLabsReport, type LabsReportModel, type StrategyConfig } from '@quantscript/sim-broker';
 import type { InputOverrides, RunReason, ExecutionEndPayload } from './execution-protocol';
 
 // ── Interpreter Factory ─────────────────────────────────────────────────────
@@ -164,6 +164,15 @@ export class LabsExecutionCore {
     }
   }
 
+  /**
+   * Sim Broker form override. The interpreter holds it across resets and
+   * applies it on every engine creation, so this covers Run1, inputs
+   * re-execution and history re-execution alike. Null clears back to defaults.
+   */
+  setBrokerConfigOverride(cfg: Partial<StrategyConfig> | null): void {
+    this.interpreter.setSimConfigOverride(cfg);
+  }
+
   /** Full reset + parse + sanitize + execute over the chart's current bars. */
   async run(code: string): Promise<LabsRunResult> {
     // reset() clears the FrameModel where the chart's data lives — preserve the
@@ -282,7 +291,7 @@ export class LabsExecutionCore {
 
     const dataCfg = ast.candlesDecls?.length ? extractDataConfig(ast.candlesDecls) : {};
     if (ast.brokerDecls?.length) {
-      this.appendLog('↷ broker() overridden by labs — the simulator’s own defaults apply; the effective capital, fees and spread are shown in the Backtest Summary.', 'info');
+      this.appendLog('↷ broker() seeds the Sim Broker form — the form settings apply. Labs always runs on the simulated broker, never live.', 'info');
     }
     if (ast.dataLoadCalls?.length) {
       this.appendLog(`↷ data() not loaded — labs fetches no secondary feeds; references to them read as null.`, 'warn');

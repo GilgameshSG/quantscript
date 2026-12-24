@@ -5,6 +5,7 @@
 // disables persistence — the workbench itself keeps working.
 
 import type { ChartSelection, InputOverrides } from './use-playground';
+import type { BrokerFormState } from './broker-config';
 
 export interface LabsSession {
   version: 1;
@@ -13,6 +14,11 @@ export interface LabsSession {
   selection?: Partial<ChartSelection>;
   bars?: number;
   inputs?: InputOverrides;
+  /** Sim Broker form values — saved only once user-owned, so a pristine form
+   *  never blocks broker() seeding on the next load. */
+  brokerConfig?: BrokerFormState;
+  /** Open/closed state of the right-pane accordion sections. */
+  accordion?: { parameters?: boolean; simBroker?: boolean; console?: boolean };
 }
 
 function sessionKey(persistKey: string): string {

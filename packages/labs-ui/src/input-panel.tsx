@@ -7,12 +7,11 @@ import type { InputDefinition } from '@quantscript/lang';
 
 export type InputOverrides = Record<string, number | boolean | string>;
 
-interface InputPanelProps {
+interface InputsFormProps {
   definitions: InputDefinition[];
   onChange: (overrides: InputOverrides) => void;
-  onClose: () => void;
   /** Values to seed over the definitions' defaults (e.g. restored session or
-   *  the workbench's live overrides, so close/reopen doesn't lose edits). */
+   *  the workbench's live overrides, so collapse/expand doesn't lose edits). */
   initialValues?: InputOverrides;
 }
 
@@ -39,27 +38,15 @@ function seedValues(definitions: InputDefinition[], initialValues?: InputOverrid
   return initial;
 }
 
-// ── InputPanel Component ─────────────────────────────────────────────────────
+// ── InputsForm Component ─────────────────────────────────────────────────────
+// Embedded Parameters form for the workbench accordion. Every edit notifies
+// the parent immediately (the workbench re-executes on input change).
 
-const DEFAULT_WIDTH = 260;
-const DEFAULT_HEIGHT = 300;
-const MIN_WIDTH = 200;
-const MIN_HEIGHT = 150;
-
-export function InputPanel({ definitions, onChange, onClose, initialValues }: InputPanelProps) {
+export function InputsForm({ definitions, onChange, initialValues }: InputsFormProps) {
   // Track current values keyed by input id
   const [values, setValues] = useState<Record<string, number | boolean | string>>(() =>
     seedValues(definitions, initialValues)
   );
-
-  // Popup position and size
-  const [pos, setPos] = useState({ x: 16, y: 16 });
-  const [size, setSize] = useState({ w: DEFAULT_WIDTH, h: DEFAULT_HEIGHT });
-
-  // Drag state
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
-  // Resize state
-  const resizeRef = useRef<{ startX: number; startY: number; origW: number; origH: number } | null>(null);
 
   // Update a single input value and notify parent. This reads the `values`
   // state directly instead of a ref mirror, so no ref is reachable from the
@@ -82,52 +69,6 @@ export function InputPanel({ definitions, onChange, onClose, initialValues }: In
     }
   }, [definitions, initialValues]);
 
-  // Global mouse handlers for drag and resize
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (dragRef.current) {
-        const dx = e.clientX - dragRef.current.startX;
-        const dy = e.clientY - dragRef.current.startY;
-        setPos({ x: dragRef.current.origX + dx, y: dragRef.current.origY + dy });
-      }
-      if (resizeRef.current) {
-        const dx = e.clientX - resizeRef.current.startX;
-        const dy = e.clientY - resizeRef.current.startY;
-        setSize({
-          w: Math.max(MIN_WIDTH, resizeRef.current.origW + dx),
-          h: Math.max(MIN_HEIGHT, resizeRef.current.origH + dy),
-        });
-      }
-    };
-    const onUp = () => {
-      dragRef.current = null;
-      resizeRef.current = null;
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-  }, []);
-
-  const onHeaderMouseDown = useCallback((e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
-    document.body.style.cursor = 'move';
-    document.body.style.userSelect = 'none';
-  }, [pos.x, pos.y]);
-
-  const onResizeMouseDown = useCallback((e: React.MouseEvent) => {
-    if (e.button !== 0) return;
-    e.stopPropagation();
-    resizeRef.current = { startX: e.clientX, startY: e.clientY, origW: size.w, origH: size.h };
-    document.body.style.cursor = 'nwse-resize';
-    document.body.style.userSelect = 'none';
-  }, [size.w, size.h]);
-
   if (definitions.length === 0) return null;
 
   // Group definitions by group
@@ -139,23 +80,13 @@ export function InputPanel({ definitions, onChange, onClose, initialValues }: In
   }
 
   return (
-    <div
-      className="qs-input-panel-popup"
-      style={{ left: pos.x, top: pos.y, width: size.w, height: size.h }}
-    >
-      <div className="qs-input-panel-drag-handle" onMouseDown={onHeaderMouseDown}>
-        <span className="qs-input-panel-title">Inputs</span>
-        <button className="qs-input-panel-close" onClick={onClose} title="Close inputs panel">&times;</button>
-      </div>
-      <div className="qs-input-panel-body">
-        {Array.from(groups.entries()).map(([group, groupDefs]) => (
-          <div key={group || '__default'}>
-            {group && <div className="qs-input-group-label">{group}</div>}
-            {groupDefs.map(def => renderRow(def, values[def.id] ?? defvalToPrimitive(def.defval as { kind: string; value?: unknown }), updateValue))}
-          </div>
-        ))}
-      </div>
-      <div className="qs-input-panel-resize-handle" onMouseDown={onResizeMouseDown} />
+    <div className="qs-inputs-form">
+      {Array.from(groups.entries()).map(([group, groupDefs]) => (
+        <div key={group || '__default'}>
+          {group && <div className="qs-input-group-label">{group}</div>}
+          {groupDefs.map(def => renderRow(def, values[def.id] ?? defvalToPrimitive(def.defval as { kind: string; value?: unknown }), updateValue))}
+        </div>
+      ))}
     </div>
   );
 }

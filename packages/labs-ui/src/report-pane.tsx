@@ -114,10 +114,10 @@ export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample
           {summary.startTime && <span> · {fmtDate(summary.startTime)} → {fmtDate(summary.endTime)}</span>}
         </div>
 
-        {/* Declaration disclosure (QL-001): candles() picks the instrument when declared, the toolbar picks the window; broker() is always the simulator. */}
+        {/* Declaration disclosure (QL-001): candles() picks the instrument when declared, the toolbar picks the window; broker() seeds the Sim Broker form and the form wins. Always simulated, never live. */}
         <div className="qs-bs-note">
           Runs on the chart's loaded candles — candles() sets symbol / timeframe when declared, the toolbar sets the
-          window. broker() runs on the simulator defaults shown under Risk &amp; Capital.
+          window. broker() seeds the Sim Broker form; the form's settings apply. Always the simulated broker — never live.
         </div>
 
         {/* Key Metrics Row */}

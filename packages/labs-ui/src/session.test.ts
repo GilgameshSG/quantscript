@@ -38,6 +38,27 @@ describe('labs session persistence', () => {
     expect(loadLabsSession('test')).toEqual(SESSION);
   });
 
+  it('round-trips broker form and accordion state', () => {
+    const session: LabsSession = {
+      ...SESSION,
+      brokerConfig: {
+        initialCapital: 50_000, spread: 0.35, slippage: 0, candlePrice: 'bid',
+        leverage: 50, feeModel: 'per-lot', feeRate: 7,
+      },
+      accordion: { parameters: true, simBroker: true, console: false },
+    };
+    saveLabsSession('test', session);
+    expect(loadLabsSession('test')).toEqual(session);
+  });
+
+  it('loads a legacy session without the new fields', () => {
+    localStorage.setItem('qs-labs-session:test', JSON.stringify(SESSION));
+    const loaded = loadLabsSession('test');
+    expect(loaded).toEqual(SESSION);
+    expect(loaded?.brokerConfig).toBeUndefined();
+    expect(loaded?.accordion).toBeUndefined();
+  });
+
   it('returns null when no session was saved', () => {
     expect(loadLabsSession('test')).toBeNull();
   });

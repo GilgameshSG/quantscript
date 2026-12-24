@@ -13,8 +13,9 @@
  *               panning set the window. bars / from / to / adapter are ignored
  *               with a console note. A declaration the loaded candles do not
  *               match is a loud error, never a silent fallback.
- *   broker()  — overridden. The simulator runs on its own defaults; the
- *               script's capital / spread / fee settings are not applied.
+ *   broker()  — seeds the Sim Broker form on first load; the form's settings
+ *               take precedence and apply to every execution. Labs always
+ *               runs on the simulated broker, never live.
  *   data()    — not loaded. No secondary feeds are fetched or registered.
  *
  * Execution runs in a Web Worker (execution.worker.ts over execution-core.ts).
@@ -25,7 +26,7 @@
  * worker terminate + lazy respawn; the worker is re-seeded from the refs here.
  */
 import { useRef, useState, useCallback, useEffect } from 'react';
-import type { LabsReportModel } from '@quantscript/sim-broker';
+import type { LabsReportModel, StrategyConfig } from '@quantscript/sim-broker';
 import { ChartPanel } from './chart-panel';
 import type { JournalOutput, InputDefinition, Candle, CandleSeries } from '@quantscript/lang';
 import type { LabsDataSource } from './data-source';
@@ -98,6 +99,11 @@ export interface UsePlaygroundReturn {
   inputDefinitions: InputDefinition[];
   /** Apply input overrides and re-execute the last script. */
   applyInputOverrides: (overrides: InputOverrides) => void;
+  /** Store the Sim Broker form override; applies on the next execution of any kind. */
+  setBrokerConfig: (cfg: Partial<StrategyConfig> | null) => void;
+  /** Increments on every failed run (execution errors or run-failed); the
+   *  workbench auto-expands the console section when it changes. */
+  runErrorSignal: number;
   /** Backtest report from the latest strategy run, shown in the report pane (null before the first strategy run / for indicator runs). */
   backtestSummary: LabsReportModel | null;
   /** The chart's instrument selection. Also the source of truth for a run's data fetch. */
@@ -165,6 +171,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // Execution lifecycle surfaced to the toolbar (Run↔Cancel) and console.
   const [running, setRunning] = useState(false);
   const [journalReady, setJournalReady] = useState(false);
+  // Failure counter for the console section's auto-expand.
+  const [runErrorSignal, setRunErrorSignal] = useState(0);
 
   // The chart's container div. The ChartPanel is built in the mount effect below,
   // alongside the mirror, so the two can never describe different FrameModels.
@@ -179,6 +187,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // on (re)spawn, so they — not the worker — are the source of truth.
   const candlesRef = useRef<CandleSeries | null>(null);
   const overridesRef = useRef<InputOverrides>({});
+  // Sim Broker form override; re-seeded into the worker on (re)spawn.
+  const brokerConfigRef = useRef<Partial<StrategyConfig> | null>(null);
   const hasCachedAstRef = useRef(false);
   const runningRef = useRef(false);
 
@@ -227,6 +237,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
           setStatus(`Done ${ev.framesExecuted}/${ev.totalFrames} in ${ms}ms`);
         } else {
           setStatus(`${ev.errorCount} error(s)`);
+          setRunErrorSignal(n => n + 1);
         }
         runningRef.current = false;
         setRunning(false);
@@ -237,6 +248,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setStatus(ev.status);
         runningRef.current = false;
         setRunning(false);
+        setRunErrorSignal(n => n + 1);
         break;
     }
   }, [appendLog]);
@@ -261,7 +273,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       },
     });
     clientRef.current = client;
-    client.post({ type: 'init', series: candlesRef.current, overrides: overridesRef.current });
+    client.post({ type: 'init', series: candlesRef.current, overrides: overridesRef.current, brokerConfig: brokerConfigRef.current });
     return client;
   }, [appendLog, handleWorkerEvent]);
 
@@ -515,6 +527,14 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     ensureWorker().post({ type: 'applyOverrides', overrides });
   }, [ensureWorker]);
 
+  // Store the Sim Broker form override. No immediate execution: the value
+  // applies on the next run of any kind (Run1, inputs, history). The ref keeps
+  // it authoritative across worker respawns.
+  const setBrokerConfig = useCallback((cfg: Partial<StrategyConfig> | null) => {
+    brokerConfigRef.current = cfg;
+    clientRef.current?.post({ type: 'setBrokerConfig', config: cfg });
+  }, []);
+
   // ── Lazy History Loading ──────────────────────────────────────────────────
   //
   // The chart calls this when the user drag-pans left past the loaded window.
@@ -629,6 +649,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     getJournal,
     inputDefinitions,
     applyInputOverrides,
+    setBrokerConfig,
+    runErrorSignal,
     backtestSummary,
     chartSelection,
     fileSeriesMeta,

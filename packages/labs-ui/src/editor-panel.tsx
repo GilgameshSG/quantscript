@@ -14,8 +14,8 @@ interface EditorPanelProps {
   onRun: (code: string) => void;
   /** When absent (e.g. OSS labs), the Save to Cloud menu item is hidden. */
   onSaveToCloud?: (code: string, name: string) => void;
-  /** Called when Open File or New File replaces the current script. */
-  onScriptLoaded?: () => void;
+  /** Called when Open File or New File replaces the current script, with the new source. */
+  onScriptLoaded?: (code: string) => void;
   onTitleChange?: (title: string) => void;
   initialTitle?: string;
   status: string;

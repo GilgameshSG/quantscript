@@ -81,6 +81,7 @@ async function handle(req: LabsWorkerRequest): Promise<void> {
     case 'init':
       if (req.series) await core.setCandles(req.series);
       core.primeOverrides(req.overrides);
+      core.setBrokerConfigOverride(req.brokerConfig ?? null);
       break;
     case 'setCandles':
       await core.setCandles(req.series);
@@ -117,6 +118,9 @@ async function handle(req: LabsWorkerRequest): Promise<void> {
       break;
     case 'primeOverrides':
       core.primeOverrides(req.overrides);
+      break;
+    case 'setBrokerConfig':
+      core.setBrokerConfigOverride(req.config);
       break;
     case 'getJournal':
       scope.postMessage({ type: 'journal', requestId: req.requestId, journal: core.getJournal() });

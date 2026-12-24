@@ -43,8 +43,9 @@ interface UseEditorFileArgs {
   onTitleChange?: (title: string) => void;
   initialTitle?: string;
   onSaveToCloud?: (code: string, name: string) => void;
-  /** Called when Open File or New File replaces the current script. */
-  onScriptLoaded?: () => void;
+  /** Called when Open File or New File replaces the current script, with the
+   *  new source ('' for New File). */
+  onScriptLoaded?: (code: string) => void;
   /** Shared across the main-screen toolbar and the overlay editor so a file
    *  opened in one can be saved (overwrite) from the other. */
   currentFileRef: MutableRefObject<CurrentFile | null>;
@@ -101,7 +102,7 @@ export function useEditorFile({ getCode, setCode, onTitleChange, initialTitle, o
     setCode(fileCode);
     currentFileRef.current = { handle, name: file.name };
     updateTitle(file.name);
-    onScriptLoaded?.();
+    onScriptLoaded?.(fileCode);
   }, [setCode, updateTitle, onScriptLoaded, currentFileRef]);
 
   const writeToHandle = useCallback(async (handle: FileSystemFileHandle) => {
@@ -158,7 +159,7 @@ export function useEditorFile({ getCode, setCode, onTitleChange, initialTitle, o
     setCode('');
     currentFileRef.current = null;
     updateTitle(DEFAULT_EDITOR_TITLE);
-    onScriptLoaded?.();
+    onScriptLoaded?.('');
   }, [setCode, updateTitle, onScriptLoaded, currentFileRef]);
 
   const saveToCloud = useCallback(() => {
