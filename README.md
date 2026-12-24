@@ -92,6 +92,12 @@ Open your own `.qs` strategy with **File → Open File…**, or click **Load Exa
 Script** in the report pane to load the EMA + RSI indicator. Press **Run1**;
 strategy runs fill the report pane with a Backtest Summary.
 
+A script's `candles()` declaration pins symbol / timeframe: the chart follows
+it and those controls lock, while the toolbar's **Bars** selector and panning
+set the backtest window. The loaded file must match the declaration — a
+mismatch is refused with a clear error. Without a `candles()` declaration the
+toolbar picks the instrument.
+
 `npm run build --workspace=apps/labs` produces a static bundle in
 `apps/labs/dist/` served under `/labs/`; `npm run preview --workspace=apps/labs`
 serves it at `http://localhost:4173/labs/` (the root redirects there).
