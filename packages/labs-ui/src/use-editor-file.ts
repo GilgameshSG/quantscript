@@ -43,6 +43,8 @@ interface UseEditorFileArgs {
   onTitleChange?: (title: string) => void;
   initialTitle?: string;
   onSaveToCloud?: (code: string, name: string) => void;
+  /** Called when Open File or New File replaces the current script. */
+  onScriptLoaded?: () => void;
   /** Shared across the main-screen toolbar and the overlay editor so a file
    *  opened in one can be saved (overwrite) from the other. */
   currentFileRef: MutableRefObject<CurrentFile | null>;
@@ -50,7 +52,7 @@ interface UseEditorFileArgs {
 
 /** File-menu state and operations (New/Open/Save/Save As/Save to Cloud) shared
  *  by the main-screen editor toolbar and the full-screen overlay editor. */
-export function useEditorFile({ getCode, setCode, onTitleChange, initialTitle, onSaveToCloud, currentFileRef }: UseEditorFileArgs) {
+export function useEditorFile({ getCode, setCode, onTitleChange, initialTitle, onSaveToCloud, onScriptLoaded, currentFileRef }: UseEditorFileArgs) {
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
 
   // The page owns the title. A rename here goes out through onTitleChange and
@@ -99,7 +101,8 @@ export function useEditorFile({ getCode, setCode, onTitleChange, initialTitle, o
     setCode(fileCode);
     currentFileRef.current = { handle, name: file.name };
     updateTitle(file.name);
-  }, [setCode, updateTitle, currentFileRef]);
+    onScriptLoaded?.();
+  }, [setCode, updateTitle, onScriptLoaded, currentFileRef]);
 
   const writeToHandle = useCallback(async (handle: FileSystemFileHandle) => {
     const writable = await handle.createWritable();
@@ -155,7 +158,8 @@ export function useEditorFile({ getCode, setCode, onTitleChange, initialTitle, o
     setCode('');
     currentFileRef.current = null;
     updateTitle(DEFAULT_EDITOR_TITLE);
-  }, [setCode, updateTitle, currentFileRef]);
+    onScriptLoaded?.();
+  }, [setCode, updateTitle, onScriptLoaded, currentFileRef]);
 
   const saveToCloud = useCallback(() => {
     setFileMenuOpen(false);

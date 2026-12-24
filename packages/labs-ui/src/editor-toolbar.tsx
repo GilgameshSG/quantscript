@@ -9,6 +9,8 @@ interface EditorToolbarProps {
   onTitleChange?: (title: string) => void;
   initialTitle?: string;
   onSaveToCloud?: (code: string, name: string) => void;
+  /** Called when Open File or New File replaces the current script. */
+  onScriptLoaded?: () => void;
   onRun: (code: string) => void;
   running?: boolean;
   onCancel?: () => void;
@@ -22,14 +24,14 @@ interface EditorToolbarProps {
  *  the main screen above the report. Works off the controlled code prop, so
  *  Open/Save/Run all work without opening the full-screen editor overlay. */
 export function EditorToolbar({
-  code, onCodeChange, onTitleChange, initialTitle, onSaveToCloud,
+  code, onCodeChange, onTitleChange, initialTitle, onSaveToCloud, onScriptLoaded,
   onRun, running, onCancel, status, currentFileRef, onEditCode, editButtonRef,
 }: EditorToolbarProps) {
   const getCode = useCallback(() => code, [code]);
   const {
     fileMenuOpen, setFileMenuOpen, editorTitle,
     openFile, saveFile, saveAsFile, newFile, saveToCloud,
-  } = useEditorFile({ getCode, setCode: onCodeChange, onTitleChange, initialTitle, onSaveToCloud, currentFileRef });
+  } = useEditorFile({ getCode, setCode: onCodeChange, onTitleChange, initialTitle, onSaveToCloud, onScriptLoaded, currentFileRef });
 
   const handleRun = useCallback(() => {
     if (running) return;

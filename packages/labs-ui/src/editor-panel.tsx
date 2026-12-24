@@ -14,6 +14,8 @@ interface EditorPanelProps {
   onRun: (code: string) => void;
   /** When absent (e.g. OSS labs), the Save to Cloud menu item is hidden. */
   onSaveToCloud?: (code: string, name: string) => void;
+  /** Called when Open File or New File replaces the current script. */
+  onScriptLoaded?: () => void;
   onTitleChange?: (title: string) => void;
   initialTitle?: string;
   status: string;
@@ -31,7 +33,7 @@ interface EditorPanelProps {
 
 // ── Editor Panel Component ────────────────────────────────────────────
 
-export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChange, initialTitle, status, running, onCancel, onClose, visible = true, currentFileRef }: EditorPanelProps) {
+export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onScriptLoaded, onTitleChange, initialTitle, status, running, onCancel, onClose, visible = true, currentFileRef }: EditorPanelProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
 
@@ -52,7 +54,7 @@ export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onTitleChang
   const {
     fileMenuOpen, setFileMenuOpen, editorTitle,
     openFile, saveFile, saveAsFile, newFile, saveToCloud,
-  } = useEditorFile({ getCode, setCode, onTitleChange, initialTitle, onSaveToCloud, currentFileRef });
+  } = useEditorFile({ getCode, setCode, onTitleChange, initialTitle, onSaveToCloud, onScriptLoaded, currentFileRef });
 
   // Create CodeMirror editor on mount
   useEffect(() => {

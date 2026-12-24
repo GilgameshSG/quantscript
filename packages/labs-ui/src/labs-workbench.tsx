@@ -54,6 +54,8 @@ export interface LabsWorkbenchProps {
   onLoadExample?: () => void;
   /** When set, the empty report pane links to this URL for the example script. */
   exampleHref?: string;
+  /** Called when Open File or New File replaces the current script. */
+  onScriptLoaded?: () => void;
   /** When false, query sources are not fetched on mount; the chart starts
    *  blank until a selector changes or Run1 loads the current selection. */
   autoLoadChart?: boolean;
@@ -70,7 +72,7 @@ export interface LabsWorkbenchProps {
  * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, autoLoadChart = true, children },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, onScriptLoaded, autoLoadChart = true, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -364,6 +366,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onTitleChange={onTitleChange}
             initialTitle={initialTitle}
             onSaveToCloud={onSaveToCloud}
+            onScriptLoaded={onScriptLoaded}
             onRun={(src) => void run1(src)}
             running={running}
             onCancel={cancelRun}
@@ -429,6 +432,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
           onChange={onCodeChange}
           onRun={handleEditorRun}
           onSaveToCloud={onSaveToCloud}
+          onScriptLoaded={onScriptLoaded}
           onTitleChange={handleEditorTitleChange}
           initialTitle={initialTitle}
           status={status}
