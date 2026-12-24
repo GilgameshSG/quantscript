@@ -98,6 +98,12 @@ set the backtest window. The loaded file must match the declaration — a
 mismatch is refused with a clear error. Without a `candles()` declaration the
 toolbar picks the instrument.
 
+The bottom-right pane is an accordion: **Parameters** (the script's `input.*`
+form), **Sim Broker** (capital, spread, slippage, candle price, leverage,
+fees), and **Console**. A `broker()` declaration seeds the Sim Broker form on
+first load; your edits take precedence from then on. Every run executes on
+the simulated broker — never a live account.
+
 `npm run build --workspace=apps/labs` produces a static bundle in
 `apps/labs/dist/` served under `/labs/`; `npm run preview --workspace=apps/labs`
 serves it at `http://localhost:4173/labs/` (the root redirects there).
