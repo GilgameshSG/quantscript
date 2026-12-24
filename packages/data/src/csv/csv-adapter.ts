@@ -889,8 +889,11 @@ async function* streamCandlesFromDirectory(
         // only contain later candles, so the stream is exhausted.
         return;
       }
-      // Drop boundary duplicates (first occurrence wins, like the eager Map)
-      if (lastTime !== null && candle.time === lastTime) continue;
+      // Drop boundary overlaps (first occurrence wins, like the eager Map).
+      // Chunks can overlap by more than one bar, so skip anything at or before
+      // the last yielded time — an equality-only check let the earlier bars of
+      // an overlapping chunk replay backwards into the fill stream.
+      if (lastTime !== null && candle.time <= lastTime) continue;
       lastTime = candle.time;
       yielded++;
       yield candle;

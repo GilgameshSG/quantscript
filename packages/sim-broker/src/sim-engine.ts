@@ -6,7 +6,7 @@ import type {
   Direction, OrderType, QtyType, RiskValueType, Order, ExitOrder, Trade,
   OrderOutcomeKind, OrderOutcomeRecord, StrategyConfig, EquitySnapshot, TradingResult, TradeEvent, ActivityStats,
 } from './types.ts';
-import { DEFAULT_STRATEGY_CONFIG, buildSwapWeekdayMultipliers, MONEY_EPSILON } from './types.ts';
+import { DEFAULT_STRATEGY_CONFIG, buildSwapWeekdayMultipliers, MONEY_EPSILON, QTY_EPSILON } from './types.ts';
 import { computeMetrics } from './metrics.ts';
 import type { ITradeEngine, ModifyBracketResult } from './trade-engine.ts';
 import type { ExecutionStrategy, FillStrategy, FeeStrategy, MarginStrategy } from './strategies/types.ts';
@@ -1169,7 +1169,6 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   private fillOrder(order: Order, fillPrice: number, bar: Candle, barIndex: number): OrderOutcomeKind {
     const qty = this.resolveQuantity(order.qty, order.qtyType, fillPrice);
-    const entryCommission = this.feeFor(order.symbol, fillPrice, qty, order.direction);
 
     const isClosing = order.id.startsWith('close:');
 
@@ -1180,7 +1179,12 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       const seqId = parseInt(seqIdStr, 10);
       const trade = this.openTrades.find(t => t.seqId === seqId);
       if (trade) {
-        const closedLeg = this.closeTrade(trade, fillPrice, qty, barIndex, entryCommission);
+        // Cap to the remaining position BEFORE computing the fee: overlapping
+        // close requests each carried the full pre-cap quantity, so the second
+        // fill was charged for units that no longer existed.
+        const closeQty = Math.min(qty, trade.qty);
+        const exitCommission = this.feeFor(trade.symbol, fillPrice, closeQty, order.direction);
+        const closedLeg = this.closeTrade(trade, fillPrice, closeQty, barIndex, exitCommission);
         if (closedLeg) {
           this.addActivityFill('market', closedLeg.symbol, closedLeg.closeQty ?? closedLeg.qty, fillPrice);
           this.emitEvent('exit_filled', barIndex, closedLeg.entryId, closedLeg.direction, fillPrice, closedLeg.closeQty ?? closedLeg.qty,
@@ -1201,6 +1205,11 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       }
       return 'filled';
     }
+
+    // A limit order that rested through at least one complete bar provides
+    // liquidity (maker); market orders and same-bar fills take it (taker).
+    const isMaker = order.orderType === 'limit' && barIndex > order.barIndex;
+    const entryCommission = this.feeFor(order.symbol, fillPrice, qty, order.direction, isMaker);
 
     // Consult position strategy for how to handle this entry
     const resolution = this.strategy.position.resolveOpposingOrder(this.openTrades, order);
@@ -1494,7 +1503,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     const rawNetPnl = grossPnl - totalCommission + swapPortion;
     const netPnl = Math.abs(rawNetPnl) <= MONEY_EPSILON ? 0 : rawNetPnl;
     const remainingQty = trade.qty - closeQty;
-    const isPartial = remainingQty > 0;
+    // Unit→lot→unit conversion leaves float dust (7 → 7.000000000000001); a
+    // remainder below QTY_EPSILON is a full close, not a phantom partial.
+    const isPartial = remainingQty > QTY_EPSILON;
 
     // ── Partial close: split closed-leg record, keep remainder open ─────────
     if (isPartial) {
@@ -1523,6 +1534,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       trade.qty = remainingQty;
       trade.commission = trade.commission - entryCommissionPortion;
       trade.swap = (trade.swap ?? 0) - swapPortion;
+      trade.realizedPnl = (trade.realizedPnl ?? 0) + netPnl;
 
       this.closedTrades.push(closedLeg);
       this.updateClosedTradeStats(closedLeg);
@@ -1680,8 +1692,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    * @param direction - The fill's own direction (for closing fills, the side
    *                    OPPOSITE the trade being closed).
    */
-  private feeFor(symbol: string | undefined, fillPrice: number, fillQty: number, direction?: Direction): number {
-    return this.strategy.fee.calculateFee(symbol, fillPrice, fillQty, false, this.config, direction);
+  private feeFor(symbol: string | undefined, fillPrice: number, fillQty: number, direction?: Direction, isMaker = false): number {
+    return this.strategy.fee.calculateFee(symbol, fillPrice, fillQty, isMaker, this.config, direction);
   }
 
   // ── Private: Equity Tracking ────────────────────────────────────────────────────

@@ -546,20 +546,31 @@ export class SimBroker implements CanonicalBroker {
     const stopLoss = params.stopLoss ?? existing.stopLoss;
     const takeProfit = params.takeProfit ?? existing.takeProfit;
 
+    const type = this.engineOrderType({ ...existing, limitPrice: limit, stopPrice: stop });
+    const merged: QSOrderRequest = {
+      symbol: existing.symbol ?? this.defaultSymbol,
+      side: existing.direction,
+      type,
+      qty,
+      price: limit,
+      stopPrice: stop,
+      stopLoss,
+      takeProfit,
+    };
+
+    // Validate the merged quantity/prices BEFORE cancelling, with the same
+    // canonical rules as placement: a modify to zero/negative qty or price
+    // must leave the original order intact instead of replacing it.
+    const validation = validateQSOrderRequest(merged);
+    if (!validation.valid) {
+      const msg = `Canonical validation failed: ${validation.errors.join('; ')}`;
+      this.engine.recordRejectedOrder(msg);
+      return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
+    }
+
     // Validate the merged brackets BEFORE cancelling so a rejected modify
     // leaves the original order intact (same INVALID_STOP contract as placement).
     if (stopLoss != null || takeProfit != null) {
-      const type = this.engineOrderType({ ...existing, limitPrice: limit, stopPrice: stop });
-      const merged: QSOrderRequest = {
-        symbol: existing.symbol ?? this.defaultSymbol,
-        side: existing.direction,
-        type,
-        qty,
-        price: limit,
-        stopPrice: stop,
-        stopLoss,
-        takeProfit,
-      };
       const bracketError = this.validateBracketPlacement(existing.direction, type, merged);
       if (bracketError) {
         const msg = `${bracketError} (MT5 retcode 10016: Invalid stops)`;
@@ -707,7 +718,7 @@ export class SimBroker implements CanonicalBroker {
         avgEntryPrice: t.entryPrice,
         markPrice,
         openPnl,
-        closedPnl: 0, // Realized PnL tracked at account level
+        closedPnl: t.realizedPnl ?? 0,
         marginUsed: leverage > 0 ? notional / leverage : notional,
         leverage: leverage > 0 ? leverage : null,
         liquidationPrice: null,

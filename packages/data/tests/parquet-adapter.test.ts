@@ -538,6 +538,39 @@ describe('streamCandlesFromParquet', () => {
   });
 });
 
+describe('streamCandlesFromParquet (overlapping directory chunks, #150)', () => {
+  it('drops multi-bar overlaps and never replays time backwards', async () => {
+    const dir = path.join(os.tmpdir(), 'qs-parquet-overlap-test');
+    await fs.mkdir(dir, { recursive: true });
+    try {
+      const t0 = 1704067200;
+      const mk = (idx: number[]) => createTestParquet({
+        times: idx.map(i => t0 + i * 3600),
+        opens: idx.map(() => 100),
+        highs: idx.map(() => 102),
+        lows: idx.map(() => 99),
+        closes: idx.map(() => 101),
+        kvMetadata: [{ key: 'symbol', value: 'TEST' }, { key: 'timeframe', value: '1h' }],
+      });
+      // Two chunks sharing bars 5 and 6: an equality-only dedup let the second
+      // chunk replay bars 5-6 backwards into the fill stream.
+      await fs.writeFile(path.join(dir, 'TEST_1h_2024-01.parquet'), new Uint8Array(mk([0, 1, 2, 3, 4, 5, 6])));
+      await fs.writeFile(path.join(dir, 'TEST_1h_2024-02.parquet'), new Uint8Array(mk([5, 6, 7, 8, 9])));
+
+      const times: number[] = [];
+      for await (const c of streamCandlesFromParquet({ filePath: dir, symbol: 'TEST', timeframe: '1h' })) {
+        times.push(c.time);
+      }
+      expect(times).toEqual(Array.from({ length: 10 }, (_, i) => t0 + i * 3600));
+
+      const eager = await fetchCandlesFromParquet({ filePath: dir, symbol: 'TEST', timeframe: '1h' });
+      expect(eager.candles.map(c => c.time)).toEqual(times);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('ParquetCandlesAdapter', () => {
   it('has correct id and capabilities', () => {
     const adapter = new ParquetCandlesAdapter();

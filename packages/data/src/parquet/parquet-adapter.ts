@@ -989,8 +989,10 @@ async function* streamCandlesFromParquetDirectory(
       if (options.to !== undefined && candle.time > options.to) {
         return; // chunks are ordered, later files can only contain later candles
       }
-      // Drop boundary duplicates (first occurrence wins)
-      if (lastTime !== null && candle.time === lastTime) continue;
+      // Drop boundary overlaps (first occurrence wins). Chunks can overlap by
+      // more than one bar, so skip anything at or before the last yielded time
+      // — an equality-only check let overlapping bars replay backwards.
+      if (lastTime !== null && candle.time <= lastTime) continue;
       lastTime = candle.time;
       yielded++;
       yield candle;

@@ -66,7 +66,6 @@ export function computeMetrics(
   let maxDrawdownDurationBars = 0;
   let floatingPeak = initialCapital;
   let barsUnderwater = 0;
-  let first = true;
 
   // Worst open PnL: the most negative openProfit across all equity snapshots
   let worstOpenPnl = 0;
@@ -75,12 +74,13 @@ export function computeMetrics(
 
   for (const snap of equityHistory) {
     const equity = snap.equity;
-    if (first || equity >= floatingPeak) {
-      // New (or initial) high-water mark: reset the underwater streak. Using >=
-      // means a flat equity curve at the peak counts as zero-duration drawdown.
+    if (equity >= floatingPeak) {
+      // New high-water mark: reset the underwater streak. The peak starts at
+      // initialCapital, so a first sample already below it (e.g. entry fee
+      // charged before the first snapshot) is a real drawdown from the start.
+      // Using >= means a flat equity curve at the peak counts as zero-duration.
       floatingPeak = equity;
       barsUnderwater = 0;
-      first = false;
     } else {
       barsUnderwater++;
       if (barsUnderwater > maxDrawdownDurationBars) maxDrawdownDurationBars = barsUnderwater;

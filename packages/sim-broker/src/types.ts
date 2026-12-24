@@ -14,6 +14,14 @@ import type { AnnualisationStatus } from '@quantscript/analytics';
  */
 export const MONEY_EPSILON = 1e-5;
 
+/**
+ * Comparison tolerance for QUANTITY values only (base units). Unit→lot→unit
+ * conversion leaves IEEE-754 dust (7 units → 7.000000000000001), which made a
+ * full close look partial and left a phantom position open. 1e-9 base units is
+ * far below any tradable quantity step yet absorbs conversion noise.
+ */
+export const QTY_EPSILON = 1e-9;
+
 // ── Enums / Union Types ──────────────────────────────────────────────────────────
 
 export type Direction = 'buy' | 'sell';
@@ -98,6 +106,8 @@ export interface Trade {
   exitBar?: number;
   /** Realized PnL after commissions (0 if still open). */
   pnl: number;
+  /** PnL booked from partial closes while this position is still open. */
+  realizedPnl?: number;
   /** PnL before commissions. */
   grossPnl: number;
   /** Total commission paid on this trade (entry + exit). */
