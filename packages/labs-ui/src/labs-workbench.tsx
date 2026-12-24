@@ -51,6 +51,9 @@ export interface LabsWorkbenchProps {
   onSaveToCloud?: (code: string, name: string) => void;
   /** When present, the empty report pane can load an example script. */
   onLoadExample?: () => void;
+  /** When false, query sources are not fetched on mount; the chart starts
+   *  blank until a selector changes or Run1 loads the current selection. */
+  autoLoadChart?: boolean;
   /** Host dialogs (cloud save / auth gate) rendered last inside the .qs-labs
    *  root so they pick up its scoped CSS and paint above the editor overlay. */
   children?: ReactNode;
@@ -64,7 +67,7 @@ export interface LabsWorkbenchProps {
  * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, children },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, autoLoadChart = true, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -133,8 +136,8 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     splitterRef: vSplitterRef, paneARef: vPaneARef, paneBRef: vPaneBRef, handleMouseDown: onVSplitterDown,
   } = useVerticalSplitter();
 
-  // Open with the default instrument already drawn so the chart is not blank
-  // before the first Run1 — and, when persistence is on, restore the saved
+  // Open with the default instrument already drawn unless the host opts out
+  // with autoLoadChart={false} — and, when persistence is on, restore the saved
   // session (code/title/selection/bars/inputs) first. The guard lives only for
   // this mount: Strict Mode tears down the first mount (and its interpreter)
   // and remounts, so a surviving guard would leave the new interpreter without
@@ -178,13 +181,13 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     if (session?.code !== undefined) onCodeChange(session.code);
     if (session?.title !== undefined) onTitleChange?.(session.title);
 
-    if (isQuerySource) void reloadChart({ selection, bars: nextBars });
+    if (isQuerySource && autoLoadChart) void reloadChart({ selection, bars: nextBars });
     restoreDoneRef.current = true;
     return () => {
       chartPrimedRef.current = false;
       restoreDoneRef.current = false;
     };
-  }, [reloadChart, dataSources, defaultSelection, persistKey, chartSymbols, chartTimeframes, barsOptions, onCodeChange, onTitleChange, primeInputOverrides]);
+  }, [reloadChart, dataSources, defaultSelection, persistKey, chartSymbols, chartTimeframes, barsOptions, onCodeChange, onTitleChange, primeInputOverrides, autoLoadChart]);
 
   const activeSource = dataSources.find(d => d.id === chartSelection.datasource);
   const isFileSource = activeSource?.kind === 'file';
