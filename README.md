@@ -88,7 +88,9 @@ Labs starts empty — there is no default script or bundled candles. Use
 **Load file…** in the chart toolbar to pick your own OHLC file; name it
 `{SYMBOL}_{TIMEFRAME}[_YYYY-MM].csv|.parquet` (or embed `# symbol:` /
 `# timeframe:` comment headers in CSV) so the instrument metadata resolves.
-Write your script and press **Run1**; strategy runs open a Backtest Summary.
+Open your own `.qs` strategy with **File → Open File…**, or click **Load Example
+Script** in the report pane to load the EMA + RSI indicator. Press **Run1**;
+strategy runs fill the report pane with a Backtest Summary.
 
 `npm run build --workspace=apps/labs` produces a static bundle in
 `apps/labs/dist/` served under `/labs/`; `npm run preview --workspace=apps/labs`

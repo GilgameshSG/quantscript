@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react';
-import { LabsWorkbench, type LabsDataSource } from '@quantscript/labs-ui';
+import {
+  EXAMPLE_SCRIPT,
+  EXAMPLE_SCRIPT_TITLE,
+  LabsWorkbench,
+  type LabsDataSource,
+} from '@quantscript/labs-ui';
 import { fetchCandlesFromCsv, fetchCandlesFromParquet, type Candle, type CandleSeries } from '@quantscript/data';
 
 async function parseCandleFile(file: File): Promise<CandleSeries> {
@@ -44,6 +49,11 @@ export default function App() {
   const [code, setCode] = useState('');
   const [title, setTitle] = useState<string | undefined>();
 
+  const handleLoadExample = () => {
+    setCode(EXAMPLE_SCRIPT);
+    setTitle(EXAMPLE_SCRIPT_TITLE);
+  };
+
   const dataSources = useMemo<LabsDataSource[]>(() => [{
     id: 'local-file',
     label: 'Local CSV/Parquet',
@@ -70,6 +80,7 @@ export default function App() {
       onCodeChange={setCode}
       initialTitle={title}
       onTitleChange={setTitle}
+      onLoadExample={handleLoadExample}
       persistKey="oss-labs"
     />
   );

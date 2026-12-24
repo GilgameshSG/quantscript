@@ -6,11 +6,15 @@ import App from '../src/App';
 const view = vi.hoisted(() => ({
   source: undefined as unknown as LabsDataSource,
   code: undefined as unknown as string,
+  onLoadExample: undefined as unknown as (() => void) | undefined,
 }));
 vi.mock('@quantscript/labs-ui', () => ({
+  EXAMPLE_SCRIPT: '// example',
+  EXAMPLE_SCRIPT_TITLE: 'ema-rsi.qs',
   LabsWorkbench(props: LabsWorkbenchProps) {
     view.source = props.dataSources[0];
     view.code = props.code;
+    view.onLoadExample = props.onLoadExample;
     return null;
   },
 }));
@@ -25,6 +29,7 @@ it('starts with no script and loads no candles', () => {
   vi.stubGlobal('fetch', fetchSpy);
   renderToStaticMarkup(<App />);
   expect(view.code).toBe('');
+  expect(view.onLoadExample).toBeTypeOf('function');
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 
