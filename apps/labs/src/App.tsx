@@ -60,6 +60,9 @@ event.onCandle((candle) => {
  */
 export default function App() {
   const workbenchRef = useRef<LabsWorkbenchHandle>(null);
+  // A file choice takes precedence over the startup sample, including during decoding.
+  const selectedFileRef = useRef(false);
+  const sampleRef = useRef<{ file: File; series: CandleSeries } | null>(null);
   const [code, setCode] = useState(DEFAULT_SCRIPT);
   const [title, setTitle] = useState<string | undefined>();
 
@@ -71,8 +74,14 @@ export default function App() {
     load: async () => {
       throw new Error('Use "Load file…" to pick a CSV/parquet file');
     },
-    loadFile: parseCandleFile,
+    loadFile: file => {
+      const sample = sampleRef.current;
+      if (sample?.file === file) return Promise.resolve(sample.series);
+      selectedFileRef.current = true;
+      return parseCandleFile(file);
+    },
     loadFiles: async files => {
+      selectedFileRef.current = true;
       // Filename order = chronological order for monthly chunks, so "later
       // files win" at boundary overlaps is deterministic regardless of pick order.
       const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name));
@@ -94,13 +103,22 @@ export default function App() {
         const res = await fetch(sampleUrl);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
-        if (cancelled) return;
-        await workbenchRef.current?.loadFile(new File([blob], SAMPLE_FILENAME));
+        if (cancelled || selectedFileRef.current) return;
+
+        // Decode before publishing so the workbench can take the sample in one step.
+        const file = new File([blob], SAMPLE_FILENAME);
+        const series = await parseCandleFile(file);
+        if (cancelled || selectedFileRef.current) return;
+        sampleRef.current = { file, series };
+        await workbenchRef.current?.loadFile(file);
       } catch (err) {
+        if (cancelled || selectedFileRef.current) return;
         workbenchRef.current?.appendConsole(
           `✗ Sample load failed: ${err instanceof Error ? err.message : String(err)}`,
           'error',
         );
+      } finally {
+        sampleRef.current = null;
       }
     })();
     return () => {
