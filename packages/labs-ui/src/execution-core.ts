@@ -112,10 +112,31 @@ export class LabsExecutionCore {
   private readonly interpreter: QuantScriptInterpreter;
   private readonly appendLog: (line: string, level: string) => void;
   private cachedLabsAst: ReturnType<typeof parse>['ast'] = null;
+  /** Per-session ownership key, mirroring the playground/CLI default context. */
+  private readonly ownershipKey = Math.floor(Math.random() * 0x10000).toString(16).toUpperCase().padStart(4, '0');
 
   constructor(appendLog: (line: string, level: string) => void) {
     this.appendLog = appendLog;
     this.interpreter = createLabsInterpreter(appendLog);
+  }
+
+  /**
+   * Labs is the runtime host: feed the trade builtins the chart's symbol as the
+   * default order symbol (the deployed DO supplies the same context from the
+   * deployment). Without it, scripts that omit `symbol` on trade.* orders fail
+   * with "missing required field(s): symbol".
+   */
+  private syncTradeContext(): void {
+    const symbol = this.interpreter.getFrameModel().input.series?.instrument.symbol ?? '';
+    if (!symbol) return;
+    this.interpreter.setTradeContext({
+      deploymentId: this.ownershipKey,
+      strategyId: this.ownershipKey,
+      scriptId: 'labs',
+      runId: `labs-${Date.now().toString(36)}`,
+      symbol,
+      mode: 'BACKTEST',
+    });
   }
 
   getFrameModel(): FrameModel {
@@ -166,6 +187,7 @@ export class LabsExecutionCore {
     }
 
     this.interpreter.resetForReExecution();
+    this.syncTradeContext();
     try {
       await this.interpreter.executeWithDataFrame(labsAst, new DataFrame(bars), bars, 0);
     } catch (err) {
@@ -282,6 +304,7 @@ export class LabsExecutionCore {
     // updateCode primes the cached code and clears the setup flag (cold cycle);
     // it does not execute (auto-execute is off). The run uses the sanitized AST.
     this.interpreter.updateCode(code);
+    this.syncTradeContext();
 
     try {
       await this.interpreter.executeWithDataFrame(labsAst, new DataFrame(bars), bars, 0);

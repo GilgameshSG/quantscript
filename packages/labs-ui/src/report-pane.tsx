@@ -6,6 +6,10 @@ import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@qua
 interface ReportPaneProps {
   summary: LabsReportModel | null;
   onEditCode: () => void;
+  /** True when the editor has source; false/omitted shows the load prompt. */
+  hasCode?: boolean;
+  /** Host action that loads the built-in example script into the editor. */
+  onLoadExample?: () => void;
 }
 
 function fmt(n: number | null, decimals = 2): string {
@@ -30,8 +34,27 @@ function fmtDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-export function ReportPane({ summary, onEditCode }: ReportPaneProps) {
+export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample }: ReportPaneProps) {
   if (!summary) {
+    if (!hasCode) {
+      return (
+        <div className="qs-report-pane">
+          <div className="qs-report-placeholder">
+            <p>
+              No strategy loaded yet. Load a strategy, or click below to load an example script.
+            </p>
+            {onLoadExample && (
+              <button
+                className="qs-btn-edit-code qs-btn-edit-code-lg"
+                onClick={onLoadExample}
+              >
+                Load Example Script
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="qs-report-pane">
         <div className="qs-report-placeholder">

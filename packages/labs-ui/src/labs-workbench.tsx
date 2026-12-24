@@ -49,6 +49,8 @@ export interface LabsWorkbenchProps {
   onTitleChange?: (title: string) => void;
   /** When absent, the editor's Save to Cloud item is hidden (e.g. OSS labs). */
   onSaveToCloud?: (code: string, name: string) => void;
+  /** When present, the empty report pane can load an example script. */
+  onLoadExample?: () => void;
   /** Host dialogs (cloud save / auth gate) rendered last inside the .qs-labs
    *  root so they pick up its scoped CSS and paint above the editor overlay. */
   children?: ReactNode;
@@ -62,7 +64,7 @@ export interface LabsWorkbenchProps {
  * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, children },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -366,6 +368,8 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
           <ReportPane
             summary={backtestSummary}
             onEditCode={() => setEditorOpen(true)}
+            hasCode={code.trim().length > 0}
+            onLoadExample={onLoadExample}
           />
         </div>
 

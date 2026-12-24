@@ -145,6 +145,23 @@ describe('LabsExecutionCore.run', () => {
     const payload = core.buildEndPayload('run1');
     expect(payload.report).toBeNull();
   });
+
+  it('defaults omitted order symbols to the chart symbol', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(`
+      mode({ mode_type: 'backtest', script_name: 'core-test' });
+      event.onCandle((frame) => {
+        if (candleIndex == 5) { trade.buy({ qty: 1, comment: 'no-symbol' }); }
+      });
+    `);
+    expect(result.ok).toBe(true);
+    const payload = core.buildEndPayload('run1');
+    expect(payload.errorCount).toBe(0);
+    expect(payload.trades.length).toBeGreaterThan(0);
+    expect(payload.trades[0].tradeId).toBeTruthy();
+    expect(lines.some(l => l.line.includes('missing required field'))).toBe(false);
+  });
 });
 
 describe('LabsExecutionCore overrides', () => {
