@@ -802,7 +802,7 @@ export class SimBroker implements CanonicalBroker {
       runId: null,
       comment: order.comment ?? null,
       tags: {},
-      createdAt: now,
+      createdAt: this.engine.getBarTime(order.barIndex) ?? now,
       updatedAt: now,
       expiresAt: null,
       rawBrokerPayload: null,

@@ -106,50 +106,60 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   ) {
     super();
     this.config = { ...DEFAULT_STRATEGY_CONFIG, ...config };
-    // Resolve strategy: explicit param > config.executionStrategy (string or object) > default
-    if (strategy) {
-      this.strategy = strategy;
-    } else if (typeof this.config.executionStrategy === 'string') {
-      this.strategy = getBuiltinStrategy(this.config.executionStrategy) ?? BarMatchHedging;
-    } else if (this.config.executionStrategy && typeof this.config.executionStrategy === 'object') {
-      this.strategy = this.config.executionStrategy;
-    } else {
-      this.strategy = BarMatchHedging;
-    }
-
-    // Apply individual axis overrides from mode() params (fill_model, fee_model, margin_model, stop_out_level)
-    const overrides = (this.config as any).executionOverrides as Record<string, unknown> | undefined;
-    const stopOutPercent = typeof overrides?.stop_out_level === 'number' ? overrides.stop_out_level / 100 : 0.5;
-    if (overrides) {
-      if (overrides.fill_model) {
-        const fill = resolveFillStrategy(overrides.fill_model as string);
-        if (fill) this.strategy = { ...this.strategy, fill };
-      }
-      if (overrides.fee_model) {
-        const fee = resolveFeeStrategy(overrides.fee_model as string, overrides);
-        if (fee) this.strategy = { ...this.strategy, fee };
-      } else if (typeof overrides.per_lot_fee === 'number') {
-        // per_lot_fee alone implies the per-lot fee model at the given rate
-        this.strategy = { ...this.strategy, fee: new PerLotFee({ perLot: overrides.per_lot_fee }) };
-      }
-      if (overrides.margin_model) {
-        const margin = resolveMarginStrategy(overrides.margin_model as string, { stopOutPercent });
-        if (margin) this.strategy = { ...this.strategy, margin };
-      } else if (typeof overrides.stop_out_level === 'number') {
-        // stop_out_level alone must also reach the preset's default margin strategy
-        const margin = resolveMarginStrategy(this.strategy.margin.model, { stopOutPercent });
-        if (margin) this.strategy = { ...this.strategy, margin };
-      }
-    }
+    // Resolve strategy: explicit param > config-driven resolution.
+    this.strategy = strategy ?? this.resolveStrategyFromConfig();
 
     this.cash = this.config.initialCapital;
     this.peakEquity = this.config.initialCapital;
     if (logFn) this.logFn = logFn;
   }
 
+  /**
+   * Resolve the execution strategy from config alone: the executionStrategy
+   * preset plus per-axis executionOverrides (fill/fee/margin/stop-out). Shared
+   * by the constructor and reconfigure so a reconfigured engine is identical to
+   * a freshly constructed one (#143).
+   */
+  private resolveStrategyFromConfig(): ExecutionStrategy {
+    let strategy: ExecutionStrategy;
+    if (typeof this.config.executionStrategy === 'string') {
+      strategy = getBuiltinStrategy(this.config.executionStrategy) ?? BarMatchHedging;
+    } else if (this.config.executionStrategy && typeof this.config.executionStrategy === 'object') {
+      strategy = this.config.executionStrategy;
+    } else {
+      strategy = BarMatchHedging;
+    }
+
+    const overrides = (this.config as any).executionOverrides as Record<string, unknown> | undefined;
+    const stopOutPercent = typeof overrides?.stop_out_level === 'number' ? overrides.stop_out_level / 100 : 0.5;
+    if (overrides) {
+      if (overrides.fill_model) {
+        const fill = resolveFillStrategy(overrides.fill_model as string);
+        if (fill) strategy = { ...strategy, fill };
+      }
+      if (overrides.fee_model) {
+        const fee = resolveFeeStrategy(overrides.fee_model as string, overrides);
+        if (fee) strategy = { ...strategy, fee };
+      } else if (typeof overrides.per_lot_fee === 'number') {
+        // per_lot_fee alone implies the per-lot fee model at the given rate
+        strategy = { ...strategy, fee: new PerLotFee({ perLot: overrides.per_lot_fee }) };
+      }
+      if (overrides.margin_model) {
+        const margin = resolveMarginStrategy(overrides.margin_model as string, { stopOutPercent });
+        if (margin) strategy = { ...strategy, margin };
+      } else if (typeof overrides.stop_out_level === 'number') {
+        // stop_out_level alone must also reach the preset's default margin strategy
+        const margin = resolveMarginStrategy(strategy.margin.model, { stopOutPercent });
+        if (margin) strategy = { ...strategy, margin };
+      }
+    }
+    return strategy;
+  }
+
   /** Reconfigure the engine with new strategy config, keeping existing logFn. Calls reset(). */
   reconfigure(partial: Partial<StrategyConfig>): void {
     this.config = { ...DEFAULT_STRATEGY_CONFIG, ...partial };
+    this.strategy = this.resolveStrategyFromConfig();
     this.reset();
   }
 

@@ -1065,6 +1065,45 @@ describe('Trade Builtins', () => {
     });
   });
 
+  describe('order-status enrichment survives a null deal payload (#147)', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const num = (value: number): QSValue => ({ kind: 'number', value });
+
+    for (const side of ['buy', 'sell'] as const) {
+      for (const raw of [null, { positionId: 'P' }]) {
+        it(`${side} emits one trade.order_status at 101.25 / position P (deal payload ${raw ? 'populated' : 'null'})`, async () => {
+          const filledOrder = {
+            id: 'A', symbol: 'XAUUSD', side, type: 'market', status: 'filled',
+            qty: 2, filledQty: 2, avgFillPrice: 101.25,
+          };
+          mockBroker.createOrder = async (req: any) => ({
+            success: true, orderId: 'A', symbol: req.symbol, side: req.side,
+            type: req.type, qty: req.qty, status: 'acknowledged',
+          });
+          mockBroker.getOrderStatus = async () => ({
+            order: { ...filledOrder, rawBrokerPayload: { ...filledOrder } },
+            deals: [{ positionId: 'P', rawBrokerPayload: raw }],
+          });
+
+          const events: any[] = [];
+          const warnings: string[] = [];
+          const builtin = builtins({
+            auditSinkRef: { current: (e: any) => events.push(e) },
+            logFn: (m: string) => { if (m.includes('status check failed')) warnings.push(m); },
+          }).find(b => b.name === side)!;
+          await builtin.handler([obj([['symbol', str('XAUUSD')], ['qty', num(2)]])], {} as any);
+
+          const updates = events.filter(e => e.kind === 'trade.order_status');
+          expect(updates.length).toBe(1);
+          expect(updates[0].avgFillPrice).toBe(101.25);
+          expect(updates[0].positionId).toBe('P');
+          expect(warnings).toEqual([]);
+        });
+      }
+    }
+  });
+
   describe('indicator-mode stubs', () => {
     it('includes the new builtins so indicator mode never throws on them', async () => {
       const { getTradeIndicatorStubs } = await import('../src/builtins/trade.ts');

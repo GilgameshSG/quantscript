@@ -817,7 +817,7 @@ async function probeOrderPlacement(
         {
           order: wireOrder,
           position: statusResult!.position?.rawBrokerPayload ?? undefined,
-          deals: statusResult!.deals?.map(d => d.rawBrokerPayload) ?? undefined,
+          deals: statusResult!.deals?.map(d => d.rawBrokerPayload ?? d) ?? undefined,
         },
         wireOrder,
         opts.clientOrderId,
