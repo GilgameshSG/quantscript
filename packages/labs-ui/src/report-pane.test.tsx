@@ -30,6 +30,15 @@ describe('ReportPane empty state', () => {
     expect(html).not.toContain('Load Example Script');
   });
 
+  it('renders the example as a normal link when a URL is provided', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane summary={null} onEditCode={() => {}} exampleHref="/labs?scriptId=example" />,
+    );
+    expect(html).toContain('href="/labs?scriptId=example"');
+    expect(html).toContain('Load Example Script');
+    expect(html).not.toContain('<button');
+  });
+
   it('ships the old autoloaded EMA + RSI indicator as the example', () => {
     expect(EXAMPLE_SCRIPT).toContain('mode({ mode_type: "indicator", script_name: "EMA + RSI" });');
     expect(EXAMPLE_SCRIPT).toContain('chart.plot(ta.rsi(candle.close, rsiLen), "RSI"');

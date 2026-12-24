@@ -959,6 +959,8 @@
 }
 
 .qs-labs .qs-btn-edit-code {
+  display: inline-block;
+  text-decoration: none;
   background: none;
   border: 1px solid var(--qs-border);
   color: var(--qs-text-secondary);

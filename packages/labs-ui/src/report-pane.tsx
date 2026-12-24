@@ -10,6 +10,8 @@ interface ReportPaneProps {
   hasCode?: boolean;
   /** Host action that loads the built-in example script into the editor. */
   onLoadExample?: () => void;
+  /** When set, Load Example renders as a normal link to this URL instead. */
+  exampleHref?: string;
 }
 
 function fmt(n: number | null, decimals = 2): string {
@@ -34,7 +36,7 @@ function fmtDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample }: ReportPaneProps) {
+export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample, exampleHref }: ReportPaneProps) {
   if (!summary) {
     if (!hasCode) {
       return (
@@ -43,14 +45,21 @@ export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample
             <p>
               No strategy loaded yet. Load a strategy, or click below to load an example script.
             </p>
-            {onLoadExample && (
+            {exampleHref ? (
+              <a
+                className="qs-btn-edit-code qs-btn-edit-code-lg"
+                href={exampleHref}
+              >
+                Load Example Script
+              </a>
+            ) : onLoadExample ? (
               <button
                 className="qs-btn-edit-code qs-btn-edit-code-lg"
                 onClick={onLoadExample}
               >
                 Load Example Script
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       );

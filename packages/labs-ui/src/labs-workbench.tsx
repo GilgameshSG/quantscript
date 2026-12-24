@@ -29,6 +29,7 @@ import './labs.css';
 export interface LabsWorkbenchHandle {
   appendConsole: (line: string, level: string) => void;
   loadFile: (file: File) => Promise<void>;
+  run: (code: string) => Promise<void>;
 }
 
 export interface LabsWorkbenchProps {
@@ -51,6 +52,8 @@ export interface LabsWorkbenchProps {
   onSaveToCloud?: (code: string, name: string) => void;
   /** When present, the empty report pane can load an example script. */
   onLoadExample?: () => void;
+  /** When set, the empty report pane links to this URL for the example script. */
+  exampleHref?: string;
   /** When false, query sources are not fetched on mount; the chart starts
    *  blank until a selector changes or Run1 loads the current selection. */
   autoLoadChart?: boolean;
@@ -67,7 +70,7 @@ export interface LabsWorkbenchProps {
  * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, autoLoadChart = true, children },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, autoLoadChart = true, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -127,7 +130,8 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       consoleLinesRef.current.push({ line, level, rank });
     },
     loadFile: (file: File) => loadFileToChart(file),
-  }), [consoleLinesRef, loadFileToChart]);
+    run: (src: string) => run1(src),
+  }), [consoleLinesRef, loadFileToChart, run1]);
 
   const {
     splitterRef: hSplitterRef, paneARef: hPaneARef, paneBRef: hPaneBRef, handleMouseDown: onHSplitterDown,
@@ -373,6 +377,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onEditCode={() => setEditorOpen(true)}
             hasCode={code.trim().length > 0}
             onLoadExample={onLoadExample}
+            exampleHref={exampleHref}
           />
         </div>
 
