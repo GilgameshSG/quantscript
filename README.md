@@ -84,11 +84,11 @@ npm run build      # packages must be built first; the app consumes their dist/
 npm run dev:labs   # → http://localhost:5173/labs/ (the root redirects there)
 ```
 
-A bundled sample (`XAUUSD_1h_2025-01.parquet`) loads on first run. Use
+Labs starts empty — there is no default script or bundled candles. Use
 **Load file…** in the chart toolbar to pick your own OHLC file; name it
 `{SYMBOL}_{TIMEFRAME}[_YYYY-MM].csv|.parquet` (or embed `# symbol:` /
 `# timeframe:` comment headers in CSV) so the instrument metadata resolves.
-Edit the script and press **Run1**; strategy runs open a Backtest Summary.
+Write your script and press **Run1**; strategy runs open a Backtest Summary.
 
 `npm run build --workspace=apps/labs` produces a static bundle in
 `apps/labs/dist/` served under `/labs/`; `npm run preview --workspace=apps/labs`
