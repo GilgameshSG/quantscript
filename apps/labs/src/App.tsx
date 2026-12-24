@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   EXAMPLE_SCRIPT,
   EXAMPLE_SCRIPT_TITLE,
   LabsWorkbench,
   type LabsDataSource,
+  type LabsWorkbenchHandle,
 } from '@quantscript/labs-ui';
 import { fetchCandlesFromCsv, fetchCandlesFromParquet, type Candle, type CandleSeries } from '@quantscript/data';
 
@@ -48,10 +49,13 @@ function mergeCandleSeries(seriesList: CandleSeries[]): CandleSeries {
 export default function App() {
   const [code, setCode] = useState('');
   const [title, setTitle] = useState<string | undefined>();
+  const workbenchRef = useRef<LabsWorkbenchHandle>(null);
 
   const handleLoadExample = () => {
     setCode(EXAMPLE_SCRIPT);
     setTitle(EXAMPLE_SCRIPT_TITLE);
+    // Loading a script runs it — no "press Run" step.
+    void workbenchRef.current?.run(EXAMPLE_SCRIPT);
   };
 
   const dataSources = useMemo<LabsDataSource[]>(() => [{
@@ -75,6 +79,7 @@ export default function App() {
 
   return (
     <LabsWorkbench
+      ref={workbenchRef}
       dataSources={dataSources}
       code={code}
       onCodeChange={setCode}
