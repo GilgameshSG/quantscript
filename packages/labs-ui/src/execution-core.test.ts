@@ -216,3 +216,60 @@ describe('LabsExecutionCore prepend', () => {
     expect(lines.some(l => l.line === 'P=14')).toBe(true);
   });
 });
+
+describe('candles() declaration rules', () => {
+  it('honors a matching declaration and notes the ignored window', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(STRATEGY); // declares TEST / 1h / bars 20
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line.includes('symbol / timeframe honored'))).toBe(true);
+    expect(lines.some(l => l.line.includes('window (bars / from / to) ignored'))).toBe(true);
+  });
+
+  it('refuses to run when the loaded symbol mismatches the declaration', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20))); // TEST / 1h
+    const result = await core.run(`
+      mode({ type: "backtest" });
+      candles({ symbol: "OTHER", resolution: "1h" });
+      event.onCandle((f) => { chart.plot(f.close, "C"); });
+    `);
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('error');
+    expect(lines.some(l => l.level === 'error' && l.line.includes('candles() declares OTHER (1h)'))).toBe(true);
+    expect(core.hasCachedAst()).toBe(false);
+  });
+
+  it('refuses to run when the loaded timeframe mismatches the declaration', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20))); // TEST / 1h
+    const result = await core.run(`
+      candles({ symbol: "TEST", resolution: "5m" });
+      event.onCandle((f) => { chart.plot(f.close, "C"); });
+    `);
+    expect(result.ok).toBe(false);
+    expect(lines.some(l => l.level === 'error' && l.line.includes('candles() declares TEST (5m)'))).toBe(true);
+  });
+
+  it('notes an ignored adapter and uses the first of multiple declarations', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(`
+      candles({ symbol: "TEST", resolution: "1h", adapter: "demotrader.net" });
+      candles({ symbol: "OTHER", resolution: "5m" });
+      event.onCandle((f) => { chart.plot(f.close, "C"); });
+    `);
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line.includes('adapter "demotrader.net" ignored'))).toBe(true);
+    expect(lines.some(l => l.line.includes('multiple candles() declarations'))).toBe(true);
+  });
+
+  it('leaves the toolbar in charge when no candles() is declared', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(INDICATOR);
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line.includes('candles()'))).toBe(false);
+  });
+});

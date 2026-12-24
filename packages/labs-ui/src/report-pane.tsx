@@ -114,10 +114,10 @@ export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample
           {summary.startTime && <span> · {fmtDate(summary.startTime)} → {fmtDate(summary.endTime)}</span>}
         </div>
 
-        {/* Toolbar-override disclosure (QL-001): Labs runs the toolbar config, not the script's declarations. */}
+        {/* Declaration disclosure (QL-001): candles() picks the instrument when declared, the toolbar picks the window; broker() is always the simulator. */}
         <div className="qs-bs-note">
-          Toolbar overrides the script — candles come from the chart selection, and broker() runs on the simulator
-          defaults shown under Risk &amp; Capital.
+          Runs on the chart's loaded candles — candles() sets symbol / timeframe when declared, the toolbar sets the
+          window. broker() runs on the simulator defaults shown under Risk &amp; Capital.
         </div>
 
         {/* Key Metrics Row */}

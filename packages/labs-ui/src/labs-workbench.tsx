@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef, type ChangeEvent, type ReactNode } from 'react';
+import { useRef, useEffect, useState, useCallback, useMemo, useDeferredValue, useImperativeHandle, forwardRef, type ChangeEvent, type ReactNode } from 'react';
 import {
   usePlayground,
   LEVEL_RANK,
@@ -21,6 +21,7 @@ import type { CurrentFile } from './use-editor-file';
 import { ConsolePanel } from './console-panel';
 import { InputPanel } from './input-panel';
 import { ReportPane } from './report-pane';
+import { extractDeclaredCandles } from './declared-candles';
 import type { LabsDataSource } from './data-source';
 import './labs.css';
 
@@ -91,6 +92,12 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
 
   const [bars, setBars] = useState<number>(viewBars ?? DEFAULT_VIEW_BARS);
   const [inputOverrides, setInputOverrides] = useState<InputOverrides>({});
+  // The script's first candles() declaration owns symbol / timeframe. Deferred
+  // so typing stays responsive; Run1 re-reads the exact code it executes.
+  const deferredCode = useDeferredValue(code);
+  const declaredCandles = useMemo(() => extractDeclaredCandles(deferredCode), [deferredCode]);
+  const scriptPicksSymbol = declaredCandles?.symbol != null;
+  const scriptPicksTimeframe = declaredCandles?.timeframe != null;
   // Last bars value the chart was (re)loaded for. The restore effect sets it
   // before setBars so the bars-change effect doesn't double-fetch; comparing
   // against it also makes that effect Strict Mode-safe.
@@ -207,6 +214,18 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     if (!isFileSource) void reloadChart({ bars });
   }, [bars, isFileSource, reloadChart]);
 
+  // candles() owns the instrument: whenever the declaration changes, the chart
+  // selection follows it. File sources are picker-driven — a mismatch between
+  // the declaration and the loaded file is refused at run time instead.
+  useEffect(() => {
+    if (!declaredCandles || isFileSource || chartLoading) return;
+    const patch: Partial<ChartSelection> = {};
+    if (declaredCandles.symbol != null && declaredCandles.symbol !== chartSelection.symbol) patch.symbol = declaredCandles.symbol;
+    if (declaredCandles.timeframe != null && declaredCandles.timeframe !== chartSelection.timeframe) patch.timeframe = declaredCandles.timeframe;
+    if (patch.symbol === undefined && patch.timeframe === undefined) return;
+    void reloadChart({ selection: patch });
+  }, [declaredCandles, isFileSource, chartLoading, chartSelection.symbol, chartSelection.timeframe, reloadChart]);
+
   // Debounced session save. Gated on restore-done so defaults never overwrite
   // a saved session before it was read.
   useEffect(() => {
@@ -244,14 +263,16 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     <div className="qs-labs">
       {/* Chart pane */}
       <div ref={hPaneARef} className="qs-chart-pane">
-        <div className="qs-chart-header" title="The toolbar is the source of truth: these selectors choose the candles Run executes against, and the simulator's own broker defaults apply. Script candles() / broker() / mode() declarations are overridden.">
+        <div className="qs-chart-header" title="The script's candles() declaration sets symbol and timeframe when present; the Bars selector and panning set the window. broker() runs on the simulator's own defaults, and mode() is forced to backtest / indicator.">
           <span className="qs-chart-title">Chart</span>
           <div className="qs-chart-controls">
             <span
               className="qs-chart-override"
-              title="Script declarations are overridden: the chart selection sets the candles, and broker() runs on the simulator defaults (capital, fees and spread shown in the Backtest Summary)."
+              title={scriptPicksSymbol || scriptPicksTimeframe
+                ? "The script's candles() sets symbol / timeframe; the Bars selector and panning set the window. broker() runs on the simulator defaults (capital, fees and spread shown in the Backtest Summary)."
+                : "No candles() declaration: the chart selection sets the candles. broker() runs on the simulator defaults (capital, fees and spread shown in the Backtest Summary)."}
             >
-              Toolbar overrides script
+              {scriptPicksSymbol || scriptPicksTimeframe ? 'Script picks symbol / timeframe' : 'Toolbar picks the candles'}
             </span>
 
             {isFileSource ? (
@@ -287,30 +308,48 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
               <>
                 <label className="qs-chart-field">
                   <span className="qs-chart-field-label">Symbol</span>
-                  <select
-                    className="qs-chart-select"
-                    value={chartSelection.symbol}
-                    disabled={chartLoading}
-                    onChange={e => void setChartSymbol(e.target.value)}
-                  >
-                    {chartSymbols.map(s => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
+                  {scriptPicksSymbol ? (
+                    <span
+                      className="qs-chart-select qs-chart-file-value"
+                      title="Declared by the script's candles() — edit the script to change it."
+                    >
+                      {chartSelection.symbol}
+                    </span>
+                  ) : (
+                    <select
+                      className="qs-chart-select"
+                      value={chartSelection.symbol}
+                      disabled={chartLoading}
+                      onChange={e => void setChartSymbol(e.target.value)}
+                    >
+                      {chartSymbols.map(s => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  )}
                 </label>
 
                 <label className="qs-chart-field">
                   <span className="qs-chart-field-label">Timeframe</span>
-                  <select
-                    className="qs-chart-select"
-                    value={chartSelection.timeframe}
-                    disabled={chartLoading}
-                    onChange={e => void setChartTimeframe(e.target.value)}
-                  >
-                    {chartTimeframes.map(t => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
+                  {scriptPicksTimeframe ? (
+                    <span
+                      className="qs-chart-select qs-chart-file-value"
+                      title="Declared by the script's candles() — edit the script to change it."
+                    >
+                      {chartSelection.timeframe}
+                    </span>
+                  ) : (
+                    <select
+                      className="qs-chart-select"
+                      value={chartSelection.timeframe}
+                      disabled={chartLoading}
+                      onChange={e => void setChartTimeframe(e.target.value)}
+                    >
+                      {chartTimeframes.map(t => (
+                        <option key={t} value={t}>{t}</option>
+                      ))}
+                    </select>
+                  )}
                 </label>
 
                 <label className="qs-chart-field">

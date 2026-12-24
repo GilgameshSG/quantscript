@@ -4,13 +4,15 @@
  * Playground engine for the labs workbench.
  *
  * Labs is scoped to indicators and backtests over historical/static candles.
- * The toolbar is the source of truth: it deliberately overrides the script's
- * own declarations rather than honoring them.
+ * The script's candles() owns the instrument; the toolbar owns the window:
  *
  *   mode()    — overridden. forwardtest and live are downgraded to backtest;
  *               indicator (or no mode() at all) stays indicator.
- *   candles() — overridden. The bars come from the chart, which the header's
- *               symbol / timeframe / datasource selectors choose.
+ *   candles() — symbol / resolution honored (first declaration wins, as in the
+ *               CLI). The chart follows them; the toolbar's Bars selector and
+ *               panning set the window. bars / from / to / adapter are ignored
+ *               with a console note. A declaration the loaded candles do not
+ *               match is a loud error, never a silent fallback.
  *   broker()  — overridden. The simulator runs on its own defaults; the
  *               script's capital / spread / fee settings are not applied.
  *   data()    — not loaded. No secondary feeds are fetched or registered.
@@ -29,6 +31,7 @@ import type { JournalOutput, InputDefinition, Candle, CandleSeries } from '@quan
 import type { LabsDataSource } from './data-source';
 import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
 import { FrameModelMirror } from './frame-model-mirror';
+import { extractDeclaredCandles } from './declared-candles';
 import type { InputOverrides, LabsWorkerEvent } from './execution-protocol';
 
 // InputOverrides now lives in the wire protocol; re-exported so the public
@@ -301,9 +304,10 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // ── Chart Instrument Reload ───────────────────────────────────────────────
   //
   // Loads candles for the header's selection through the injected data source
-  // and replaces the chart's series. The script's candles() is overridden, so
-  // the window is always the fixed view-bars count ending now. Auto-execute is
-  // off for labs, so this repaints candles without executing.
+  // and replaces the chart's series. The window is the toolbar's bar count
+  // ending now; candles() symbol / timeframe is synced into the selection by
+  // the workbench. Auto-execute is off for labs, so this repaints candles
+  // without executing.
   const reloadChart = useCallback(async (opts?: { selection?: Partial<ChartSelection>; bars?: number }) => {
     const mirror = mirrorRef.current;
     if (!mirror) return;
@@ -461,7 +465,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
   // Run once: execute the script over the bars the chart has loaded. The worker
   // owns parsing/sanitizing/execution; this guards re-entrancy, resets the UI,
-  // and handles the empty-bars fallback (host-side data load) before posting.
+  // and loads candles first when they are empty or differ from the script's
+  // candles() declaration (query sources only — file mismatches refuse in the
+  // worker).
   const run1 = useCallback(async (code: string) => {
     if (runningRef.current) return;
     runningRef.current = true;
@@ -471,11 +477,24 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setBacktestSummary(null);
     setJournalReady(false);
 
-    // If Run1 was pressed before the chart's own load landed, load the current
-    // selection first rather than executing on nothing.
-    if (!candlesRef.current || candlesRef.current.candles.length === 0) {
-      appendLog('→ No candles loaded — loading the current chart selection first.', 'info');
-      await reloadChart();
+    const declared = extractDeclaredCandles(code);
+    const series = candlesRef.current;
+    const empty = !series || series.candles.length === 0;
+    const mismatch = declared != null && series != null && (
+      (declared.symbol != null && series.instrument.symbol !== declared.symbol) ||
+      (declared.timeframe != null && series.timeframe !== declared.timeframe)
+    );
+    if (empty || mismatch) {
+      const selection = declared != null && (declared.symbol != null || declared.timeframe != null)
+        ? {
+            symbol: declared.symbol ?? chartSelectionRef.current.symbol,
+            timeframe: declared.timeframe ?? chartSelectionRef.current.timeframe,
+          }
+        : undefined;
+      appendLog(empty
+        ? '→ No candles loaded — loading the current chart selection first.'
+        : '→ Chart candles differ from candles() — reloading the declared symbol / timeframe.', 'info');
+      await reloadChart(selection ? { selection } : undefined);
     }
 
     ensureWorker().post({ type: 'run', code });

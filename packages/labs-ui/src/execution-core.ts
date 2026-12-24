@@ -15,6 +15,7 @@ import {
   logLevelName,
   parse,
   extractModeConfig,
+  extractDataConfig,
   qsNumber,
   qsBool,
   qsString,
@@ -274,14 +275,12 @@ export class LabsExecutionCore {
       if (declaredMode.toLowerCase() !== labsMode) {
         this.appendLog(`↷ mode() "${declaredMode}" overridden by labs — running as ${labsMode}.`, 'warn');
       } else {
-        this.appendLog(`↷ mode() "${declaredMode}" — labs runs ${labsMode} on the toolbar's candles.`, 'info');
+        this.appendLog(`↷ mode() "${declaredMode}" — labs runs ${labsMode} on the chart's candles.`, 'info');
       }
     }
     this.interpreter.setModeOverride(labsMode);
 
-    if (ast.candlesDecls?.length) {
-      this.appendLog('↷ candles() overridden by the toolbar — runs use the chart’s symbol / timeframe / source selection.', 'info');
-    }
+    const dataCfg = ast.candlesDecls?.length ? extractDataConfig(ast.candlesDecls) : {};
     if (ast.brokerDecls?.length) {
       this.appendLog('↷ broker() overridden by labs — the simulator’s own defaults apply; the effective capital, fees and spread are shown in the Backtest Summary.', 'info');
     }
@@ -292,10 +291,35 @@ export class LabsExecutionCore {
       this.appendLog('↷ ticks() not streamed — labs runs on historical candles only.', 'info');
     }
 
-    const bars = this.interpreter.getFrameModel().input.series?.candles ?? [];
+    const series = this.interpreter.getFrameModel().input.series;
+    const bars = series?.candles ?? [];
     if (bars.length === 0) {
       this.appendLog('✗ No candles available for this selection — nothing to execute.', 'error');
       return { ok: false, status: 'error' };
+    }
+
+    // candles() owns symbol / timeframe: running on different candles than the
+    // script declares is a loud refusal, never a silent fallback.
+    const loadedSymbol = series?.instrument.symbol;
+    const loadedTf = series?.timeframe;
+    if (
+      (dataCfg.symbol != null && loadedSymbol !== dataCfg.symbol) ||
+      (dataCfg.timeframe != null && loadedTf !== dataCfg.timeframe)
+    ) {
+      this.appendLog(`✗ candles() declares ${dataCfg.symbol ?? loadedSymbol} (${dataCfg.timeframe ?? loadedTf}) but the chart holds ${loadedSymbol} (${loadedTf}). Load matching candles or edit the declaration.`, 'error');
+      return { ok: false, status: 'error' };
+    }
+    if (dataCfg.symbol != null || dataCfg.timeframe != null) {
+      this.appendLog('↷ candles() symbol / timeframe honored — the chart follows the script; the Bars selector and panning set the window.', 'info');
+    }
+    if (dataCfg.bars != null || dataCfg.from != null || dataCfg.to != null) {
+      this.appendLog('↷ candles() window (bars / from / to) ignored — the toolbar’s Bars selector and panning set the range.', 'info');
+    }
+    if (dataCfg.provider != null) {
+      this.appendLog(`↷ candles() adapter "${dataCfg.provider}" ignored — labs uses the chart's data source.`, 'info');
+    }
+    if (ast.candlesDecls && ast.candlesDecls.length > 1) {
+      this.appendLog('↷ multiple candles() declarations — labs uses the first.', 'info');
     }
 
     const labsAst = sanitizeAstForLabs(ast);
