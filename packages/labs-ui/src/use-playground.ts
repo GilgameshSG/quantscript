@@ -704,7 +704,11 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       if (!series) return null;
       candlesRef.current = { ...series, candles: [...older, ...series.candles] };
       mirror.prependCandles(older);
-      ensureWorker().post({ type: 'prependCandles', bars: older });
+      // A worker spawned here is already seeded with the merged series by init,
+      // so prepending as well would count the older bars twice (#144).
+      const hadWorker = clientRef.current !== null;
+      const worker = ensureWorker();
+      if (hadWorker) worker.post({ type: 'prependCandles', bars: older });
       appendLog(`← History: +${older.length} earlier bars of ${symbol} (${timeframe}).`, 'info');
 
       // The worker re-executes iff a cached AST exists; mirror that in the UI.
@@ -752,6 +756,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     runningRef.current = false;
     runPostedRef.current = false;
     autoRunPendingRef.current = false;
+    // The cached AST died with the terminated worker: a respawn has none, so a
+    // history page must not wait for a re-execution that never comes (#145).
+    hasCachedAstRef.current = false;
     setRunning(false);
     setStatus('cancelled');
     appendLog('✗ Execution cancelled.', 'warn');

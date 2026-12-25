@@ -209,6 +209,14 @@ export class SimBroker implements CanonicalBroker {
       // back to the restored lastBar until the next beginBar().
       this.formingBar = null;
     });
+    // reset() truncates the event log, and the next run can regrow it past the
+    // old cursor before the next read, so the length check in getFills() cannot
+    // see the swap (#156).
+    this.engine.onReset(() => {
+      this.fillsCache = [];
+      this.fillsEventCursor = 0;
+      this.fillIds.clear();
+    });
 
     // Pre-bind the trade namespace
     this._trade = {

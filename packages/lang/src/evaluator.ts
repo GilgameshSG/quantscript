@@ -714,8 +714,13 @@ export class StatementExprEvaluator {
       const computeAtOffset = (offset: number): QSValue => {
         const lv = ls?.get(offset);
         const rv = rs?.get(offset);
-        const ln = lv && !isNull(lv) ? toNumber(lv) : lConst;
-        const rn = rv && !isNull(rv) ? toNumber(rv) : rConst;
+        // A series operand with no value at this offset is a gap, not the
+        // current bar's value — same as unary minus, direct lookback and the
+        // Math builtins (#139). A plain constant has no series, so it stays.
+        if (ls && (lv === undefined || isNull(lv))) return qsNull();
+        if (rs && (rv === undefined || isNull(rv))) return qsNull();
+        const ln = lv ? toNumber(lv) : lConst;
+        const rn = rv ? toNumber(rv) : rConst;
         switch (op) {
           case '+': return qsNumber(ln + rn);
           case '-': return qsNumber(ln - rn);

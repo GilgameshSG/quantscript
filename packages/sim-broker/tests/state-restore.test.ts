@@ -144,3 +144,46 @@ describe('stop-out counter after state replacement', () => {
     expect(restored.finalize().stopOutCount).toBe(1);
   });
 });
+
+describe('activity counters after state replacement', () => {
+  /** 30 of cash and a 0.01-lot gold order that needs 30.01 once the price moves. */
+  function createTightBroker(): SimBroker {
+    return new SimBroker({
+      symbol: 'XAUUSD', initialCapital: 30, spread: 0, config: { leverage: 100 },
+      position: new HedgingPosition(), margin: new SimpleMargin(), fee: new NoFee(), fill: new BarTouchFill(),
+    });
+  }
+
+  it('keeps the orders the restored run already placed', () => {
+    for (const resume of [false, true]) {
+      let broker = createTightBroker();
+      broker.setExecutionMode('forwardtest');
+      broker.beginBar(bar(0, 3000), 0);
+      broker.trade.buy({ symbol: 'XAUUSD', size: { lots: 0.01 } });
+      if (resume) {
+        const saved = JSON.parse(JSON.stringify(broker.engine_.exportState()));
+        broker = createTightBroker();
+        broker.engine_.importState(saved);
+      }
+      broker.beginBar(bar(1, 3001), 1);
+
+      const { activity } = broker.engine_.finalize();
+      expect(
+        [activity.ordersPlaced.total, activity.rejected.total, activity.fills.total],
+        `resume=${resume}`,
+      ).toEqual([1, 1, 0]);
+    }
+  });
+
+  it('falls back to zero for snapshots written before the field existed', () => {
+    const broker = createBroker();
+    broker.beginBar(bar(0, 100), 0);
+    broker.trade.buy({ symbol: 'XAUUSD', qty: 1 });
+    const saved = snapshotOf(broker);
+    delete saved.activity;
+
+    const restored = createBroker();
+    restored.engine_.importState(saved);
+    expect(restored.engine_.finalize().activity.ordersPlaced.total).toBe(0);
+  });
+});

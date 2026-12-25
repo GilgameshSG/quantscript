@@ -772,6 +772,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.lastBar = null;
     this.nextSeqId = 1;
     this.peakEquity = this.config.initialCapital;
+    for (const listener of this.resetListeners) listener();
   }
 
   // ── Getters inherited from AbstractTradeEngine ──────────────────────────────────
@@ -1806,6 +1807,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   private stateImportListeners: Array<() => void> = [];
 
+  /** Register a listener fired after reset() clears engine state. */
+  onReset(listener: () => void): void {
+    this.resetListeners.push(listener);
+  }
+
+  private resetListeners: Array<() => void> = [];
+
   /**
    * Export engine state as a JSON-serializable snapshot.
    * Captures all mutable state: trades, orders, cash, risk, bar tracking.
@@ -1836,6 +1844,12 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       lastProcessedBarIndex: this.lastProcessedBarIndex,
       stopOutCount: this.stopOutCount,
       equityHistory: this.equityHistory.map(e => ({ ...e })),
+      activity: {
+        orders: { ...this.activityOrders },
+        rejected: { total: this.activityRejected.total, reasons: Object.fromEntries(this.activityRejected.reasons) },
+        fills: { ...this.activityFills },
+        volume: { ...this.activityVolume },
+      },
       risk: {
         allowedBuy: this.riskAllowedBuy,
         allowedSell: this.riskAllowedSell,
@@ -1887,6 +1901,20 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.lastProcessedBarIndex = snap.lastProcessedBarIndex ?? snap.currentBarIndex;
     this.stopOutCount = snap.stopOutCount ?? 0;
     this.equityHistory = snap.equityHistory.map(e => ({ ...e }));
+
+    // Report counters describe the restored run: a resumed report must not show
+    // zero orders placed for orders the snapshot already carried (#140).
+    const activity = snap.activity;
+    this.activityOrders = activity ? { ...activity.orders } : { market: 0, limit: 0, stop: 0 };
+    this.activityRejected = activity
+      ? { total: activity.rejected.total, reasons: new Map(Object.entries(activity.rejected.reasons)) }
+      : { total: 0, reasons: new Map() };
+    this.activityFills = activity
+      ? { ...activity.fills }
+      : { market: 0, limit: 0, stop: 0, sl: 0, tp: 0 };
+    this.activityVolume = activity
+      ? { ...activity.volume }
+      : { lots: 0, units: 0, notional: 0 };
 
     // Restore barTimeMap from plain object
     this.barTimeMap.clear();

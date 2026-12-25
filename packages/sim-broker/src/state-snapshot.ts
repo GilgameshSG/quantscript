@@ -44,9 +44,19 @@ export interface TradingEngineSnapshot {
   stopOutCount?: number;
   /** Equity curve history (SimEngine only, empty for LiveEngine). */
   equityHistory: EquitySnapshot[];
+  /** Report activity counters. Absent in pre-restore snapshots. */
+  activity?: ActivitySnapshot;
 
   // ── Risk Management State (SimEngine only) ──
   risk: RiskStateSnapshot;
+}
+
+/** Report activity counters carried across a state restore (SimEngine only). */
+export interface ActivitySnapshot {
+  orders: { market: number; limit: number; stop: number };
+  rejected: { total: number; reasons: Record<string, number> };
+  fills: { market: number; limit: number; stop: number; sl: number; tp: number };
+  volume: { lots: number; units: number; notional: number };
 }
 
 export interface RiskStateSnapshot {
