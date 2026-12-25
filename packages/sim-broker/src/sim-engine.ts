@@ -1256,8 +1256,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     const isMaker = this.isMakerFill(order, barIndex, bar);
     const entryCommission = this.feeFor(order.symbol, fillPrice, qty, order.direction, isMaker);
 
-    // Consult position strategy for how to handle this entry
-    const resolution = this.strategy.position.resolveOpposingOrder(this.openTrades, order);
+    // Consult position strategy for how to handle this entry. Netting is one
+    // position per symbol, so only this order's symbol participates (#162).
+    const symbolTrades = this.openTrades.filter(t => t.symbol === order.symbol);
+    const resolution = this.strategy.position.resolveOpposingOrder(symbolTrades, order);
 
     if (resolution === 'reject') {
       this.recordRejectedOrder('position model');
@@ -1300,8 +1302,24 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    * Any remaining qty opens a new position in the order's direction.
    */
   private resolveNettingEntry(order: Order, fillPrice: number, qty: number, bar: Candle, barIndex: number, isMaker: boolean): OrderOutcomeKind {
-    const opposingTrades = this.openTrades.filter(t => t.direction !== order.direction);
+    const opposingTrades = this.openTrades.filter(t => t.symbol === order.symbol && t.direction !== order.direction);
     const selected = this.strategy.position.selectTradesToClose(opposingTrades, qty, 'FIFO');
+
+    // Validate the residual BEFORE closing anything: an unaffordable reversal is
+    // rejected atomically, leaving the existing position and cash untouched (#163).
+    const plan = this.planNettingClose(order, selected, qty, fillPrice, isMaker);
+    if (plan.residualQty > QTY_EPSILON) {
+      const entryCommission = this.feeFor(order.symbol, fillPrice, plan.residualQty, order.direction, isMaker);
+      const projected = { cash: plan.cash, trades: plan.trades };
+      if (!this.cashCoversEntry(order.direction, fillPrice, plan.residualQty, entryCommission, order.symbol, projected)) {
+        this.rejectForInsufficientCash(order, fillPrice, plan.residualQty, barIndex);
+        return 'rejected';
+      }
+      if (!this.marginCoversEntry(order, fillPrice, plan.residualQty, bar, projected)) {
+        this.rejectForInsufficientMargin(order, fillPrice, plan.residualQty, bar, barIndex);
+        return 'rejected';
+      }
+    }
 
     let remainingQty = qty;
     for (const trade of selected) {
@@ -1339,15 +1357,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     // (or a full offset), not a position in the opposite direction.
     if (remainingQty > QTY_EPSILON) {
       // Only the residual opens a new position, so only it pays the entry fee.
+      // Affordability was validated atomically before any close above (#163).
       const entryCommission = this.feeFor(order.symbol, fillPrice, remainingQty, order.direction, isMaker);
-      if (!this.cashCoversEntry(order.direction, fillPrice, remainingQty, entryCommission, order.symbol)) {
-        this.rejectForInsufficientCash(order, fillPrice, remainingQty, barIndex);
-        return 'rejected';
-      }
-      if (!this.marginCoversEntry(order, fillPrice, remainingQty, bar)) {
-        this.rejectForInsufficientMargin(order, fillPrice, remainingQty, bar, barIndex);
-        return 'rejected';
-      }
       const netTrade = this.openTrade(order.id, order.direction, fillPrice, remainingQty, barIndex, entryCommission, order.comment, order.symbol);
       this.addActivityFill(order.orderType, order.symbol, remainingQty, fillPrice);
       this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, remainingQty,
@@ -1360,13 +1371,40 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     return 'filled';
   }
 
+  /**
+   * Plan a netting reversal without mutating state: the residual qty and the
+   * projected post-close cash/open trades. Lets residual affordability be checked
+   * BEFORE any close, so an unaffordable reversal is rejected atomically (#163).
+   */
+  private planNettingClose(
+    order: Order, selected: Trade[], qty: number, fillPrice: number, isMaker: boolean,
+  ): { residualQty: number; cash: number; trades: Trade[] } {
+    const trades = this.openTrades.map(t => ({ ...t }));
+    let cash = this.cash;
+    let remaining = qty;
+    for (const trade of selected) {
+      if (remaining <= 0) break;
+      const closeQty = Math.min(remaining, trade.qty);
+      const closeCommission = this.feeFor(trade.symbol, fillPrice, closeQty, order.direction, isMaker);
+      // Cash delta mirrors closeTrade: long +proceeds-fee, short -proceeds-fee.
+      if (trade.direction === 'buy') cash += fillPrice * closeQty - closeCommission;
+      else cash -= fillPrice * closeQty + closeCommission;
+      const projected = trades.find(t => t.seqId === trade.seqId);
+      if (projected) projected.qty -= closeQty;
+      remaining -= closeQty;
+    }
+    return { residualQty: remaining, cash, trades: trades.filter(t => t.qty > QTY_EPSILON) };
+  }
+
   /** Cash-only accounts must cover the full notional + fee on buys; MT5 rejects with retcode 10019 (no money). */
-  private cashCoversEntry(direction: Direction, price: number, qty: number, commission: number, symbol?: string): boolean {
+  private cashCoversEntry(direction: Direction, price: number, qty: number, commission: number, symbol?: string, state?: { cash: number; trades: Trade[] }): boolean {
     if (this.strategy.margin.model !== 'none') return true;
-    if (direction === 'buy') return price * qty + commission <= this.cash + MONEY_EPSILON;
+    const cash = state?.cash ?? this.cash;
+    const trades = state?.trades ?? this.openTrades;
+    if (direction === 'buy') return price * qty + commission <= cash + MONEY_EPSILON;
     // Spot accounts can only sell what they hold — no naked shorts.
     let held = 0;
-    for (const t of this.openTrades) {
+    for (const t of trades) {
       if (t.symbol !== symbol) continue;
       held += t.direction === 'buy' ? t.qty : -t.qty;
     }
@@ -1385,15 +1423,17 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   }
 
   /** Leveraged accounts must fit the new position's margin into free margin (equity - used margin). */
-  private marginCoversEntry(order: Order, fillPrice: number, qty: number, bar: Candle): boolean {
+  private marginCoversEntry(order: Order, fillPrice: number, qty: number, bar: Candle, state?: { cash: number; trades: Trade[] }): boolean {
     if (this.strategy.margin.model === 'none') return true;
+    const trades = state?.trades ?? this.openTrades;
+    const cash = state?.cash ?? this.cash;
     const leverage = this.config.leverage ?? 1;
     let usedMargin = 0;
-    for (const t of this.openTrades) {
+    for (const t of trades) {
       usedMargin += this.strategy.margin.calculateMargin(t, bar.close, leverage);
     }
     const required = this.strategy.margin.calculateMargin({ qty } as Trade, fillPrice, leverage);
-    return usedMargin + required <= this.getAccountEquity(bar) + MONEY_EPSILON;
+    return usedMargin + required <= this.equityOf(cash, trades, bar) + MONEY_EPSILON;
   }
 
   private rejectForInsufficientMargin(order: Order, price: number, qty: number, bar: Candle, barIndex: number): void {
@@ -1769,8 +1809,12 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    *   positionValue). The fix uses positionValue = entry·qty − mark·qty = openPnL.
    */
   private getAccountEquity(bar: Candle): number {
+    return this.equityOf(this.cash, this.openTrades, bar);
+  }
+
+  private equityOf(cash: number, trades: Trade[], bar: Candle): number {
     let positionValue = 0;
-    for (const t of this.openTrades) {
+    for (const t of trades) {
       const qty = t.qty ?? 0;
       if (t.direction === 'buy') {
         // Long: position value = mark-to-market of the asset held
@@ -1785,8 +1829,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         positionValue -= markPrice * qty;
       }
     }
-    const equity = this.cash + positionValue;
-    return Number.isFinite(equity) ? equity : this.cash;
+    const equity = cash + positionValue;
+    return Number.isFinite(equity) ? equity : cash;
   }
 
   private updateEquitySnapshot(bar: Candle, barIndex: number): void {
