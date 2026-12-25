@@ -25,12 +25,13 @@ import { AccordionSection } from './accordion-section';
 import { ReportPane, type ReportRunState } from './report-pane';
 import { extractDeclaredCandles } from './declared-candles';
 import {
-  DEFAULT_BROKER_FORM,
+  createDefaultBrokerForm,
   formToOverride,
   overrideToForm,
   extractBrokerSeed,
   sanitizeBrokerForm,
-  type BrokerFormState,
+  validateBrokerForm,
+  type BrokerConfigFormState,
 } from './broker-config';
 import type { LabsDataSource } from './data-source';
 import './labs.css';
@@ -141,7 +142,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
 
   const {
     chartContainerRef, consoleLinesRef, run1, clearConsole, resetRunState, status, getJournal,
-    inputDefinitions, applyInputOverrides, setBrokerConfig, runErrorSignal, backtestSummary, chartSelection, fileSeriesMeta,
+    inputDefinitions, applyInputOverrides, setBrokerConfig, runErrorSignal, executionEndSignal, backtestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, chartLoading, chartBarCount, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
   } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars, code });
@@ -167,8 +168,10 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   const [consoleCounts, setConsoleCounts] = useState({ warn: 0, error: 0 });
   // Sim Broker form. broker() seeds it while pristine; the first user edit (or
   // a session-restored form) makes it user-owned and it wins from then on.
-  const [brokerForm, setBrokerForm] = useState<BrokerFormState>({ ...DEFAULT_BROKER_FORM });
+  const [brokerForm, setBrokerForm] = useState<BrokerConfigFormState>(() => createDefaultBrokerForm());
   const [brokerDirty, setBrokerDirty] = useState(false);
+  const [brokerErrors, setBrokerErrors] = useState<Record<string, string>>({});
+  const [brokerPending, setBrokerPending] = useState(false);
   const lastSeedSigRef = useRef<string | null>(null);
   const lastSeedErrRef = useRef<string | null>(null);
 
@@ -257,9 +260,11 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     // A saved broker form is user-owned: it beats script seeding on this load.
     if (session?.brokerConfig) {
       const form = sanitizeBrokerForm(session.brokerConfig);
+      const errs = validateBrokerForm(form);
       setBrokerForm(form);
       setBrokerDirty(true);
-      setBrokerConfig(formToOverride(form));
+      setBrokerErrors(errs);
+      if (Object.keys(errs).length === 0) setBrokerConfig(formToOverride(form));
     }
     const acc = session?.accordion;
     if (acc) {
@@ -353,14 +358,17 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // form user-owned. Deferred parse keeps typing responsive.
   const brokerSeed = useMemo(() => extractBrokerSeed(deferredCode), [deferredCode]);
   useEffect(() => {
-    if (!brokerSeed.cfg) return;
-    const sig = JSON.stringify(brokerSeed.cfg);
+    const sig = brokerSeed.cfg ? JSON.stringify(brokerSeed.cfg) : null;
     if (sig === lastSeedSigRef.current) return;
     lastSeedSigRef.current = sig;
     if (brokerDirty) return;
-    const form = overrideToForm(brokerSeed.cfg);
-    setBrokerForm(form);
-    setBrokerConfig(formToOverride(form));
+    // Pristine: post NO override so the script's broker() config (including
+    // fee models the form shows as projections) flows through intact. When a
+    // script with broker() is replaced by one without, the form returns to
+    // defaults instead of showing stale script values that no longer run.
+    setBrokerForm(brokerSeed.cfg ? overrideToForm(brokerSeed.cfg) : createDefaultBrokerForm());
+    setBrokerErrors({});
+    setBrokerConfig(null);
   }, [brokerSeed, brokerDirty, setBrokerConfig]);
 
   // A broker() config that throws in extraction (e.g. removed commission keys)
@@ -382,6 +390,14 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     prevErrorSignalRef.current = runErrorSignal;
     setAccordion(a => (a.console ? a : { ...a, console: true }));
   }, [runErrorSignal]);
+
+  // A completed run applied the latest broker settings: clear the pending hint.
+  const prevExecutionEndRef = useRef(executionEndSignal);
+  useEffect(() => {
+    if (executionEndSignal === prevExecutionEndRef.current) return;
+    prevExecutionEndRef.current = executionEndSignal;
+    setBrokerPending(false);
+  }, [executionEndSignal]);
 
   // Debounced session save. Gated on restore-done so defaults never overwrite
   // a saved session before it was read. The broker form is saved only once
@@ -434,20 +450,36 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
 
   // Broker form edits are stored immediately and apply on the next execution
   // of any kind (Run1, inputs change, history pan) — no per-keystroke re-run.
-  const handleBrokerFormChange = useCallback((form: BrokerFormState) => {
+  const handleBrokerFormChange = useCallback((form: BrokerConfigFormState) => {
     setBrokerDirty(true);
     setBrokerForm(form);
-    setBrokerConfig(formToOverride(form));
+    const errs = validateBrokerForm(form);
+    setBrokerErrors(errs);
+    if (Object.keys(errs).length === 0) {
+      setBrokerConfig(formToOverride(form));
+      setBrokerPending(true);
+    }
   }, [setBrokerConfig]);
 
   const handleResetToScript = useCallback(() => {
     const seed = extractBrokerSeed(code);
-    const form = seed.cfg ? overrideToForm(seed.cfg) : { ...DEFAULT_BROKER_FORM };
+    const form = seed.cfg ? overrideToForm(seed.cfg) : createDefaultBrokerForm();
     lastSeedSigRef.current = seed.cfg ? JSON.stringify(seed.cfg) : null;
     setBrokerDirty(false);
     setBrokerForm(form);
-    setBrokerConfig(formToOverride(form));
+    setBrokerErrors({});
+    setBrokerPending(false);
+    setBrokerConfig(null);
   }, [code, setBrokerConfig]);
+
+  const handleResetToDefaults = useCallback(() => {
+    const form = createDefaultBrokerForm();
+    setBrokerDirty(true);
+    setBrokerForm(form);
+    setBrokerErrors({});
+    setBrokerPending(true);
+    setBrokerConfig(formToOverride(form));
+  }, [setBrokerConfig]);
 
   const toggleSection = useCallback((key: 'parameters' | 'simBroker' | 'console') => {
     setAccordion(a => ({ ...a, [key]: !a[key] }));
@@ -650,6 +682,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
                 </button>
               }
             >
+              <div className="qs-accordion-hint">Script inputs (input.*) — edits re-run immediately.</div>
               {inputDefinitions.length > 0 ? (
                 <InputsForm
                   definitions={inputDefinitions}
@@ -669,8 +702,12 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
               <SimBrokerPanel
                 form={brokerForm}
                 onChange={handleBrokerFormChange}
+                errors={brokerErrors}
+                seedCfg={brokerSeed.cfg}
                 onResetToScript={handleResetToScript}
                 canResetToScript={brokerSeed.cfg != null}
+                onResetToDefaults={handleResetToDefaults}
+                pending={brokerPending}
               />
             </AccordionSection>
 

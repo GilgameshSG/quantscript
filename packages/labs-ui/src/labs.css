@@ -1025,6 +1025,126 @@
   cursor: pointer;
 }
 
+/* ── Broker config form (schema-driven groups) ─────────────────────── */
+
+.qs-labs .qs-broker-summary {
+  margin: 2px 12px 6px;
+  padding: 5px 8px;
+  font-size: 10px;
+  font-family: var(--qs-font-mono);
+  color: var(--qs-text-secondary);
+  background: var(--qs-bg-tertiary);
+  border: 1px solid var(--qs-border);
+  border-radius: 3px;
+  line-height: 1.5;
+}
+
+.qs-labs .qs-broker-pending {
+  margin: 0 12px 6px;
+  padding: 4px 8px;
+  font-size: 10px;
+  color: var(--qs-accent);
+  border: 1px dashed var(--qs-accent);
+  border-radius: 3px;
+}
+
+.qs-labs .qs-broker-group { border-top: 1px solid var(--qs-border); }
+
+.qs-labs .qs-broker-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 5px 12px;
+  color: var(--qs-text-muted);
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-family: inherit;
+  text-align: left;
+}
+
+.qs-labs .qs-broker-group-toggle:hover { color: var(--qs-text-primary); }
+.qs-labs .qs-broker-group-caret { width: 8px; }
+.qs-labs .qs-broker-group-body { padding-bottom: 4px; }
+
+.qs-labs .qs-broker-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+  padding: 3px 12px;
+}
+
+.qs-labs .qs-broker-label-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.qs-labs .qs-broker-label-wrap .qs-input-label { flex: 1 1 auto; width: auto; }
+
+.qs-labs .qs-broker-control { display: flex; align-items: center; gap: 4px; }
+
+.qs-labs .qs-sim-broker-form .qs-broker-control .qs-input-field { flex: 0 0 132px; width: 132px; }
+.qs-labs .qs-sim-broker-form .qs-broker-control .qs-input-select { flex-basis: 156px; width: 156px; }
+
+.qs-labs .qs-broker-unit { font-size: 9px; color: var(--qs-text-muted); white-space: nowrap; }
+
+.qs-labs .qs-broker-provenance {
+  font-size: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0 4px;
+  border-radius: 2px;
+  border: 1px solid var(--qs-border);
+  color: var(--qs-text-muted);
+}
+
+.qs-labs .qs-broker-provenance-script { color: var(--qs-accent); border-color: var(--qs-accent); }
+
+.qs-labs .qs-broker-field-reset {
+  background: none;
+  border: none;
+  padding: 0 2px;
+  cursor: pointer;
+  color: var(--qs-text-muted);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.qs-labs .qs-broker-field-reset:hover { color: var(--qs-accent); }
+
+.qs-labs .qs-broker-field-error {
+  grid-column: 1 / -1;
+  font-size: 10px;
+  color: var(--qs-red);
+}
+
+.qs-labs .qs-broker-field-note,
+.qs-labs .qs-broker-note-line {
+  grid-column: 1 / -1;
+  font-size: 10px;
+  color: var(--qs-text-muted);
+  line-height: 1.4;
+}
+
+.qs-labs .qs-broker-row-invalid .qs-input-field { border-color: var(--qs-red); }
+.qs-labs .qs-broker-row .qs-input-field:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.qs-labs .qs-broker-weekday-array { display: flex; flex-wrap: wrap; gap: 2px; max-width: 170px; }
+.qs-labs .qs-broker-weekday-cell { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.qs-labs .qs-broker-weekday-label { font-size: 8px; color: var(--qs-text-muted); }
+.qs-labs .qs-sim-broker-form .qs-broker-weekday-input { width: 20px; flex: none; padding: 1px 2px; font-size: 9px; }
+
+.qs-labs .qs-sim-broker-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
 /* ── Report Pane (bottom-left) ─────────────────────────────────────── */
 
 .qs-labs .qs-report-pane {

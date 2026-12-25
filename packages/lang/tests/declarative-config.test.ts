@@ -286,6 +286,63 @@ describe('broker("sim") SimEngine config', () => {
   it('accepts allocated_capital in a plain config object', () => {
     expect(simEngineConfigFromObject({ allocated_capital: 5000 })).toEqual({});
   });
+
+  it('accepts bar-wake-hedging as an execution_strategy', () => {
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
+      broker({ adapter: "sim", config: { execution_strategy: "bar-wake-hedging" } });`;
+    const { ast } = parse(source);
+    const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    expect(config.executionStrategy).toBe('bar-wake-hedging');
+  });
+
+  it('maps config position_model to the position axis override', () => {
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
+      broker({ adapter: "sim", config: { position_model: "netting" } });`;
+    const { ast } = parse(source);
+    const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    expect(config.executionOverrides?.position_model).toBe('netting');
+  });
+
+  it('silently drops unknown position_model and execution_strategy values', () => {
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
+      broker({ adapter: "sim", config: { position_model: "bogus", execution_strategy: "bogus" } });`;
+    const { ast } = parse(source);
+    const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    expect(config.executionOverrides?.position_model).toBeUndefined();
+    expect(config.executionStrategy).toBeUndefined();
+  });
+
+  it('maps top-level position_mode hedging/netting to the sim position axis', () => {
+    for (const mode of ['hedging', 'netting'] as const) {
+      const source = `candles({ symbol: "BTCUSD" });
+        mode({ type: "backtest" });
+        broker({ adapter: "sim", position_mode: "${mode}" });`;
+      const { ast } = parse(source);
+      const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+      expect(config.executionOverrides?.position_model).toBe(mode);
+    }
+  });
+
+  it('position_mode any leaves the position axis unset', () => {
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
+      broker({ adapter: "sim", position_mode: "any" });`;
+    const { ast } = parse(source);
+    const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    expect(config.executionOverrides?.position_model).toBeUndefined();
+  });
+
+  it('an explicit config position_model wins over top-level position_mode', () => {
+    const source = `candles({ symbol: "BTCUSD" });
+      mode({ type: "backtest" });
+      broker({ adapter: "sim", position_mode: "netting", config: { position_model: "hedging" } });`;
+    const { ast } = parse(source);
+    const config = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    expect(config.executionOverrides?.position_model).toBe('hedging');
+  });
 });
 
 describe('risk() declaration', () => {

@@ -33,7 +33,7 @@ import type { LabsDataSource } from './data-source';
 import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
 import { FrameModelMirror } from './frame-model-mirror';
 import { extractDeclaredCandles } from './declared-candles';
-import type { InputOverrides, LabsWorkerEvent } from './execution-protocol';
+import type { InputOverrides, LabsWorkerEvent, BrokerAxesPayload } from './execution-protocol';
 
 // InputOverrides now lives in the wire protocol; re-exported so the public
 // surface (index.ts) and existing consumers keep importing it from here.
@@ -112,6 +112,11 @@ export interface UsePlaygroundReturn {
   /** Increments on every failed run (execution errors or run-failed); the
    *  workbench auto-expands the console section when it changes. */
   runErrorSignal: number;
+  /** Increments on every completed execution; the workbench clears its
+   *  pending "run again to apply" banner when it changes. */
+  executionEndSignal: number;
+  /** Effective strategy axes from the latest engine run (null before a run or for indicators). */
+  brokerAxes: BrokerAxesPayload | null;
   /** Backtest report from the latest strategy run, shown in the report pane (null before the first strategy run / for indicator runs). */
   backtestSummary: LabsReportModel | null;
   /** The chart's instrument selection. Also the source of truth for a run's data fetch. */
@@ -183,6 +188,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const [journalReady, setJournalReady] = useState(false);
   // Failure counter for the console section's auto-expand.
   const [runErrorSignal, setRunErrorSignal] = useState(0);
+  // Completion counter + last effective axes, so the form can clear pending edits.
+  const [executionEndSignal, setExecutionEndSignal] = useState(0);
+  const [brokerAxes, setBrokerAxes] = useState<BrokerAxesPayload | null>(null);
 
   // The chart's container div. The ChartPanel is built in the mount effect below,
   // alongside the mirror, so the two can never describe different FrameModels.
@@ -262,6 +270,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       case 'execution-end': {
         mirror?.applyExecutionEnd(ev);
         setInputDefinitions(ev.inputDefinitions);
+        setBrokerAxes(ev.brokerAxes ?? null);
+        setExecutionEndSignal(n => n + 1);
         hasCachedAstRef.current = ev.hasCachedAst;
         setJournalReady(ev.journalEventCount > 0);
         // Refresh the report pane on every completed strategy run, including
@@ -791,6 +801,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setRunning(false);
     setBacktestSummary(null);
     setInputDefinitions([]);
+    setBrokerAxes(null);
     setJournalReady(false);
     setStatus('idle');
     const mirror = mirrorRef.current;
@@ -812,6 +823,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     applyInputOverrides,
     setBrokerConfig,
     runErrorSignal,
+    executionEndSignal,
+    brokerAxes,
     backtestSummary,
     chartSelection,
     fileSeriesMeta,

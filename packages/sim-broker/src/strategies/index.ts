@@ -29,6 +29,7 @@ export {
   MarkPriceFill,
   OrderBookFill,
 } from './fill-strategies.ts';
+export { BarWakeFill } from './bar-wake-fill.ts';
 
 // Fee strategies
 export {

@@ -2,8 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LabsWorkbench } from './labs-workbench';
 import { AccordionSection } from './accordion-section';
-import { SimBrokerPanel } from './sim-broker-panel';
-import { DEFAULT_BROKER_FORM } from './broker-config';
 import type { LabsDataSource } from './data-source';
 import type { CandleSeries } from '@quantscript/lang';
 
@@ -58,6 +56,12 @@ describe('workbench right-pane accordion', () => {
     expect(html).toContain('Reset to script');
     expect(html).toContain('disabled');
   });
+
+  it('explains the boundary between script inputs and broker settings', () => {
+    const html = renderWorkbench();
+    expect(html).toContain('Script inputs (input.*)');
+    expect(html).toContain('Broker &amp; execution settings');
+  });
 });
 
 describe('AccordionSection', () => {
@@ -80,34 +84,5 @@ describe('AccordionSection', () => {
     );
     expect(html).toContain('2 errors');
     expect(html).toContain('aria-expanded="true"');
-  });
-});
-
-describe('SimBrokerPanel', () => {
-  it('shows the rate field and inline error for an invalid percent rate', () => {
-    const html = renderToStaticMarkup(
-      <SimBrokerPanel
-        form={{ ...DEFAULT_BROKER_FORM, feeModel: 'percent', feeRate: -1 }}
-        onChange={() => {}}
-        onResetToScript={() => {}}
-        canResetToScript
-      />
-    );
-    expect(html).toContain('Fee percent');
-    expect(html).toContain('Enter a rate of 0 or more');
-    expect(html).not.toContain('disabled');
-  });
-
-  it('hides the rate field for preset fees', () => {
-    const html = renderToStaticMarkup(
-      <SimBrokerPanel
-        form={DEFAULT_BROKER_FORM}
-        onChange={() => {}}
-        onResetToScript={() => {}}
-        canResetToScript={false}
-      />
-    );
-    expect(html).not.toContain('Fee percent');
-    expect(html).not.toContain('Per-lot fee');
   });
 });

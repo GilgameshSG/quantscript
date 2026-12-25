@@ -1,136 +1,147 @@
 "use client";
 
-import { feeRateValid, type BrokerFormState, type FeeModelChoice } from './broker-config';
+import { useMemo, useState } from 'react';
+import {
+  BROKER_CONFIG_FIELDS,
+  BROKER_CONFIG_GROUPS,
+  getBrokerConfigField,
+  type BrokerConfigGroupId,
+  type StrategyConfig,
+} from '@quantscript/sim-broker';
+import {
+  changeBrokerField,
+  createDefaultBrokerForm,
+  overrideToForm,
+  resolveEffectiveAxes,
+  type BrokerConfigFormState,
+  type BrokerFormValue,
+} from './broker-config';
+import { BrokerFormFieldRow, type BrokerFieldValue, type FieldProvenance } from './config-form-rows';
 
 interface SimBrokerPanelProps {
-  form: BrokerFormState;
-  onChange: (form: BrokerFormState) => void;
+  form: BrokerConfigFormState;
+  onChange: (form: BrokerConfigFormState) => void;
+  errors: Record<string, string>;
+  /** Script's extracted sim config, used for reset + provenance. Null when no broker(). */
+  seedCfg: Partial<StrategyConfig> | null;
   /** Re-seed the form from the script's broker() declaration. */
   onResetToScript: () => void;
   /** False when the script declares no broker() — nothing to reset to. */
   canResetToScript: boolean;
+  /** Always-available reset to simulator defaults. */
+  onResetToDefaults: () => void;
+  /** True when a change is waiting for the next run to apply. */
+  pending: boolean;
 }
 
-const FEE_LABELS: Record<FeeModelChoice, string> = {
-  preset: 'Preset',
-  none: 'None',
-  percent: 'Percent',
-  'per-lot': 'Per lot',
-};
+function sameValue(a: BrokerFormValue, b: BrokerFormValue): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  return a === b;
+}
+
+function optLabel(fieldKey: string, value: string): string {
+  const field = getBrokerConfigField(fieldKey);
+  return field?.options?.find(o => o.value === value)?.label ?? value;
+}
 
 /**
  * Sim Broker settings form. Values apply on the next execution of any kind
  * (Run1, inputs change, history pan). Labs always executes on the simulated
  * broker — never a live account.
  */
-export function SimBrokerPanel({ form, onChange, onResetToScript, canResetToScript }: SimBrokerPanelProps) {
-  const set = (patch: Partial<BrokerFormState>) => onChange({ ...form, ...patch });
-  const num = (raw: string): number => {
-    const v = parseFloat(raw);
-    return Number.isFinite(v) ? v : 0;
+export function SimBrokerPanel({
+  form, onChange, errors, seedCfg, onResetToScript, canResetToScript, onResetToDefaults, pending,
+}: SimBrokerPanelProps) {
+  const seededForm = useMemo(
+    () => (seedCfg ? overrideToForm(seedCfg) : createDefaultBrokerForm()),
+    [seedCfg],
+  );
+  const axes = resolveEffectiveAxes(form);
+
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    const open: Record<string, boolean> = {};
+    for (const g of BROKER_CONFIG_GROUPS) open[g.id] = !g.advanced;
+    return open;
+  });
+  const toggleGroup = (id: BrokerConfigGroupId) => setOpenGroups(o => ({ ...o, [id]: !o[id] }));
+
+  const updateField = (key: string, value: BrokerFormValue) => {
+    onChange(changeBrokerField(form, key, value));
   };
-  const rateInvalid = !feeRateValid(form);
-  const showRate = form.feeModel === 'percent' || form.feeModel === 'per-lot';
 
   return (
     <div className="qs-sim-broker-form">
       <div className="qs-sim-broker-note">
-        Labs always runs on the simulated broker — never live. Changes apply on the next run.
-        Settings the form does not cover (swaps, execution strategy, fill / margin model) come from
-        the script&rsquo;s broker() declaration.
+        Labs always runs on the simulated broker — never live. Broker &amp; execution settings apply on the next run.
+        Script inputs live in the Strategy Parameters section above.
       </div>
 
-      <div className="qs-input-row">
-        <label className="qs-input-label">Initial capital</label>
-        <input
-          className="qs-input-field qs-input-number"
-          type="number"
-          min={0}
-          step="any"
-          value={form.initialCapital}
-          onChange={e => set({ initialCapital: num(e.target.value) })}
-        />
+      <div className="qs-broker-summary" aria-label="Effective execution strategy">
+        <span>Position: {optLabel('position_model', axes.position)}</span>
+        <span aria-hidden="true"> · </span>
+        <span>Fill: {optLabel('fill_model', axes.fill)}</span>
+        <span aria-hidden="true"> · </span>
+        <span>Fee: {optLabel('fee_model', axes.fee)}</span>
+        <span aria-hidden="true"> · </span>
+        <span>Margin: {optLabel('margin_model', axes.margin)}</span>
       </div>
 
-      <div className="qs-input-row">
-        <label className="qs-input-label">Spread (price units)</label>
-        <input
-          className="qs-input-field qs-input-number"
-          type="number"
-          min={0}
-          step="any"
-          value={form.spread}
-          onChange={e => set({ spread: num(e.target.value) })}
-        />
-      </div>
-
-      <div className="qs-input-row">
-        <label className="qs-input-label">Slippage (price units)</label>
-        <input
-          className="qs-input-field qs-input-number"
-          type="number"
-          min={0}
-          step="any"
-          value={form.slippage}
-          onChange={e => set({ slippage: num(e.target.value) })}
-        />
-      </div>
-
-      <div className="qs-input-row">
-        <label className="qs-input-label">Candle price</label>
-        <select
-          className="qs-input-field qs-input-select"
-          value={form.candlePrice}
-          onChange={e => set({ candlePrice: e.target.value === 'bid' ? 'bid' : 'mid' })}
-          title="What the candle series represents: mid = bid/ask straddle the candle; bid = candles are bid prices (MT5 convention)"
-        >
-          <option value="mid">Mid</option>
-          <option value="bid">Bid</option>
-        </select>
-      </div>
-
-      <div className="qs-input-row">
-        <label className="qs-input-label">Leverage</label>
-        <input
-          className="qs-input-field qs-input-number"
-          type="number"
-          min={1}
-          step={1}
-          value={form.leverage}
-          onChange={e => set({ leverage: num(e.target.value) })}
-        />
-      </div>
-
-      <div className="qs-input-row">
-        <label className="qs-input-label">Fees</label>
-        <select
-          className="qs-input-field qs-input-select"
-          value={form.feeModel}
-          onChange={e => set({ feeModel: e.target.value as FeeModelChoice })}
-          title="Fee model: Preset keeps the execution strategy's own fees; Percent charges a share of notional; Per lot charges a fixed fee per lot"
-        >
-          {(Object.keys(FEE_LABELS) as FeeModelChoice[]).map(k => (
-            <option key={k} value={k}>{FEE_LABELS[k]}</option>
-          ))}
-        </select>
-      </div>
-
-      {showRate && (
-        <div className="qs-input-row">
-          <label className="qs-input-label">{form.feeModel === 'percent' ? 'Fee percent' : 'Per-lot fee'}</label>
-          <input
-            className="qs-input-field qs-input-number"
-            type="number"
-            min={0}
-            step="any"
-            value={form.feeRate}
-            onChange={e => set({ feeRate: num(e.target.value) })}
-          />
-        </div>
+      {pending && (
+        <div className="qs-broker-pending" role="status">Edited — run again to apply.</div>
       )}
-      {showRate && rateInvalid && (
-        <div className="qs-sim-broker-error">Enter a rate of 0 or more — until then the strategy preset fee applies.</div>
-      )}
+
+      {BROKER_CONFIG_GROUPS.map(group => {
+        const isOpen = openGroups[group.id] ?? !group.advanced;
+        const fields = BROKER_CONFIG_FIELDS.filter(f => f.group === group.id && !f.liveOnly);
+        const bodyId = `qs-broker-group-${group.id}`;
+        const headingId = `${bodyId}-heading`;
+        return (
+          <div className="qs-broker-group" key={group.id} role="group" aria-labelledby={headingId}>
+            <button
+              type="button"
+              className="qs-broker-group-toggle"
+              id={headingId}
+              aria-expanded={isOpen}
+              aria-controls={bodyId}
+              onClick={() => toggleGroup(group.id)}
+            >
+              <span className="qs-broker-group-caret" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+              <span className="qs-broker-group-label">{group.label}</span>
+            </button>
+            <div id={bodyId} className={`qs-broker-group-body${isOpen ? '' : ' qs-accordion-hidden'}`}>
+              {fields.map(field => {
+                const current = form[field.key];
+                if (field.visibleWhen && !field.visibleWhen.in.some(v => v === form[field.visibleWhen!.key])) {
+                  return null;
+                }
+                let disabled = false;
+                if (field.requiresFineSeries) disabled = true;
+                else if (field.disabledWhen) disabled = form[field.disabledWhen.key] === field.disabledWhen.equals;
+
+                const seededValue = seededForm[field.key];
+                let provenance: FieldProvenance = 'default';
+                if (!sameValue(current, seededValue)) provenance = 'user';
+                else if (!sameValue(seededValue, field.default as BrokerFormValue)) provenance = 'script';
+
+                return (
+                  <BrokerFormFieldRow
+                    key={field.key}
+                    field={field}
+                    value={current}
+                    disabled={disabled}
+                    error={errors[field.key]}
+                    provenance={provenance}
+                    onReset={() => updateField(field.key, seededValue)}
+                    onChange={value => updateField(field.key, value as BrokerFieldValue)}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
 
       <div className="qs-sim-broker-actions">
         <button
@@ -143,6 +154,14 @@ export function SimBrokerPanel({ form, onChange, onResetToScript, canResetToScri
             : 'The script declares no broker() settings'}
         >
           Reset to script
+        </button>
+        <button
+          type="button"
+          className="qs-sim-broker-reset"
+          onClick={onResetToDefaults}
+          title="Replace the form values with simulator defaults"
+        >
+          Reset to defaults
         </button>
       </div>
     </div>

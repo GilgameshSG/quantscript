@@ -54,6 +54,16 @@ export type LabsWorkerRequest =
 
 // ── Worker → main events ────────────────────────────────────────────────────
 
+/** Effective execution axis model names read from the engine after a run. */
+export interface BrokerAxesPayload {
+  strategyName: string;
+  position: string;
+  fill: string;
+  fee: string;
+  margin: string;
+  stopOutLevel: number;
+}
+
 /** Flat execution-end payload read from the real FrameModel at run completion. */
 export interface ExecutionEndPayload {
   reason: RunReason;
@@ -68,6 +78,8 @@ export interface ExecutionEndPayload {
   report: LabsReportModel | null;
   hasCachedAst: boolean;
   journalEventCount: number;
+  /** Effective strategy axes from the engine that ran (absent for indicator runs). */
+  brokerAxes?: BrokerAxesPayload;
 }
 
 export type LabsWorkerEvent =

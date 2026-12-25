@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { parse } from '@quantscript/lang';
+import { parse, extractSimEngineConfigFromBrokerDecl } from '@quantscript/lang';
 import type { Candle, CandleSeries } from '@quantscript/lang';
 import {
   LabsExecutionCore,
   sanitizeAstForLabs,
   resolveLabsMode,
 } from './execution-core';
+import { overrideToForm, formToOverride } from './broker-config';
 
 function generateBars(count: number): Candle[] {
   const bars: Candle[] = [];
@@ -364,5 +365,65 @@ describe('broker() settings the Sim Broker form does not cover', () => {
     expect(result.ok).toBe(true);
     expect(core.buildEndPayload('run1').report).not.toBeNull();
     expect(lines.some(l => l.level === 'error')).toBe(false);
+  });
+});
+
+describe('pristine broker seed parity (schema-driven form)', () => {
+  const MAKER_TAKER = `
+    mode({ mode_type: 'backtest', script_name: 'fee-preserve' });
+    broker({ adapter: 'sim', config: { fee_model: 'maker-taker', maker_fee: 0.002, taker_fee: 0.004 } });
+    candles({ symbol: "TEST", resolution: "1h", bars: 20 });
+    event.onCandle((frame) => {
+      if (candleIndex == 5) { trade.buy({ symbol: "TEST", qty: 1 }); }
+    });
+  `;
+
+  it('preserves script maker-taker fees when the form is pristine (no override)', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    expect((await core.run(MAKER_TAKER)).ok).toBe(true);
+    const report = core.buildEndPayload('run1').report;
+    expect(report?.broker?.feeModel).toBe('maker-taker');
+    expect(report?.totalCommission).toBeGreaterThan(0);
+  });
+
+  it('a seeded form edit keeps maker-taker fees (no lossy round-trip)', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const { ast } = parse(MAKER_TAKER);
+    const cfg = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    const form = overrideToForm(cfg);
+    expect(form.fee_model).toBe('maker-taker');
+    core.setBrokerConfigOverride(formToOverride({ ...form, initial_capital: 50_000 }));
+    expect((await core.run(MAKER_TAKER)).ok).toBe(true);
+    const report = core.buildEndPayload('run1').report;
+    expect(report?.initialCapital).toBe(50_000);
+    expect(report?.broker?.feeModel).toBe('maker-taker');
+    expect(report?.totalCommission).toBeGreaterThan(0);
+  });
+
+  it('pristine labs run config matches raw broker() extraction', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const { ast } = parse(MAKER_TAKER);
+    const cfg = extractSimEngineConfigFromBrokerDecl(ast!.brokerDecls[0]);
+    expect((await core.run(MAKER_TAKER)).ok).toBe(true);
+    const report = core.buildEndPayload('run1').report;
+    expect(report?.broker?.feeModel).toBe(cfg.executionOverrides?.fee_model);
+  });
+
+  it('buildEndPayload carries effective brokerAxes from the engine strategy', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const source = `broker({ adapter: 'sim', position_mode: 'netting', config: { fill_model: 'bar-wake' } });\n${STRATEGY}`;
+    expect((await core.run(source)).ok).toBe(true);
+    const payload = core.buildEndPayload('run1');
+    expect(payload.brokerAxes).toMatchObject({
+      strategyName: 'bar-match-hedging',
+      position: 'netting',
+      fill: 'bar-wake',
+      fee: 'none',
+      margin: 'simple',
+    });
   });
 });

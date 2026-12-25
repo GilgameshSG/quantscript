@@ -9,9 +9,11 @@ import type {
 import { DEFAULT_STRATEGY_CONFIG, buildSwapWeekdayMultipliers, MONEY_EPSILON, QTY_EPSILON } from './types.ts';
 import { computeMetrics } from './metrics.ts';
 import type { ITradeEngine, ModifyBracketResult } from './trade-engine.ts';
-import type { ExecutionStrategy, FillStrategy, FeeStrategy, MarginStrategy } from './strategies/types.ts';
+import type { ExecutionStrategy, FillStrategy, FeeStrategy, MarginStrategy, PositionStrategy } from './strategies/types.ts';
 import { BarMatchHedging, getBuiltinStrategy } from './strategies/presets.ts';
 import { BarTouchFill, BarCloseFill, MarkPriceFill } from './strategies/fill-strategies.ts';
+import { BarWakeFill } from './strategies/bar-wake-fill.ts';
+import { NettingPosition, HedgingPosition, IsolatedMarginPosition, CrossMarginPosition } from './strategies/position-strategies.ts';
 import { NoFee, PerLotFee, PercentFee, MakerTakerFee, PerShareFee } from './strategies/fee-strategies.ts';
 import { NoMargin, SimpleMargin, RegTMargin, FundingRateMargin, PortfolioMargin } from './strategies/margin-strategies.ts';
 import { AbstractTradeEngine } from './abstract-trade-engine.ts';
@@ -144,7 +146,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   /**
    * Resolve the execution strategy from config alone: the executionStrategy
-   * preset plus per-axis executionOverrides (fill/fee/margin/stop-out). Shared
+   * preset plus per-axis executionOverrides (position/fill/fee/margin/stop-out). Shared
    * by the constructor and reconfigure so a reconfigured engine is identical to
    * a freshly constructed one (#143).
    */
@@ -161,6 +163,10 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     const overrides = (this.config as any).executionOverrides as Record<string, unknown> | undefined;
     const stopOutPercent = typeof overrides?.stop_out_level === 'number' ? overrides.stop_out_level / 100 : 0.5;
     if (overrides) {
+      if (overrides.position_model) {
+        const position = resolvePositionStrategy(overrides.position_model as string);
+        if (position) strategy = { ...strategy, position };
+      }
       if (overrides.fill_model) {
         const fill = resolveFillStrategy(overrides.fill_model as string);
         if (fill) strategy = { ...strategy, fill };
@@ -2046,8 +2052,19 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 function resolveFillStrategy(name: string): FillStrategy | undefined {
   switch (name) {
     case 'bar-touch': return new BarTouchFill();
+    case 'bar-wake': return new BarWakeFill();
     case 'bar-close': return new BarCloseFill();
     case 'mark-price': return new MarkPriceFill();
+    default: return undefined;
+  }
+}
+
+function resolvePositionStrategy(name: string): PositionStrategy | undefined {
+  switch (name) {
+    case 'netting': return new NettingPosition();
+    case 'hedging': return new HedgingPosition();
+    case 'isolated': return new IsolatedMarginPosition();
+    case 'cross': return new CrossMarginPosition();
     default: return undefined;
   }
 }

@@ -54,6 +54,44 @@ function feeText(b: NonNullable<LabsReportModel['broker']>): string {
   }
 }
 
+const MODEL_LABELS: Record<string, string> = {
+  'bar-match-netting': 'Bar match — netting',
+  'bar-match-hedging': 'Bar match — hedging',
+  'bar-wake-hedging': 'Bar wake — hedging',
+  'crypto-spot': 'Crypto spot',
+  'crypto-futures': 'Crypto futures',
+  'us-equities': 'US equities',
+  netting: 'Netting',
+  hedging: 'Hedging',
+  isolated: 'Isolated margin',
+  cross: 'Cross margin',
+  'bar-touch': 'Bar touch',
+  'bar-wake': 'Bar wake',
+  'bar-close': 'Bar close',
+  'mark-price': 'Mark price',
+  none: 'None',
+  simple: 'Simple',
+  'reg-t': 'Reg-T',
+  'funding-rate': 'Funding rate',
+  portfolio: 'Portfolio',
+  points: 'Points',
+  money: 'Money',
+  interest: 'Interest (%/yr)',
+  disabled: 'Disabled',
+};
+
+function modelLabel(v: string | undefined): string {
+  if (!v) return '—';
+  return MODEL_LABELS[v] ?? v;
+}
+
+function swapText(b: NonNullable<LabsReportModel['broker']>): string {
+  if (b.swapMode === 'disabled') return 'Disabled';
+  const long = typeof b.swapLong === 'number' ? fmt(b.swapLong) : '0.00';
+  const short = typeof b.swapShort === 'number' ? fmt(b.swapShort) : '0.00';
+  return `${modelLabel(b.swapMode)} · L ${long} / S ${short}`;
+}
+
 export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref }: ReportPaneProps) {
   if (!summary) {
     if (!hasCode) {
@@ -263,6 +301,51 @@ export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'n
                       <span className="qs-bs-value">{summary.broker.fillTimeframe}</span>
                     </>
                   )}
+
+                  {summary.broker.executionStrategy && (
+                    <>
+                      <span className="qs-bs-label">Strategy</span>
+                      <span className="qs-bs-value">{modelLabel(summary.broker.executionStrategy)}</span>
+                    </>
+                  )}
+
+                  {summary.broker.positionModel && (
+                    <>
+                      <span className="qs-bs-label">Position</span>
+                      <span className="qs-bs-value">{modelLabel(summary.broker.positionModel)}</span>
+                    </>
+                  )}
+
+                  {summary.broker.fillModel && (
+                    <>
+                      <span className="qs-bs-label">Fill Model</span>
+                      <span className="qs-bs-value">{modelLabel(summary.broker.fillModel)}</span>
+                    </>
+                  )}
+
+                  {summary.broker.marginModel && (
+                    <>
+                      <span className="qs-bs-label">Margin</span>
+                      <span className="qs-bs-value">{modelLabel(summary.broker.marginModel)}</span>
+                    </>
+                  )}
+
+                  {summary.broker.stopOutLevel != null && (
+                    <>
+                      <span className="qs-bs-label">Stop-out</span>
+                      <span className="qs-bs-value">{fmt(summary.broker.stopOutLevel, 1)}%</span>
+                    </>
+                  )}
+
+                  {summary.broker.swapMode && (
+                    <>
+                      <span className="qs-bs-label">Swaps</span>
+                      <span className="qs-bs-value">{swapText(summary.broker)}</span>
+                    </>
+                  )}
+
+                  <span className="qs-bs-label">Currency</span>
+                  <span className="qs-bs-value">{summary.broker.currency}</span>
                 </>
               )}
             </div>

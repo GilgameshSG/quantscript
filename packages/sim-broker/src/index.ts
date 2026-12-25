@@ -94,7 +94,7 @@ export type {
   SimInstrumentInfo,
   SimFill,
 } from './types.ts';
-export { DEFAULT_STRATEGY_CONFIG, DEFAULT_SWAP_WEEKDAY_MULTIPLIERS } from './types.ts';
+export { DEFAULT_STRATEGY_CONFIG, DEFAULT_SWAP_WEEKDAY_MULTIPLIERS, buildSwapWeekdayMultipliers } from './types.ts';
 
 // ── SimBroker API Types ──────────────────────────────────────────────────────────
 export type {
@@ -123,6 +123,7 @@ export {
   CrossMarginPosition,
   // Fill strategies
   BarTouchFill,
+  BarWakeFill,
   BarCloseFill,
   MarkPriceFill,
   OrderBookFill,
@@ -186,4 +187,23 @@ export type { BacktestReport, ReportContext } from './report.ts';
 
 // ── Labs Report Model ────────────────────────────────────────────────────────────
 export { buildLabsReport } from './labs-report.ts';
-export type { LabsReportModel, LabsReportContext, LabsReportBroker } from './labs-report.ts';
+export type { LabsReportModel, LabsReportContext, LabsReportBroker, LabsResolvedAxes } from './labs-report.ts';
+
+// ── Broker Config Schema ─────────────────────────────────────────────────────────
+export {
+  BROKER_CONFIG_FIELDS,
+  BROKER_CONFIG_GROUPS,
+  FORM_FIELD_KEYS,
+  EXECUTION_STRATEGY_NAMES,
+  POSITION_MODEL_NAMES,
+  FILL_MODEL_NAMES,
+  FEE_MODEL_NAMES,
+  MARGIN_MODEL_NAMES,
+  getBrokerConfigField,
+  validateBrokerConfigValue,
+  type BrokerConfigGroup,
+  type BrokerConfigGroupId,
+  type BrokerFieldDescriptor,
+  type BrokerFieldKind,
+  type BrokerFieldOption,
+} from './broker-config-schema.ts';

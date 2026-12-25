@@ -127,4 +127,19 @@ describe('setSimConfigOverride', () => {
     interpreter.reset();
     expect(interpreter.getResolvedSimConfig()).toBeNull();
   });
+
+  it('a top-level position_mode drives the sim position axis', async () => {
+    const interpreter = makeInterpreter();
+    const source = `broker({ adapter: 'sim', position_mode: 'netting' });\n${STRATEGY}`;
+    await runWith(interpreter, source);
+    expect(interpreter.getTradingEngine()?.strategy.position.model).toBe('netting');
+  });
+
+  it('a host position_model override wins over a script position_mode', async () => {
+    const interpreter = makeInterpreter();
+    interpreter.setSimConfigOverride({ executionOverrides: { position_model: 'hedging' } });
+    const source = `broker({ adapter: 'sim', position_mode: 'netting' });\n${STRATEGY}`;
+    await runWith(interpreter, source);
+    expect(interpreter.getTradingEngine()?.strategy.position.model).toBe('hedging');
+  });
 });

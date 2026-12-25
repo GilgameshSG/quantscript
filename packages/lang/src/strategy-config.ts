@@ -3,7 +3,12 @@
 
 import type { CandlesDeclaration, TicksDeclaration, BrokerDeclaration, RiskDeclaration, ModeDeclaration, Expr, ObjectLiteral, CallArg, DataLoadCall } from './ast.ts';
 import type { StrategyConfig } from './trading/types.ts';
-import type { BuiltinStrategyName, SwapMode } from '@quantscript/sim-broker';
+import {
+  EXECUTION_STRATEGY_NAMES,
+  POSITION_MODEL_NAMES,
+  type BuiltinStrategyName,
+  type SwapMode,
+} from '@quantscript/sim-broker';
 
 /**
  * Extract script name from mode() declaration.
@@ -252,7 +257,7 @@ export const BROKER_DECL_KEYS = [
  */
 export const BROKER_CONFIG_KEYS = [
   'initial_capital', 'slippage', 'spread', 'leverage', 'currency', 'candle_price',
-  'execution_strategy', 'fill_model', 'fill_timeframe', 'fee_model', 'per_lot_fee',
+  'execution_strategy', 'position_model', 'fill_model', 'fill_timeframe', 'fee_model', 'per_lot_fee',
   'fee_percent', 'maker_fee', 'taker_fee', 'margin_model', 'stop_out_level',
   'allocated_capital', 'swap_long', 'swap_short', 'swap_3day', 'swap_mode',
   'swap_year_days', 'swap_rates',
@@ -563,7 +568,16 @@ export function extractSimEngineConfigFromBrokerDecl(decl: BrokerDeclaration): P
  * resolves exactly the keys the interpreter resolves, and no fewer.
  */
 export function simEngineConfigFromFields(fields: Record<string, unknown>): Partial<StrategyConfig> {
-  return simEngineConfigFromObject(fields.config);
+  const config = simEngineConfigFromObject(fields.config);
+  // Top-level position_mode (hedging|netting) drives the sim position axis;
+  // an explicit config.position_model takes precedence. 'any' means no constraint.
+  if (
+    (fields.position_mode === 'hedging' || fields.position_mode === 'netting') &&
+    !(config.executionOverrides as Record<string, unknown> | undefined)?.position_model
+  ) {
+    config.executionOverrides = { ...config.executionOverrides, position_model: fields.position_mode };
+  }
+  return config;
 }
 
 /**
@@ -625,17 +639,13 @@ export function simEngineConfigFromObject(configObj: unknown): Partial<StrategyC
         if (typeof val === 'string') config.currency = val;
         break;
       case 'execution_strategy':
-        if (typeof val === 'string') {
-          const validStrategies: BuiltinStrategyName[] = [
-            'bar-match-netting',
-            'bar-match-hedging',
-            'crypto-spot',
-            'crypto-futures',
-            'us-equities',
-          ];
-          if (validStrategies.includes(val as BuiltinStrategyName)) {
-            config.executionStrategy = val as BuiltinStrategyName;
-          }
+        if (typeof val === 'string' && (EXECUTION_STRATEGY_NAMES as string[]).includes(val)) {
+          config.executionStrategy = val as BuiltinStrategyName;
+        }
+        break;
+      case 'position_model':
+        if (typeof val === 'string' && (POSITION_MODEL_NAMES as readonly string[]).includes(val)) {
+          config.executionOverrides = { ...config.executionOverrides, position_model: val };
         }
         break;
       case 'fill_model':

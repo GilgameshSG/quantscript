@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { loadLabsSession, saveLabsSession, clearLabsSession, type LabsSession } from './session';
+import { sanitizeBrokerForm } from './broker-config';
 
 function createStorageStub() {
   const map = new Map<string, string>();
@@ -42,13 +43,27 @@ describe('labs session persistence', () => {
     const session: LabsSession = {
       ...SESSION,
       brokerConfig: {
-        initialCapital: 50_000, spread: 0.35, slippage: 0, candlePrice: 'bid',
-        leverage: 50, feeModel: 'per-lot', feeRate: 7,
+        initial_capital: 50_000, spread: 0.35, slippage: 0, candle_price: 'bid',
+        leverage: 50, fee_model: 'per-lot', per_lot_fee: 7,
       },
       accordion: { parameters: true, simBroker: true, console: false },
     };
     saveLabsSession('test', session);
     expect(loadLabsSession('test')).toEqual(session);
+  });
+
+  it('carries a legacy camelCase brokerConfig through load and migrates it', () => {
+    localStorage.setItem('qs-labs-session:test', JSON.stringify({
+      ...SESSION,
+      brokerConfig: { initialCapital: 5000, spread: 0.3, feeModel: 'percent', feeRate: 0.05 },
+    }));
+    const loaded = loadLabsSession('test');
+    expect(loaded?.code).toBe(SESSION.code);
+    const form = sanitizeBrokerForm(loaded?.brokerConfig);
+    expect(form.initial_capital).toBe(5000);
+    expect(form.spread).toBe(0.3);
+    expect(form.fee_model).toBe('percent');
+    expect(form.fee_percent).toBe(0.05);
   });
 
   it('loads a legacy session without the new fields', () => {

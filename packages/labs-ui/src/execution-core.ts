@@ -29,7 +29,7 @@ import type {
   CandleSeries,
 } from '@quantscript/lang';
 import { buildLabsReport, type LabsReportModel, type StrategyConfig } from '@quantscript/sim-broker';
-import type { InputOverrides, RunReason, ExecutionEndPayload } from './execution-protocol';
+import type { InputOverrides, RunReason, ExecutionEndPayload, BrokerAxesPayload } from './execution-protocol';
 
 // ── Interpreter Factory ─────────────────────────────────────────────────────
 
@@ -233,6 +233,17 @@ export class LabsExecutionCore {
     const metadata = model.state.scriptMetadata;
     const trading = model.outputs.trading;
     const candles = model.input.series?.candles ?? [];
+    const resolvedConfig = this.interpreter.getResolvedSimConfig();
+    const engineStrategy = this.interpreter.getTradingEngine()?.strategy;
+    const resolvedAxes = engineStrategy
+      ? {
+          name: engineStrategy.name,
+          position: engineStrategy.position.model,
+          fill: engineStrategy.fill.model,
+          fee: engineStrategy.fee.model,
+          margin: engineStrategy.margin.model,
+        }
+      : undefined;
 
     let report: LabsReportModel | null = null;
     if (metadata?.mode === 'strategy' && trading) {
@@ -246,9 +257,22 @@ export class LabsExecutionCore {
         timeframe: model.input.series?.timeframe ?? '',
         inputs,
         executionTimeMs: model.state.executionTimeMs,
-        brokerConfig: this.interpreter.getResolvedSimConfig() ?? undefined,
+        brokerConfig: resolvedConfig ?? undefined,
+        resolvedAxes,
       });
     }
+
+    const stopOutOverride = (resolvedConfig?.executionOverrides as Record<string, unknown> | undefined)?.stop_out_level;
+    const brokerAxes: BrokerAxesPayload | undefined = resolvedAxes
+      ? {
+          strategyName: resolvedAxes.name,
+          position: resolvedAxes.position,
+          fill: resolvedAxes.fill,
+          fee: resolvedAxes.fee,
+          margin: resolvedAxes.margin,
+          stopOutLevel: typeof stopOutOverride === 'number' ? stopOutOverride : 50,
+        }
+      : undefined;
 
     return {
       reason,
@@ -263,6 +287,7 @@ export class LabsExecutionCore {
       report,
       hasCachedAst: this.cachedLabsAst !== null,
       journalEventCount: this.interpreter.getRunJournal()?.eventCount ?? 0,
+      brokerAxes,
     };
   }
 

@@ -198,4 +198,41 @@ describe('buildLabsReport broker snapshot', () => {
     });
     expect(unknown.broker?.feeModel).toBe('default'); // SimEngine ignores unknown names
   });
+
+  it('echoes resolved engine axes, stop-out, swaps and currency', () => {
+    const report = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({
+        executionOverrides: { stop_out_level: 40 },
+        swapMode: 'money',
+        swapLong: -30,
+        swapShort: -12,
+      }),
+      resolvedAxes: {
+        name: 'bar-match-hedging',
+        position: 'netting',
+        fill: 'bar-wake',
+        fee: 'maker-taker',
+        margin: 'simple',
+      },
+    });
+    expect(report.broker).toMatchObject({
+      executionStrategy: 'bar-match-hedging',
+      positionModel: 'netting',
+      fillModel: 'bar-wake',
+      marginModel: 'simple',
+      feeModel: 'maker-taker',
+      stopOutLevel: 40,
+      swapMode: 'money',
+      swapLong: -30,
+      swapShort: -12,
+    });
+  });
+
+  it('uses the resolved preset fee model instead of default when axes are supplied', () => {
+    const report = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({ executionOverrides: { fee_model: undefined } }),
+      resolvedAxes: { name: 'bar-match-hedging', position: 'hedging', fill: 'bar-touch', fee: 'none', margin: 'simple' },
+    });
+    expect(report.broker?.feeModel).toBe('none');
+  });
 });

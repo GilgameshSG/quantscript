@@ -97,6 +97,40 @@ describe('ReportPane broker settings block', () => {
     expect(html).not.toContain('Candle Price');
     expect(html).not.toContain('Slippage');
   });
+
+  it('renders effective strategy, position, fill, margin, stop-out, swaps and currency rows', () => {
+    const html = renderSummary(makeSummary({
+      spread: 0, slippage: 0, candlePrice: 'mid', leverage: 100,
+      currency: 'USD', feeModel: 'none', feeRate: null, fillTimeframe: null,
+      executionStrategy: 'bar-match-hedging', positionModel: 'netting', fillModel: 'bar-wake',
+      marginModel: 'simple', stopOutLevel: 50, swapMode: 'money', swapLong: -30, swapShort: -12,
+    }));
+    expect(html).toContain('>Strategy<');
+    expect(html).toContain('Bar match — hedging');
+    expect(html).toContain('>Position<');
+    expect(html).toContain('Netting');
+    expect(html).toContain('>Fill Model<');
+    expect(html).toContain('Bar wake');
+    expect(html).toContain('>Margin<');
+    expect(html).toContain('Simple');
+    expect(html).toContain('>Stop-out<');
+    expect(html).toContain('50.0%');
+    expect(html).toContain('>Swaps<');
+    expect(html).toContain('Money');
+    expect(html).toContain('>Currency<');
+  });
+
+  it('omits the new axis rows for a legacy broker snapshot', () => {
+    const html = renderSummary(makeSummary({
+      spread: 0, slippage: 0, candlePrice: 'mid', leverage: 100,
+      currency: 'USD', feeModel: 'default', feeRate: null, fillTimeframe: null,
+    }));
+    expect(html).not.toContain('>Strategy<');
+    expect(html).not.toContain('>Position<');
+    expect(html).not.toContain('>Fill Model<');
+    expect(html).not.toContain('>Margin<');
+    expect(html).not.toContain('>Swaps<');
+  });
 });
 
 describe('ReportPane empty-state copy', () => {

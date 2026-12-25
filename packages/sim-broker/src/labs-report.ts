@@ -20,11 +20,29 @@ export interface LabsReportBroker {
   feeRate: number | null;
   /** Intrabar fill timeframe when the run simulated one. */
   fillTimeframe: string | null;
+  /** Effective strategy/axis models when the host supplied the resolved engine strategy. */
+  executionStrategy?: string;
+  positionModel?: string;
+  fillModel?: string;
+  marginModel?: string;
+  stopOutLevel?: number;
+  swapMode?: string;
+  swapLong?: number;
+  swapShort?: number;
+}
+
+/** Resolved engine strategy model names (serialized strings for the worker port). */
+export interface LabsResolvedAxes {
+  name: string;
+  position: string;
+  fill: string;
+  fee: string;
+  margin: string;
 }
 
 /** Map the effective config's fee overrides the same way SimEngine resolves them,
  *  so the report shows what was applied, not what was typed. */
-function describeBroker(cfg: StrategyConfig): LabsReportBroker {
+function describeBroker(cfg: StrategyConfig, resolvedAxes?: LabsResolvedAxes): LabsReportBroker {
   const ov = (cfg.executionOverrides ?? {}) as Record<string, unknown>;
   const rawModel = typeof ov.fee_model === 'string' ? ov.fee_model : null;
   let feeModel: LabsReportBroker['feeModel'] = 'default';
@@ -37,6 +55,17 @@ function describeBroker(cfg: StrategyConfig): LabsReportBroker {
   }
   if (feeModel === 'percent' && typeof ov.fee_percent === 'number') feeRate = ov.fee_percent;
   if (feeModel === 'per-lot') feeRate = typeof ov.per_lot_fee === 'number' ? ov.per_lot_fee : 10;
+
+  // Prefer the resolved engine axes for the fee model name when supplied — the
+  // preset's actual fee model is then reported instead of "default".
+  if (resolvedAxes) {
+    const resolvedFee = resolvedAxes.fee;
+    if (resolvedFee === 'none' || resolvedFee === 'percent' || resolvedFee === 'per-lot' || resolvedFee === 'maker-taker' || resolvedFee === 'per-share') {
+      feeModel = resolvedFee;
+    }
+  }
+
+  const stopOut = ov.stop_out_level;
   return {
     spread: cfg.spread,
     slippage: cfg.slippage,
@@ -46,6 +75,16 @@ function describeBroker(cfg: StrategyConfig): LabsReportBroker {
     feeModel,
     feeRate,
     fillTimeframe: cfg.fillTimeframe ?? null,
+    ...(resolvedAxes ? {
+      executionStrategy: resolvedAxes.name,
+      positionModel: resolvedAxes.position,
+      fillModel: resolvedAxes.fill,
+      marginModel: resolvedAxes.margin,
+    } : {}),
+    ...(typeof stopOut === 'number' ? { stopOutLevel: stopOut } : {}),
+    swapMode: cfg.swapMode,
+    swapLong: cfg.swapLong,
+    swapShort: cfg.swapShort,
   };
 }
 
@@ -101,6 +140,8 @@ export interface LabsReportContext {
   executionTimeMs?: number;
   /** The fully-resolved simulator config from the interpreter (host override included). */
   brokerConfig?: StrategyConfig;
+  /** Resolved engine strategy model names (position/fill/fee/margin). */
+  resolvedAxes?: LabsResolvedAxes;
 }
 
 /** Map a trading result + its candles into the labs summary model. */
@@ -146,6 +187,6 @@ export function buildLabsReport(
     totalCommission: m.totalCommission,
     totalSwap: m.totalSwap,
     inputs: ctx.inputs ?? {},
-    broker: ctx.brokerConfig ? describeBroker(ctx.brokerConfig) : undefined,
+    broker: ctx.brokerConfig ? describeBroker(ctx.brokerConfig, ctx.resolvedAxes) : undefined,
   };
 }
