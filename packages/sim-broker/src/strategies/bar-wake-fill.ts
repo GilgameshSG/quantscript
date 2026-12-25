@@ -278,6 +278,32 @@ export class BarWakeFill implements FillStrategy {
         }
         return null;
       }
+      case 'stop_limit': {
+        if (order.limitPrice == null || order.stopPrice == null) return null;
+        const stop = order.stopPrice;
+        const limit = order.limitPrice;
+        const isBuy = order.direction === 'buy';
+        if (order.triggered !== true) {
+          const touched = isBuy
+            ? xclose >= stop - PRICE_TOUCH_EPSILON
+            : xclose <= stop + PRICE_TOUCH_EPSILON;
+          if (!touched) return null;
+          order.triggered = true;
+          order.triggeredTime = bar.time;
+          // Trigger bar: the close already crossed the stop; fill only if the limit
+          // is marketable at that close, otherwise rest as a limit.
+          const marketable = isBuy
+            ? xclose <= limit + PRICE_TOUCH_EPSILON
+            : xclose >= limit - PRICE_TOUCH_EPSILON;
+          return marketable ? xclose : null;
+        }
+        if (isBuy) {
+          if (xclose <= limit + PRICE_TOUCH_EPSILON) return Math.min(xclose, limit);
+        } else {
+          if (xclose >= limit - PRICE_TOUCH_EPSILON) return Math.max(xclose, limit);
+        }
+        return null;
+      }
     }
   }
 }

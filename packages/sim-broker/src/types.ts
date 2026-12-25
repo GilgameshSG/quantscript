@@ -26,7 +26,7 @@ export const QTY_EPSILON = 1e-9;
 
 export type Direction = 'buy' | 'sell';
 
-export type OrderType = 'market' | 'limit' | 'stop';
+export type OrderType = 'market' | 'limit' | 'stop' | 'stop_limit';
 
 export type OrderStatus = 'pending' | 'filled' | 'cancelled' | 'expired';
 
@@ -57,6 +57,10 @@ export interface Order {
   takeProfit?: number;
   /** Bar where order was submitted. */
   barIndex: number;
+  /** Stop-limit: latched true once the stop price is touched; the order then rests as a limit. */
+  triggered?: boolean;
+  /** Stop-limit: bar time when the stop was touched (maker/taker classification). */
+  triggeredTime?: number;
   status: OrderStatus;
   /** Internal auto-incremented ID for unique tracking. */
   seqId: number;

@@ -358,6 +358,34 @@ export class BarTouchFill implements FillStrategy {
         }
         return null;
       }
+      case 'stop_limit': {
+        if (order.limitPrice == null || order.stopPrice == null) return null;
+        const stop = order.stopPrice;
+        const limit = order.limitPrice;
+        const isBuy = order.direction === 'buy';
+        if (order.triggered !== true) {
+          const touched = isBuy
+            ? xbar.high >= stop - PRICE_TOUCH_EPSILON
+            : xbar.low <= stop + PRICE_TOUCH_EPSILON;
+          if (!touched) return null;
+          order.triggered = true;
+          order.triggeredTime = bar.time;
+          // Trigger bar: fill only if the limit is marketable at the trigger price;
+          // never better than the stop (a buy cannot fill below the stop it just hit).
+          const triggerFill = isBuy ? Math.max(xbar.open, stop) : Math.min(xbar.open, stop);
+          const marketable = isBuy
+            ? triggerFill <= limit + PRICE_TOUCH_EPSILON
+            : triggerFill >= limit - PRICE_TOUCH_EPSILON;
+          return marketable ? triggerFill : null;
+        }
+        // Already triggered: rests and fills as a plain limit.
+        if (isBuy) {
+          if (xbar.low <= limit + PRICE_TOUCH_EPSILON) return Math.min(xbar.open, limit);
+        } else {
+          if (xbar.high >= limit - PRICE_TOUCH_EPSILON) return Math.max(xbar.open, limit);
+        }
+        return null;
+      }
     }
   }
 
@@ -500,7 +528,7 @@ export class MarkPriceFill implements FillStrategy {
       if (order.status !== 'pending') continue;
 
       // Check if order would be filled at mark price
-      const shouldFill = this.checkOrderAtMarkPrice(order, markPrice);
+      const shouldFill = this.checkOrderAtMarkPrice(order, bar);
       if (shouldFill) {
         results.push({
           order,
@@ -549,7 +577,8 @@ export class MarkPriceFill implements FillStrategy {
     return results;
   }
 
-  private checkOrderAtMarkPrice(order: Order, markPrice: number): boolean {
+  private checkOrderAtMarkPrice(order: Order, bar: Candle): boolean {
+    const markPrice = bar.close;
     switch (order.orderType) {
       case 'market':
         return true;
@@ -563,6 +592,17 @@ export class MarkPriceFill implements FillStrategy {
         return order.direction === 'buy'
           ? markPrice >= order.stopPrice
           : markPrice <= order.stopPrice;
+      case 'stop_limit': {
+        if (order.limitPrice == null || order.stopPrice == null) return false;
+        const isBuy = order.direction === 'buy';
+        if (order.triggered !== true) {
+          const touched = isBuy ? markPrice >= order.stopPrice : markPrice <= order.stopPrice;
+          if (!touched) return false;
+          order.triggered = true;
+          order.triggeredTime = bar.time;
+        }
+        return isBuy ? markPrice <= order.limitPrice : markPrice >= order.limitPrice;
+      }
     }
   }
 

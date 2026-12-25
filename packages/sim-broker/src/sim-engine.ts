@@ -207,8 +207,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       return;
     }
     // Note: pyramiding check removed — trade.* API requires explicit qty, no default position sizing
-    const orderType: OrderType = limit != null ? 'limit' : stop != null ? 'stop' : 'market';
-    this.activityOrders[orderType]++;
+    const orderType: OrderType =
+      limit != null && stop != null ? 'stop_limit'
+      : limit != null ? 'limit'
+      : stop != null ? 'stop'
+      : 'market';
+    // stop_limit is reported in the stop bucket so the activity/snapshot shape stays stable.
+    this.activityOrders[orderType === 'stop_limit' ? 'stop' : orderType]++;
     const order: Order = {
       id,
       symbol,
@@ -1137,7 +1142,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   /** Count one executed fill (entry, close, or bracket exit) into the report stats. */
   private addActivityFill(orderType: OrderType, symbol: string | undefined, qty: number, price: number): void {
-    this.activityFills[orderType]++;
+    this.activityFills[orderType === 'stop_limit' ? 'stop' : orderType]++;
     this.addActivityVolume(symbol, qty, price);
   }
 
@@ -1218,8 +1223,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     }
 
     // A limit order that rested through at least one complete bar provides
-    // liquidity (maker); market orders and same-bar fills take it (taker).
-    const isMaker = order.orderType === 'limit' && barIndex > order.barIndex;
+    // liquidity (maker); market orders and same-bar fills take it (taker). A
+    // stop-limit is maker only once it has triggered AND rested past the trigger bar.
+    const isMaker = this.isMakerFill(order, barIndex, bar);
     const entryCommission = this.feeFor(order.symbol, fillPrice, qty, order.direction, isMaker);
 
     // Consult position strategy for how to handle this entry
@@ -1710,6 +1716,15 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    */
   private feeFor(symbol: string | undefined, fillPrice: number, fillQty: number, direction?: Direction, isMaker = false): number {
     return this.strategy.fee.calculateFee(symbol, fillPrice, fillQty, isMaker, this.config, direction);
+  }
+
+  /** A fill provides liquidity (maker) only when the order was already resting. */
+  private isMakerFill(order: Order, barIndex: number, bar: Candle): boolean {
+    if (order.orderType === 'limit') return barIndex > order.barIndex;
+    if (order.orderType === 'stop_limit') {
+      return order.triggered === true && order.triggeredTime != null && bar.time > order.triggeredTime;
+    }
+    return false;
   }
 
   // ── Private: Equity Tracking ────────────────────────────────────────────────────
