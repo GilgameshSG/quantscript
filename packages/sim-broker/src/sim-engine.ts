@@ -25,6 +25,34 @@ import type { RunLogger } from '@quantscript/journal';
  * margin models and metrics classifier share the same boundary.
  */
 
+/** Drop explicit-undefined entries so a partial config can never clobber a default. */
+function definedEntries<T extends object>(obj: T | undefined): Partial<T> {
+  const out: Partial<T> = {};
+  if (obj) {
+    for (const k of Object.keys(obj) as (keyof T)[]) {
+      const v = obj[k];
+      if (v !== undefined) out[k] = v;
+    }
+  }
+  return out;
+}
+
+/**
+ * Total execution-strategy assembly: every axis resolves to a concrete component.
+ * Supplied axes win; any axis left undefined inherits from the base (the
+ * config-resolved preset), so a partial strategy can never leave a slot empty (#149).
+ */
+function completeStrategy(base: ExecutionStrategy, overlay?: Partial<ExecutionStrategy>): ExecutionStrategy {
+  if (!overlay) return base;
+  return {
+    name: overlay.name ?? base.name,
+    position: overlay.position ?? base.position,
+    fill: overlay.fill ?? base.fill,
+    fee: overlay.fee ?? base.fee,
+    margin: overlay.margin ?? base.margin,
+  };
+}
+
 export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   config: StrategyConfig;
 
@@ -105,9 +133,9 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     strategy?: ExecutionStrategy,
   ) {
     super();
-    this.config = { ...DEFAULT_STRATEGY_CONFIG, ...config };
-    // Resolve strategy: explicit param > config-driven resolution.
-    this.strategy = strategy ?? this.resolveStrategyFromConfig();
+    this.config = { ...DEFAULT_STRATEGY_CONFIG, ...definedEntries(config) };
+    // Total assembly: explicit axes overlay the config-resolved preset; missing axes inherit.
+    this.strategy = completeStrategy(this.resolveStrategyFromConfig(), strategy);
 
     this.cash = this.config.initialCapital;
     this.peakEquity = this.config.initialCapital;
@@ -125,7 +153,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     if (typeof this.config.executionStrategy === 'string') {
       strategy = getBuiltinStrategy(this.config.executionStrategy) ?? BarMatchHedging;
     } else if (this.config.executionStrategy && typeof this.config.executionStrategy === 'object') {
-      strategy = this.config.executionStrategy;
+      strategy = completeStrategy(BarMatchHedging, this.config.executionStrategy);
     } else {
       strategy = BarMatchHedging;
     }
@@ -158,7 +186,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
   /** Reconfigure the engine with new strategy config, keeping existing logFn. Calls reset(). */
   reconfigure(partial: Partial<StrategyConfig>): void {
-    this.config = { ...DEFAULT_STRATEGY_CONFIG, ...partial };
+    this.config = { ...DEFAULT_STRATEGY_CONFIG, ...definedEntries(partial) };
     this.strategy = this.resolveStrategyFromConfig();
     this.reset();
   }
