@@ -18,7 +18,7 @@ function genCandles(from: number, to: number, extra: Partial<Candle> = {}): Cand
 
 function makeSeries(candles: Candle[]): CandleSeries {
   return {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: TF,
     source: 'mock',
     candles,

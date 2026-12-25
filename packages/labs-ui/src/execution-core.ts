@@ -17,6 +17,8 @@ import {
   extractModeConfig,
   extractDataConfig,
   extractSimEngineConfigFromBrokerDecl,
+  prepareAndAssertRunSymbols,
+  resolveSymbol,
   qsNumber,
   qsBool,
   qsString,
@@ -29,7 +31,7 @@ import type {
   CandleSeries,
 } from '@quantscript/lang';
 import { buildLabsReport, type LabsReportModel, type StrategyConfig } from '@quantscript/sim-broker';
-import type { InputOverrides, RunReason, ExecutionEndPayload, BrokerAxesPayload } from './execution-protocol';
+import type { InputOverrides, RunReason, ExecutionEndPayload, BrokerAxesPayload, DeclaredSymbolPayload } from './execution-protocol';
 
 // ── Interpreter Factory ─────────────────────────────────────────────────────
 
@@ -123,6 +125,8 @@ export class LabsExecutionCore {
   private readonly interpreter: QuantScriptInterpreter;
   private readonly appendLog: (line: string, level: string) => void;
   private cachedLabsAst: ReturnType<typeof parse>['ast'] = null;
+  /** Definitions from the last run's candles({ instruments }), as resolved. */
+  private declaredSymbols: DeclaredSymbolPayload[] = [];
   /** Per-session ownership key, mirroring the playground/CLI default context. */
   private readonly ownershipKey = Math.floor(Math.random() * 0x10000).toString(16).toUpperCase().padStart(4, '0');
 
@@ -288,6 +292,7 @@ export class LabsExecutionCore {
       hasCachedAst: this.cachedLabsAst !== null,
       journalEventCount: this.interpreter.getRunJournal()?.eventCount ?? 0,
       brokerAxes,
+      declaredSymbols: this.declaredSymbols,
     };
   }
 
@@ -356,6 +361,36 @@ export class LabsExecutionCore {
     }
     if (dataCfg.symbol != null || dataCfg.timeframe != null) {
       this.appendLog('↷ candles() symbol / timeframe honored — the chart follows the script; the Bars selector and panning set the window.', 'info');
+    }
+
+    // ── Symbol catalog: install script-defined symbols, then refuse an unknown
+    //    tradable symbol before the engine is built. ──
+    try {
+      const declaredSymbols = prepareAndAssertRunSymbols(ast, {
+        mode: labsMode,
+        primarySymbol: loadedSymbol,
+      });
+      this.declaredSymbols = declaredSymbols.map((symbol) => {
+        const resolved = resolveSymbol(symbol);
+        return {
+          symbol: resolved.symbol,
+          contractSize: resolved.mechanics.contractSize,
+          point: resolved.mechanics.point,
+          digits: resolved.mechanics.digits,
+          lotStep: resolved.mechanics.lotStep,
+          minLot: resolved.mechanics.minLot,
+          maxLot: resolved.mechanics.maxLot,
+          assetClass: resolved.identity.assetClass,
+          isCfd: resolved.identity.isCfd,
+        };
+      });
+      if (declaredSymbols.length > 0) {
+        this.appendLog(`↷ symbols declared in candles(): ${declaredSymbols.join(', ')}`, 'info');
+      }
+    } catch (err) {
+      this.declaredSymbols = [];
+      this.appendLog(`✗ ${err instanceof Error ? err.message : String(err)}`, 'error');
+      return { ok: false, status: 'error' };
     }
     if (dataCfg.bars != null || dataCfg.from != null || dataCfg.to != null) {
       this.appendLog('↷ candles() window (bars / from / to) ignored — the toolbar’s Bars selector and panning set the range.', 'info');

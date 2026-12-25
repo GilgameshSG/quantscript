@@ -34,7 +34,7 @@ async function runScript(source: string): Promise<QuantScriptInterpreter> {
   const df = new DataFrame(bars);
   const interpreter = new QuantScriptInterpreter({ log: () => {}, isAborted: () => false });
   const series: CandleSeries = {
-    instrument: { symbol: 'BTCUSDT', displayName: 'BTCUSDT', assetClass: 'CRYPTO' },
+    instrument: { symbol: 'BTCUSDT', displayName: 'BTCUSDT', assetClass: 'crypto' },
     timeframe: '1h',
     source: 'test',
     candles: bars,

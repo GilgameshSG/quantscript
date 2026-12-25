@@ -151,7 +151,7 @@ describe('Metadata resolution', () => {
     const meta = parseCommentMetadata(text);
     expect(meta.symbol).toBe('BTCUSD');
     expect(meta.timeframe).toBe('1h');
-    expect(meta.assetClass).toBe('CRYPTO');
+    expect(meta.assetClass).toBe('crypto'); // legacy uppercase header normalised
     expect(meta.currency).toBe('USD');
     expect(meta.displayName).toBe('Bitcoin');
     expect(meta.exchange).toBe('Binance');
@@ -198,7 +198,7 @@ describe('Metadata resolution', () => {
     expect(result.symbol).toBe('ETHUSD');
     expect(result.timeframe).toBe('1h');
     expect(result.currency).toBe('EUR');
-    expect(result.assetClass).toBe('COMMODITIES');
+    expect(result.assetClass).toBe('commodity');
   });
 
   it('C7: defaults when no metadata anywhere', () => {
@@ -206,8 +206,13 @@ describe('Metadata resolution', () => {
     expect(result.symbol).toBe('UNKNOWN');
     expect(result.timeframe).toBe('1d');
     expect(result.source).toBe('csv');
-    expect(result.assetClass).toBe('CRYPTO');
+    expect(result.assetClass).toBe('unknown'); // not in the catalog, not declared
     expect(result.currency).toBe('USD');
+  });
+
+  it('C8: undeclared asset class comes from the catalog for a known symbol', () => {
+    expect(resolveMetadata(undefined, {}, { symbol: 'XAUUSD' }).assetClass).toBe('commodity');
+    expect(resolveMetadata(undefined, {}, { symbol: 'BTC/USD' }).assetClass).toBe('crypto');
   });
 });
 
@@ -377,7 +382,7 @@ describe('Output validation', () => {
 
     const result = parseCsvText(csv, {});
     expect(result.instrument.symbol).toBe('AAPL');
-    expect(result.instrument.assetClass).toBe('STOCKS');
+    expect(result.instrument.assetClass).toBe('equity'); // legacy 'STOCKS' header normalised
     expect(result.instrument.currency).toBe('USD');
     expect(result.instrument.displayName).toBe('Apple Inc.');
     expect(result.instrument.exchange).toBe('NASDAQ');
@@ -501,7 +506,7 @@ describe('Full integration', () => {
     const result = await fetchCandlesFromCsv({ textContent: csv });
 
     expect(result.instrument.symbol).toBe('BTCUSD');
-    expect(result.instrument.assetClass).toBe('CRYPTO');
+    expect(result.instrument.assetClass).toBe('crypto');
     expect(result.instrument.currency).toBe('USD');
     expect(result.instrument.displayName).toBe('Bitcoin');
     expect(result.instrument.exchange).toBe('Binance');
@@ -540,7 +545,7 @@ describe('Full integration', () => {
     });
 
     expect(result.instrument.symbol).toBe('AAPL');
-    expect(result.instrument.assetClass).toBe('STOCKS');
+    expect(result.instrument.assetClass).toBe('equity');
     expect(result.timeframe).toBe('1d');
     expect(result.candles).toHaveLength(3);
     expect(result.candles[0].volume).toBeNull();

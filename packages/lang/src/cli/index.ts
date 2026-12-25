@@ -8,6 +8,7 @@ import { QuantScriptInterpreter } from '../interpreter.ts';
 import { LogLevel, logLevelName, parseLogLevel, type LogTag } from '../logger.ts';
 import { DataFrame } from '../dataframe.ts';
 import { extractDataConfig, extractTicksConfig, mergeDataConfigs, extractBrokerConfigFromDecl, extractModeConfig, extractDataLoadCalls, extractSimEngineConfigFromBrokerDecl } from '../strategy-config.ts';
+import { prepareAndAssertRunSymbols } from '../symbol-resolution.ts';
 import { normalizeFeedOptions, type FeedAlignOptions } from '../feed-accessor.ts';
 import { VERSION_STRING, COMPILER_VERSION } from '../version.ts';
 import type { Candle, CandleSeries } from '../types.ts';
@@ -308,6 +309,19 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
   const effectiveBars = hasDataDecl ? mergedDataConfig.bars : undefined;
   let effectiveProvider = hasDataDecl ? mergedDataConfig.provider : undefined;
 
+  // ── Symbol catalog: install script-defined symbols and refuse an unknown
+  //    tradable symbol before any data is loaded. ──
+  try {
+    prepareAndAssertRunSymbols(ast, {
+      mode: resolvedMode,
+      primarySymbol: effectiveSymbol,
+      venueSymbols: Object.values(mergedDataConfig.symbols ?? {}),
+    });
+  } catch (err) {
+    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+
   // Auto-detect file adapter from --file extension when adapter is csv/unset
   // and the file is actually a .parquet (or vice versa).
   // For directories, peek at the contents to determine the format.
@@ -571,7 +585,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
   } else {
     // No candles() declaration or incomplete parameters — start with empty data
     series = {
-      instrument: { symbol: '', displayName: '', assetClass: 'STOCKS' },
+      instrument: { symbol: '', displayName: '', assetClass: 'unknown' },
       timeframe: effectiveTimeframe ?? '',
       source: 'none',
       candles: [],

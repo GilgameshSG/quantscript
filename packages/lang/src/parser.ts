@@ -6,7 +6,13 @@ import * as T from './lexer.ts';
 import type * as AST from './ast.ts';
 import { tokenize } from './lexer.ts';
 import { DATA_REQUEST_DATASETS } from './data-request.ts';
-import { brokerConfigKeyError } from './strategy-config.ts';
+import {
+  brokerConfigKeyError,
+  symbolDefKeyError,
+  symbolSessionKeyError,
+  symbolSessionDayKeyError,
+  symbolSessionIntervalKeyError,
+} from './strategy-config.ts';
 
 // ── QuantScript Parser ───────────────────────────────────────────────────────
 
@@ -49,6 +55,7 @@ class QuantScriptParser extends EmbeddedActionsParser {
         this.consumeTok(T.LParen);
         const args = this.parseDeclArgs();
         this.checkNamedArgs(args, 'candles');
+        this.checkCandlesInstrumentKeys(args);
         this.consumeTok(T.RParen);
         this.optionalSemi();
         candlesDecls.push({ type: 'CandlesDeclaration', args });
@@ -988,6 +995,50 @@ class QuantScriptParser extends EmbeddedActionsParser {
       for (const cfgProp of prop.value.properties) {
         const message = brokerConfigKeyError(cfgProp.key);
         if (message) this.argErrors.push(`Parse error: ${message}`);
+      }
+    }
+  }
+
+  /**
+   * Refuse unknown keys inside candles({ instruments: { SYM: {...} } }) at parse
+   * time so a misspelled field fails before any data is fetched. Value and range
+   * checks run at run start in symbol-resolution.ts — object literal properties
+   * carry no source location to point at.
+   */
+  private checkCandlesInstrumentKeys(args: AST.CallArg[]): void {
+    const objArg = args.find(a => a.type === 'PositionalArg' && a.value.type === 'ObjectLiteral');
+    if (!objArg || objArg.type !== 'PositionalArg' || objArg.value.type !== 'ObjectLiteral') return;
+    for (const prop of objArg.value.properties) {
+      if (prop.key !== 'instruments' || prop.value.type !== 'ObjectLiteral') continue;
+      for (const defProp of prop.value.properties) {
+        if (defProp.value.type !== 'ObjectLiteral') continue;
+        for (const field of defProp.value.properties) {
+          const message = symbolDefKeyError(field.key);
+          if (message) this.argErrors.push(`Parse error: ${message}`);
+          if (field.key === 'sessions' && field.value.type === 'ObjectLiteral') {
+            this.checkSessionKeys(field.value);
+          }
+        }
+      }
+    }
+  }
+
+  private checkSessionKeys(sessionsObj: AST.ObjectLiteral): void {
+    for (const s of sessionsObj.properties) {
+      const sMessage = symbolSessionKeyError(s.key);
+      if (sMessage) this.argErrors.push(`Parse error: ${sMessage}`);
+      if ((s.key !== 'quotes' && s.key !== 'tradable') || s.value.type !== 'ObjectLiteral') continue;
+      for (const day of s.value.properties) {
+        const dMessage = symbolSessionDayKeyError(day.key);
+        if (dMessage) this.argErrors.push(`Parse error: ${dMessage}`);
+        if (day.value.type !== 'ArrayLiteral') continue;
+        for (const el of day.value.elements) {
+          if (el.type !== 'ObjectLiteral') continue;
+          for (const iv of el.properties) {
+            const iMessage = symbolSessionIntervalKeyError(iv.key);
+            if (iMessage) this.argErrors.push(`Parse error: ${iMessage}`);
+          }
+        }
       }
     }
   }

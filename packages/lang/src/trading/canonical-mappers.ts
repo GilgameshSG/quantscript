@@ -13,6 +13,7 @@ import type {
   BrokerAccountInfo,
   BrokerInstrumentInfo,
 } from '../broker/types.ts';
+import { resolveSymbol, type VenueSymbolRecord } from '@quantscript/data';
 
 import type {
   QSOrderRequest,
@@ -224,7 +225,43 @@ export function brokerAccountToQSAccount(info: BrokerAccountInfo): QSAccount {
 // ── Instrument: Broker → QS ─────────────────────────────────────────────────────
 
 /**
+ * The venue's own view of an instrument as a catalog overlay. The canonical
+ * catalog (and any script declaration) stays the identity source; the venue
+ * record supplies live mechanics and sessions on top of it.
+ */
+function brokerInstrumentVenueRecord(info: BrokerInstrumentInfo): VenueSymbolRecord {
+  return {
+    symbol: info.symbol,
+    assetClass: info.assetClass,
+    isCfd: info.isCfd,
+    description: info.description,
+    point: info.point,
+    digits: info.digits,
+    contractSize: info.contractSize,
+    lotStep: info.lotStep,
+    minLot: info.minLot,
+    maxLot: info.maxLot,
+    currencyProfit: info.currency,
+    sessions: info.sessions,
+  };
+}
+
+/** Resolved asset class with the naming heuristic only as a last resort. */
+function resolvedAssetClass(
+  symbol: string,
+  resolved: ReturnType<typeof resolveSymbol>,
+): QSSymbolInfo['assetClass'] {
+  return resolved.identity.assetClass === 'unknown'
+    ? inferAssetClass(symbol)
+    : resolved.identity.assetClass;
+}
+
+/**
  * Translate a BrokerInstrumentInfo to the canonical QSSymbolInfo.
+ *
+ * Identity comes from the canonical catalog via resolveSymbol() — catalog and
+ * script definitions first, the venue's own asset class second, and the naming
+ * regex only when none of them know the symbol.
  */
 export function brokerInstrumentToQSSymbolInfo(info: BrokerInstrumentInfo): QSSymbolInfo {
   const tradingHours: QSTradingHours | null = info.tradingHours
@@ -242,11 +279,14 @@ export function brokerInstrumentToQSSymbolInfo(info: BrokerInstrumentInfo): QSSy
     sessionStatus = tradingHours.isOpen ? 'open' : 'closed';
   }
 
-  // Infer asset class from symbol patterns (best-effort heuristic)
-  const assetClass = inferAssetClass(info.symbol);
+  const resolved = resolveSymbol(info.symbol, { venue: brokerInstrumentVenueRecord(info) });
+  const assetClass = resolvedAssetClass(info.symbol, resolved);
 
-  // Infer base/quote currencies for FX-style symbols
-  const { baseCurrency, quoteCurrency } = inferCurrencies(info.symbol, info.currency);
+  // Catalog / script currencies first; the FX suffix split is the fallback.
+  const hasDeclaredCurrencies = resolved.provenance?.source === 'catalog' || resolved.provenance?.source === 'user';
+  const { baseCurrency, quoteCurrency } = hasDeclaredCurrencies
+    ? { baseCurrency: resolved.identity.currencyBase, quoteCurrency: resolved.identity.currencyQuote }
+    : inferCurrencies(info.symbol, info.currency);
 
   // Determine if fractional qty is supported (lotStep < 1)
   const fractionalQty = info.lotStep < 1;
@@ -309,8 +349,13 @@ export function brokerAccountToQSAccountView(info: BrokerAccountInfo, positions 
  * Translate a BrokerInstrumentInfo to the script-visible QSSymbolInfoView.
  * Quote fields default to 0 — canonical gateways don't push quotes through the
  * symbol-info endpoint; callers overlay live quotes separately.
+ *
+ * Identity and sessions resolve through the canonical catalog with the venue
+ * record as an overlay, so a gateway's instrument list and the sim broker
+ * report the same asset class, CFD flag and session schedule.
  */
 export function brokerInstrumentToQSSymbolInfoView(info: BrokerInstrumentInfo): QSSymbolInfoView {
+  const resolved = resolveSymbol(info.symbol, { venue: brokerInstrumentVenueRecord(info) });
   return {
     symbol: info.symbol,
     description: info.description,
@@ -328,6 +373,9 @@ export function brokerInstrumentToQSSymbolInfoView(info: BrokerInstrumentInfo): 
     bid: 0,
     ask: 0,
     last: 0,
+    assetClass: resolvedAssetClass(info.symbol, resolved),
+    isCfd: resolved.identity.isCfd,
+    sessions: resolved.sessions,
   };
 }
 
@@ -340,6 +388,8 @@ export function brokerInstrumentToQSSymbolInfoView(info: BrokerInstrumentInfo): 
  * Translate a script-visible QSSymbolInfoView back to BrokerInstrumentInfo.
  * Quote fields (bid/ask/last) are not part of the instrument record and are
  * dropped; tradingHours is unknown on the canonical view (null = 24/7).
+ * Identity and sessions ride along so the live adapter's instrument cache
+ * round-trips what the gateway published.
  */
 export function qsSymbolInfoViewToBrokerInstrument(view: QSSymbolInfoView): BrokerInstrumentInfo {
   return {
@@ -357,6 +407,77 @@ export function qsSymbolInfoViewToBrokerInstrument(view: QSSymbolInfoView): Brok
     point: view.point,
     spread: view.spread,
     tradingHours: null,
+    assetClass: view.assetClass,
+    isCfd: view.isCfd,
+    sessions: view.sessions,
+  };
+}
+
+/**
+ * Translate a script-visible QSSymbolInfoView to the canonical QSSymbolInfo.
+ * QSSymbolInfo carries no session schedules or CFD flag; those stay on the
+ * script-visible view.
+ */
+export function qsSymbolInfoViewToQSSymbolInfo(view: QSSymbolInfoView): QSSymbolInfo {
+  return {
+    symbol: view.symbol,
+    brokerSymbol: view.symbol,
+    assetClass: view.assetClass ?? 'unknown',
+    baseCurrency: null,
+    quoteCurrency: view.currency,
+    tickSize: view.minTick,
+    stepSize: view.lotStep * view.contractSize,
+    minQty: view.minLot * view.contractSize,
+    maxQty: view.maxLot * view.contractSize,
+    minNotional: 0,
+    contractSize: view.contractSize,
+    lotSize: view.lotSize,
+    pointValue: view.point,
+    tradingHours: null,
+    sessionStatus: view.sessionStatus ?? 'open',
+    shortable: true,
+    marginable: view.marginRate > 0,
+    fractionalQty: view.lotStep < 1,
+    supportedOrderTypes: ['market', 'limit', 'stop', 'stop_limit'],
+    rawBrokerPayload: view,
+  };
+}
+
+/** Decimal places encoded by a tick size (e.g. 0.00001 → 5, 0.01 → 2). */
+function tickDecimals(tickSize: number): number {
+  if (!Number.isFinite(tickSize) || tickSize <= 0) return 0;
+  const text = tickSize.toExponential();
+  const exp = Number(text.split('e')[1] ?? 0);
+  return Math.min(8, Math.max(0, -exp));
+}
+
+/**
+ * Translate a canonical QSSymbolInfo to the script-visible QSSymbolInfoView.
+ * Lossy for fields QSSymbolInfo does not carry (description, sessions, margin
+ * rate): the view gets the canonical symbol as description, a zero margin rate
+ * and no session schedule.
+ */
+export function qsSymbolInfoToQSSymbolInfoView(info: QSSymbolInfo): QSSymbolInfoView {
+  const cs = info.contractSize > 0 ? info.contractSize : 1;
+  return {
+    symbol: info.symbol,
+    description: info.symbol,
+    minTick: info.tickSize,
+    lotSize: info.lotSize,
+    minLot: info.minQty / cs,
+    maxLot: (info.maxQty ?? 0) / cs,
+    lotStep: info.stepSize / cs,
+    contractSize: info.contractSize,
+    marginRate: 0,
+    currency: info.quoteCurrency ?? 'USD',
+    digits: tickDecimals(info.tickSize),
+    point: info.pointValue,
+    spread: 0,
+    bid: 0,
+    ask: 0,
+    last: 0,
+    assetClass: info.assetClass,
+    sessionStatus: info.sessionStatus === 'closed' ? 'closed' : 'open',
   };
 }
 
@@ -515,8 +636,8 @@ function inferAssetClass(symbol: string): QSSymbolInfo['assetClass'] {
   if (/^(XAU|XAG|CL|NG|GC|SI|HG|ZS|ZC|ZW)/.test(s)) {
     return 'commodity';
   }
-  // Default to equity
-  return 'equity';
+  // Unrecognised: the catalog is the authority; never guess a class.
+  return 'unknown';
 }
 
 /**

@@ -39,7 +39,7 @@ async function runScript(source: string, barCount = 20) {
 
   // Populate FrameModel with CandleSeries so currentBars is available during execution
   const series: CandleSeries = {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     candles: bars,
@@ -1385,7 +1385,7 @@ describe('candle.isConfirmed with incomplete candles', async () => {
       isAborted: () => false,
     });
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: bars,
@@ -1521,7 +1521,7 @@ describe('candle.isConfirmed with incomplete candles', async () => {
     });
 
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: initialBars,
@@ -1575,7 +1575,7 @@ describe('event.onCandle', async () => {
 
     // Strategy scripts need CandleSeries for currentBars access during execution
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: bars,
@@ -1653,7 +1653,7 @@ describe('event.onCandle', async () => {
     });
 
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: initialBars,
@@ -1953,7 +1953,7 @@ describe('event.onCandle', async () => {
       isAborted: () => false,
     });
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: bars,
@@ -1971,7 +1971,7 @@ describe('event.onCandle', async () => {
       secBars.push({ time: t, open: 100 + j * 0.1, high: 101 + j * 0.1, low: 99 + j * 0.1, close: 100.5 + j * 0.1, volume: 500 });
     }
     const secSeries: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '5m',
       source: 'testfeed',
       candles: secBars,
@@ -2024,7 +2024,7 @@ describe('event.onCandle', async () => {
 
   function makeFeedSeries(symbol: string, timeframe: string, candles: Candle[]): CandleSeries {
     return {
-      instrument: { symbol, displayName: symbol, assetClass: 'STOCKS' },
+      instrument: { symbol, displayName: symbol, assetClass: 'equity' },
       timeframe,
       source: 'testfeed',
       candles,
@@ -2049,7 +2049,7 @@ describe('event.onCandle', async () => {
       isAborted: () => false,
     });
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: primaryTimeframe,
       source: 'test',
       candles: primaryBars,

@@ -36,37 +36,37 @@ const DEFAULT_SEED = 31415926;
 
 const AVAILABLE_SYMBOLS: Instrument[] = [
   // Crypto
-  { symbol: 'BTC/USD',   assetClass: 'CRYPTO',      displayName: 'Bitcoin',          currency: 'USD', exchange: 'Binance' },
-  { symbol: 'ETH/USD',   assetClass: 'CRYPTO',      displayName: 'Ethereum',         currency: 'USD', exchange: 'Binance' },
+  { symbol: 'BTC/USD',   assetClass: 'crypto',      displayName: 'Bitcoin',          currency: 'USD', exchange: 'Binance' },
+  { symbol: 'ETH/USD',   assetClass: 'crypto',      displayName: 'Ethereum',         currency: 'USD', exchange: 'Binance' },
   // Commodities
-  { symbol: 'XAU/USD',   assetClass: 'COMMODITIES', displayName: 'Gold',             currency: 'USD' },
-  { symbol: 'XAG/USD',   assetClass: 'COMMODITIES', displayName: 'Silver',           currency: 'USD' },
-  { symbol: 'UKOIL/USD', assetClass: 'COMMODITIES', displayName: 'UK Oil (Brent)',   currency: 'USD' },
-  { symbol: 'USOIL/USD', assetClass: 'COMMODITIES', displayName: 'US Oil (WTI)',     currency: 'USD' },
+  { symbol: 'XAU/USD',   assetClass: 'commodity', displayName: 'Gold',             currency: 'USD' },
+  { symbol: 'XAG/USD',   assetClass: 'commodity', displayName: 'Silver',           currency: 'USD' },
+  { symbol: 'UKOIL/USD', assetClass: 'commodity', displayName: 'UK Oil (Brent)',   currency: 'USD' },
+  { symbol: 'USOIL/USD', assetClass: 'commodity', displayName: 'US Oil (WTI)',     currency: 'USD' },
   // Stocks
-  { symbol: 'AAPL',      assetClass: 'STOCKS',      displayName: 'Apple',            currency: 'USD', exchange: 'NASDAQ' },
-  { symbol: 'META',      assetClass: 'STOCKS',      displayName: 'Meta',             currency: 'USD', exchange: 'NASDAQ' },
-  { symbol: 'NVDA',      assetClass: 'STOCKS',      displayName: 'Nvidia',           currency: 'USD', exchange: 'NASDAQ' },
-  { symbol: 'TSLA',      assetClass: 'STOCKS',      displayName: 'Tesla',            currency: 'USD', exchange: 'NASDAQ' },
-  { symbol: 'MSFT',      assetClass: 'STOCKS',      displayName: 'Microsoft',        currency: 'USD', exchange: 'NASDAQ' },
-  { symbol: 'AMZN',      assetClass: 'STOCKS',      displayName: 'Amazon',           currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'AAPL',      assetClass: 'equity',      displayName: 'Apple',            currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'META',      assetClass: 'equity',      displayName: 'Meta',             currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'NVDA',      assetClass: 'equity',      displayName: 'Nvidia',           currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'TSLA',      assetClass: 'equity',      displayName: 'Tesla',            currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'MSFT',      assetClass: 'equity',      displayName: 'Microsoft',        currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'AMZN',      assetClass: 'equity',      displayName: 'Amazon',           currency: 'USD', exchange: 'NASDAQ' },
   // ETFs (quant favorites)
-  { symbol: 'SPY',       assetClass: 'STOCKS',      displayName: 'SPDR S&P 500 ETF', currency: 'USD', exchange: 'NYSE' },
-  { symbol: 'QQQ',       assetClass: 'STOCKS',      displayName: 'Invesco QQQ (Nasdaq 100)', currency: 'USD', exchange: 'NASDAQ' },
-  { symbol: 'IWM',       assetClass: 'STOCKS',      displayName: 'iShares Russell 2000', currency: 'USD', exchange: 'NYSE' },
-  { symbol: 'DIA',       assetClass: 'STOCKS',      displayName: 'SPDR Dow Jones',   currency: 'USD', exchange: 'NYSE' },
-  { symbol: 'GLD',       assetClass: 'STOCKS',      displayName: 'SPDR Gold Shares', currency: 'USD', exchange: 'NYSE' },
-  { symbol: 'TLT',       assetClass: 'STOCKS',      displayName: 'iShares 20+ Yr Treasury', currency: 'USD', exchange: 'NYSE' },
-  { symbol: 'ARKK',      assetClass: 'STOCKS',      displayName: 'ARK Innovation',   currency: 'USD', exchange: 'NYSE' },
+  { symbol: 'SPY',       assetClass: 'equity',      displayName: 'SPDR S&P 500 ETF', currency: 'USD', exchange: 'NYSE' },
+  { symbol: 'QQQ',       assetClass: 'equity',      displayName: 'Invesco QQQ (Nasdaq 100)', currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'IWM',       assetClass: 'equity',      displayName: 'iShares Russell 2000', currency: 'USD', exchange: 'NYSE' },
+  { symbol: 'DIA',       assetClass: 'equity',      displayName: 'SPDR Dow Jones',   currency: 'USD', exchange: 'NYSE' },
+  { symbol: 'GLD',       assetClass: 'equity',      displayName: 'SPDR Gold Shares', currency: 'USD', exchange: 'NYSE' },
+  { symbol: 'TLT',       assetClass: 'equity',      displayName: 'iShares 20+ Yr Treasury', currency: 'USD', exchange: 'NYSE' },
+  { symbol: 'ARKK',      assetClass: 'equity',      displayName: 'ARK Innovation',   currency: 'USD', exchange: 'NYSE' },
   // Volatility
-  { symbol: 'VIX',       assetClass: 'INDICES',     displayName: 'CBOE Volatility Index', currency: 'USD' },
+  { symbol: 'VIX',       assetClass: 'index',     displayName: 'CBOE Volatility Index', currency: 'USD' },
   // Indices
-  { symbol: 'US500USD',  assetClass: 'INDICES',     displayName: 'S&P 500',          currency: 'USD' },
-  { symbol: 'WS30USD',   assetClass: 'INDICES',     displayName: 'Dow Jones',        currency: 'USD' },
-  { symbol: 'JP225USD',  assetClass: 'INDICES',     displayName: 'Nikkei 225',       currency: 'USD' },
+  { symbol: 'US500USD',  assetClass: 'index',     displayName: 'S&P 500',          currency: 'USD' },
+  { symbol: 'WS30USD',   assetClass: 'index',     displayName: 'Dow Jones',        currency: 'USD' },
+  { symbol: 'JP225USD',  assetClass: 'index',     displayName: 'Nikkei 225',       currency: 'USD' },
   // Forex
-  { symbol: 'EUR/USD',   assetClass: 'FOREX',       displayName: 'Euro / US Dollar', currency: 'USD' },
-  { symbol: 'USD/JPY',   assetClass: 'FOREX',       displayName: 'US Dollar / Yen',  currency: 'USD' },
+  { symbol: 'EUR/USD',   assetClass: 'forex',       displayName: 'Euro / US Dollar', currency: 'USD' },
+  { symbol: 'USD/JPY',   assetClass: 'forex',       displayName: 'US Dollar / Yen',  currency: 'USD' },
 ];
 
 export function getAvailableIntervals(): SimCandleInterval[] {
@@ -551,7 +551,7 @@ export function fetchCandles(options: SimCandleOptions): CandleSeries {
   const instrument: Instrument = known ?? {
     symbol: options.symbol,
     displayName: options.symbol,
-    assetClass: 'STOCKS',
+    assetClass: 'unknown',
     currency: 'USD',
   };
 

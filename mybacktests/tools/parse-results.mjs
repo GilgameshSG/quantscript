@@ -731,7 +731,10 @@ if (tradeFills.length) {
   const hasCostConfig = Boolean(brokerConfig && costSymbol);
   const spread = Number(brokerConfig?.spread ?? 0);
   const perLotFee = Number(brokerConfig?.perLotFee ?? 0);
-  const contractSize = costSymbol ? (getSymbolDefaults(costSymbol).contractSize || 1) : 1;
+  const manifestContractSize = Number(manifest?.symbolMechanics?.contractSize);
+  const contractSize = Number.isFinite(manifestContractSize) && manifestContractSize > 0
+    ? manifestContractSize
+    : costSymbol ? (getSymbolDefaults(costSymbol).contractSize || 1) : 1;
   const costForQty = (qty) => spread * qty + 2 * perLotFee * (qty / contractSize);
 
   const emitBracketTable = (title, fills) => {

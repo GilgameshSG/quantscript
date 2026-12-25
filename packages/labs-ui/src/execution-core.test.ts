@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parse, extractSimEngineConfigFromBrokerDecl } from '@quantscript/lang';
+import { parse, extractSimEngineConfigFromBrokerDecl, registerSymbols } from '@quantscript/lang';
 import type { Candle, CandleSeries } from '@quantscript/lang';
 import {
   LabsExecutionCore,
@@ -7,6 +7,17 @@ import {
   resolveLabsMode,
 } from './execution-core';
 import { overrideToForm, formToOverride } from './broker-config';
+
+// Synthetic fixture symbol the tests trade. Registered in the host layer so it
+// survives the per-run resetUserSymbols() that the symbol boundary performs.
+registerSymbols({
+  TEST: {
+    point: 0.01, digits: 2, contractSize: 1, tickValue: 1,
+    lotStep: 0.01, minLot: 0.01, maxLot: 100_000,
+    currencyBase: 'USD', currencyProfit: 'USD', currencyMargin: 'USD',
+    defaultSpread: 10,
+  },
+});
 
 function generateBars(count: number): Candle[] {
   const bars: Candle[] = [];
@@ -25,7 +36,7 @@ function generateBars(count: number): Candle[] {
 
 function makeSeries(bars: Candle[]): CandleSeries {
   return {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     candles: bars,
@@ -425,5 +436,54 @@ describe('pristine broker seed parity (schema-driven form)', () => {
       fee: 'none',
       margin: 'simple',
     });
+  });
+});
+describe('canonical symbol boundary', () => {
+  it('exposes candles({ instruments }) definitions on the end payload', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(`
+      mode({ mode_type: 'backtest', script_name: 'declared-symbol' });
+      candles({
+        symbol: "TEST", resolution: "1h", bars: 20,
+        instruments: {
+          TEST: {
+            asset_class: "crypto", is_cfd: true,
+            point: 0.01, digits: 2, contract_size: 100, tick_value: 1,
+            lot_step: 0.01, min_lot: 0.01, max_lot: 100000,
+            currency_profit: "USD",
+          },
+        },
+      });
+      event.onCandle((frame) => {
+        if (candleIndex == 5) { trade.buy({ symbol: "TEST", qty: 1 }); }
+      });
+    `);
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line.includes('symbols declared in candles(): TEST'))).toBe(true);
+    const payload = core.buildEndPayload('run1');
+    expect(payload.declaredSymbols).toEqual([
+      {
+        symbol: 'TEST', contractSize: 100, point: 0.01, digits: 2,
+        lotStep: 0.01, minLot: 0.01, maxLot: 100000, assetClass: 'crypto', isCfd: true,
+      },
+    ]);
+  });
+
+  it('refuses an unknown tradable symbol with the catalog error', async () => {
+    const { core, lines } = makeCore();
+    const series = makeSeries(generateBars(20));
+    series.instrument = { ...series.instrument, symbol: 'NOPE' };
+    await core.setCandles(series);
+    const result = await core.run(`
+      mode({ mode_type: 'backtest', script_name: 'unknown-symbol' });
+      candles({ symbol: "NOPE", resolution: "1h" });
+      event.onCandle((frame) => { chart.plot(frame.close, "C"); });
+    `);
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('error');
+    expect(lines.some(l => l.level === 'error' && l.line.includes('Unknown symbol "NOPE"'))).toBe(true);
+    expect(core.hasCachedAst()).toBe(false);
+    expect(core.buildEndPayload('run1').declaredSymbols).toEqual([]);
   });
 });

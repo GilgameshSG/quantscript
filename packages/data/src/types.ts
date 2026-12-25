@@ -1,5 +1,7 @@
 // ── QuantScript — Data Types ──────────────────────────────────────────────────
 
+import type { CanonicalAssetClass } from './asset-class.ts';
+
 export interface Candle {
   time: number;   // Unix timestamp in seconds
   open: number;
@@ -43,8 +45,12 @@ export interface Tick {
 
 // ── Asset Class ────────────────────────────────────────────────────────────────
 
-/** Asset class for a data symbol. */
-export type AssetClass = 'CRYPTO' | 'COMMODITIES' | 'STOCKS' | 'INDICES' | 'FOREX';
+/**
+ * Asset class for a data symbol — the canonical lowercase vocabulary shared with
+ * the trading model and the symbol catalog. Normalise incoming values with
+ * `normalizeAssetClass()` (legacy uppercase labels are still accepted there).
+ */
+export type AssetClass = CanonicalAssetClass;
 
 // ── Instrument ─────────────────────────────────────────────────────────────────
 

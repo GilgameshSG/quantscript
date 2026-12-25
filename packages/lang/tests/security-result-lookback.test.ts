@@ -21,7 +21,7 @@ function bars(prefix: number): Candle[] {
   });
 }
 function series(symbol: string, source: string, candles: Candle[]): CandleSeries {
-  return { instrument: { symbol, displayName: symbol, assetClass: 'STOCKS' }, timeframe: '1h', source, candles, fetchTime: Math.floor(Date.now() / 1000) };
+  return { instrument: { symbol, displayName: symbol, assetClass: 'equity' }, timeframe: '1h', source, candles, fetchTime: Math.floor(Date.now() / 1000) };
 }
 async function run(source: string) {
   const { ast, errors } = parse(source);

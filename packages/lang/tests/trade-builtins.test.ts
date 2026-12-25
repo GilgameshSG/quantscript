@@ -929,6 +929,50 @@ describe('Trade Builtins', () => {
       expect(result.kind).toBe('object');
       expect((result as any).fields.get('symbol')).toEqual({ kind: 'string', value: 'EURUSD' });
     });
+
+    it('exposes assetClass, isCfd, sessionStatus and sessions from the view', async () => {
+      mockBroker.symbolInfo = (async () => ({
+        symbol: 'XAUUSD', description: 'XAUUSD',
+        minTick: 0.01, lotSize: 100, minLot: 0.01, maxLot: 100,
+        lotStep: 0.01, contractSize: 100, marginRate: 0.01, currency: 'USD',
+        digits: 2, point: 0.01, spread: 3, bid: 2000, ask: 2000.3, last: 2000.1,
+        assetClass: 'commodity', isCfd: true, sessionStatus: 'closed',
+        sessions: {
+          quotes: {
+            timeZoneOffset: '+03:00', sun: [], mon: [{ start: '01:00', end: '23:59' }],
+            tue: [], wed: [], thu: [], fri: [], sat: [],
+          },
+          tradable: null,
+        },
+      })) as any;
+      const symbolInfo = builtins().find(b => b.name === 'symbolInfo')!;
+      const result: any = await symbolInfo.handler([str('XAUUSD')], {} as any);
+      expect(result.fields.get('assetClass')).toEqual({ kind: 'string', value: 'commodity' });
+      expect(result.fields.get('isCfd')).toEqual({ kind: 'boolean', value: true });
+      expect(result.fields.get('sessionStatus')).toEqual({ kind: 'string', value: 'closed' });
+      const sessions = result.fields.get('sessions');
+      expect(sessions.kind).toBe('object');
+      const quotes = sessions.fields.get('quotes');
+      expect(quotes.fields.get('timeZoneOffset')).toEqual({ kind: 'string', value: '+03:00' });
+      expect(quotes.fields.get('sun')).toEqual({ kind: 'array', values: [] });
+      expect(quotes.fields.get('mon').values[0].fields.get('start')).toEqual({ kind: 'string', value: '01:00' });
+      expect(sessions.fields.get('tradable')).toEqual({ kind: 'null' });
+    });
+
+    it('defaults assetClass, isCfd, sessionStatus and sessions when the view omits them', async () => {
+      mockBroker.symbolInfo = (async () => ({
+        symbol: 'EURUSD', description: 'EURUSD',
+        minTick: 0.00001, lotSize: 100000, minLot: 0.01, maxLot: 100,
+        lotStep: 0.01, contractSize: 100000, marginRate: 0.01, currency: 'USD',
+        digits: 5, point: 0.00001, spread: 3, bid: 1.08, ask: 1.08003, last: 1.08,
+      })) as any;
+      const symbolInfo = builtins().find(b => b.name === 'symbolInfo')!;
+      const result: any = await symbolInfo.handler([str('EURUSD')], {} as any);
+      expect(result.fields.get('assetClass')).toEqual({ kind: 'string', value: 'unknown' });
+      expect(result.fields.get('isCfd')).toEqual({ kind: 'boolean', value: false });
+      expect(result.fields.get('sessionStatus')).toEqual({ kind: 'string', value: 'open' });
+      expect(result.fields.get('sessions')).toEqual({ kind: 'null' });
+    });
   });
 
 

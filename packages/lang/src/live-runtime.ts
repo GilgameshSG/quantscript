@@ -141,6 +141,8 @@ export interface LiveBrokerRuntime {
   setLiveRiskConfig(config: Partial<RiskGuardConfig>): void;
   getRiskGuard(): RiskGuardLike | undefined;
   getBrokerStateSync(): LiveBrokerStateSyncLike | undefined;
+  /** Set the RunLogger reference on live components that journal events. */
+  setRunLogger?(logger: RunLogger | null): void;
   shutdownLive(): Promise<void>;
 
   // ── Tick engine ───────────────────────────────────────────────────────────

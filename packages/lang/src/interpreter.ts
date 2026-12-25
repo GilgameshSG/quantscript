@@ -23,8 +23,9 @@ import type { Candle } from './types.ts';
 import type { ITradeEngine } from './trading/trade-engine.ts';
 import { DEFAULT_STRATEGY_CONFIG, type StrategyConfig } from './trading/types.ts';
 import { sanitizeStrategyId } from './trading/strategy-identity.ts';
-import { confirmedCandleCount, parseTimeframeToSeconds, alignIntrabar } from '@quantscript/data';
-import { extractScriptName, extractRiskConfig, extractModeConfig, extractSimEngineConfigFromBrokerDecl, extractBrokerConfigFromDecl } from './strategy-config.ts';
+import { confirmedCandleCount, parseTimeframeToSeconds, alignIntrabar, resolveSymbol } from '@quantscript/data';
+import { extractScriptName, extractRiskConfig, extractModeConfig, extractSimEngineConfigFromBrokerDecl, extractBrokerConfigFromDecl, extractDataConfig } from './strategy-config.ts';
+import { prepareAndAssertRunSymbols } from './symbol-resolution.ts';
 import type { LiveWire } from './broker/live-wire.ts';
 import type { RiskGuardConfig } from './live/types.ts';
 import type {
@@ -672,6 +673,26 @@ export class QuantScriptInterpreter {
       throw new Error(msg);
     }
 
+    // ── Symbol catalog: install script-defined symbols, then require the
+    //    tradable symbol(s) to be known before an engine is built. ──
+    try {
+      const seriesSymbol = this.frameModel.input.series?.instrument?.symbol;
+      const venueSymbols =
+        this.mode === 'live'
+          ? Object.values(extractDataConfig(ast.candlesDecls ?? []).symbols ?? {})
+          : [];
+      prepareAndAssertRunSymbols(ast, {
+        mode: this.mode,
+        primarySymbol: seriesSymbol,
+        venueSymbols,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logFn(`[ERROR] ${message}`, LogLevel.ERROR);
+      this.runtimeCtx.errorCount++;
+      throw err;
+    }
+
     // For non-backtest modes, candles() is optional — the host environment can
     // supply data externally (e.g., playground toolbar, CLI flags).
     // Warn if missing so script authors know to declare their data source.
@@ -940,6 +961,7 @@ export class QuantScriptInterpreter {
 
     // Also propagate to BrokerStateSync if in live mode
     this.getBrokerStateSync()?.setRunLogger(this.runLogger);
+    this.liveRuntime?.setRunLogger?.(this.runLogger);
   }
 
   /**
@@ -1982,12 +2004,30 @@ export class QuantScriptInterpreter {
           const mBrokerCfg = ast.brokerDecls?.length
             ? extractSimEngineConfigFromBrokerDecl(ast.brokerDecls[0])
             : {};
+          const mSymbol = this.frameModel.input.series?.instrument.symbol ?? null;
+          const mResolved = mSymbol ? resolveSymbol(mSymbol) : null;
           this.runLogger.emit('run.manifest', 'INFO', 'engine', {
             strategyFile: this.sourceFile,
             portFile: null,
             scriptName: this.frameModel.state.scriptMetadata?.name ?? null,
-            symbol: this.frameModel.input.series?.instrument.symbol ?? null,
+            symbol: mSymbol,
             timeframe: this.frameModel.input.series?.timeframe ?? null,
+            // Effective mechanics for the traded symbol (catalog, script or host
+            // definition) so report tools never re-derive them without the same catalog.
+            symbolMechanics: mResolved
+              ? {
+                  symbol: mResolved.symbol,
+                  contractSize: mResolved.mechanics.contractSize,
+                  point: mResolved.mechanics.point,
+                  digits: mResolved.mechanics.digits,
+                  lotStep: mResolved.mechanics.lotStep,
+                  minLot: mResolved.mechanics.minLot,
+                  maxLot: mResolved.mechanics.maxLot,
+                  assetClass: mResolved.identity.assetClass,
+                  isCfd: mResolved.identity.isCfd,
+                  provenance: mResolved.provenance,
+                }
+              : null,
             broker: {
               spread: mBrokerCfg.spread ?? null,
               perLotFee: mBrokerCfg.executionOverrides?.per_lot_fee ?? null,

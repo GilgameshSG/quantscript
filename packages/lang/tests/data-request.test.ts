@@ -463,7 +463,7 @@ async function runCycle(source: string, transport?: DataRequestTransport, barCou
   if (transport) interpreter.setDataRequestTransport(transport);
 
   const series: CandleSeries = {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'CRYPTO' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'crypto' },
     timeframe: '1h', source: 'test', candles: bars,
     fetchTime: Math.floor(Date.now() / 1000),
   };
@@ -515,7 +515,7 @@ describe('interpreter: data.request binding', () => {
     expect(calls).toHaveLength(1);
 
     interpreter.getFrameModel().setCandles({
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'CRYPTO' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'crypto' },
       timeframe: '1h', source: 'test', candles: bars,
       fetchTime: Math.floor(Date.now() / 1000),
     });

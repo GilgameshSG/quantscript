@@ -40,7 +40,7 @@ async function runScript(source: string, overrides?: Record<string, string>) {
   if (overrides) interpreter.getInputRegistry().setStringOverrides(overrides);
 
   const series: CandleSeries = {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     candles: bars,

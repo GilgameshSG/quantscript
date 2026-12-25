@@ -36,7 +36,7 @@ async function runScript(source: string, barCount = 20) {
   });
 
   const series: CandleSeries = {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     candles: bars,

@@ -49,7 +49,7 @@ async function runScript(source: string, barCount = 20) {
   const { interpreter } = createInterpreter();
 
   const series: CandleSeries = {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     candles: bars,
@@ -270,7 +270,7 @@ describe('exportState', () => {
     const bars = generateBars(5);
     const df = new DataFrame(bars);
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: bars,
@@ -362,7 +362,7 @@ describe('globals — top-level let persistence', () => {
     const bars = generateBars(barCount);
     const df = new DataFrame(bars);
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h', source: 'test', candles: bars, fetchTime: Math.floor(Date.now() / 1000),
     };
     interpreter.getFrameModel().setCandles(series);
@@ -610,7 +610,7 @@ describe('importState — script hash mismatch', () => {
     const bars = generateBars(5);
     const df = new DataFrame(bars);
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h', source: 'test', candles: bars, fetchTime: Math.floor(Date.now() / 1000),
     };
     w1.getFrameModel().setCandles(series);
@@ -634,7 +634,7 @@ describe('importState — script hash mismatch', () => {
     const bars = generateBars(5);
     const df = new DataFrame(bars);
     const series: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h', source: 'test', candles: bars, fetchTime: Math.floor(Date.now() / 1000),
     };
     w1.getFrameModel().setCandles(series);
@@ -700,7 +700,7 @@ describe('importState — candle data not replaced', () => {
     const { interpreter: w2 } = createInterpreter();
     const bars2 = generateBars(20);
     const series2: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: bars2,
@@ -741,7 +741,7 @@ describe('Serverless simulation (worker handoff)', () => {
     const bars1 = generateBars(100);
     const df1 = new DataFrame(bars1);
     const series1: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: bars1,
@@ -769,7 +769,7 @@ describe('Serverless simulation (worker handoff)', () => {
     const bars2 = generateBars(101);
     const df2 = new DataFrame(bars2);
     const series2: CandleSeries = {
-      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+      instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
       timeframe: '1h',
       source: 'test',
       candles: bars2,

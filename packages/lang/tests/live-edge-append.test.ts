@@ -15,7 +15,7 @@ function mkBar(overrides: Partial<Candle> = {}): Candle {
 
 function mkSeries(candles: Candle[]): CandleSeries {
   return {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     fetchTime: T0,
@@ -89,7 +89,7 @@ function ftBar(i: number, close = 100): Candle {
 
 function ftSeries(candles: Candle[]): CandleSeries {
   return {
-    instrument: { symbol: 'BTCUSDT', displayName: 'Test', assetClass: 'CRYPTO' },
+    instrument: { symbol: 'BTCUSDT', displayName: 'Test', assetClass: 'crypto' },
     timeframe: '1h',
     source: 'test',
     fetchTime: T0,

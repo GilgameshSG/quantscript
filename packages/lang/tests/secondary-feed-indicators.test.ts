@@ -51,7 +51,7 @@ function makePrimaryBars(): Candle[] {
 
 function makeSeries(symbol: string, timeframe: string, source: string, candles: Candle[]): CandleSeries {
   return {
-    instrument: { symbol, displayName: symbol, assetClass: 'STOCKS' },
+    instrument: { symbol, displayName: symbol, assetClass: 'equity' },
     timeframe,
     source,
     candles,

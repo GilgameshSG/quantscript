@@ -8,6 +8,36 @@ export { LANGUAGE_SPEC_VERSION, COMPILER_VERSION, VERSION_STRING } from './versi
 // Re-exported from @quantscript/data for backward compatibility.
 export type { Candle, Tick, Instrument, CandleSeries, SymbolInfo, AssetClass } from '@quantscript/data';
 
+// ── Canonical Symbol Catalog ────────────────────────────────────────────────
+// One catalog + resolver shared by the sim broker, the live gateways and hosts.
+export {
+  CANONICAL_ASSET_CLASSES,
+  normalizeAssetClass,
+  normalizeSymbolKey,
+  getCatalogSymbol,
+  listCatalogSymbols,
+  listKnownSymbols,
+  registerUserSymbol,
+  registerHostSymbol,
+  resetUserSymbols,
+  resolveSymbol,
+  sessionStatusAt,
+  NO_SESSIONS,
+  CANONICAL_SESSION_DAYS,
+  type CanonicalAssetClass,
+  type CanonicalSessionDay,
+  type CanonicalSessionInterval,
+  type CanonicalSymbolSessions,
+  type CanonicalSymbolSessionPair,
+  type SymbolMechanics,
+  type SymbolIdentity,
+  type SymbolProvenance,
+  type CanonicalSymbol,
+  type SymbolDefinitionInput,
+  type VenueSymbolRecord,
+  type ResolvedSymbol,
+} from '@quantscript/data';
+
 // ── Adapter Interfaces & Registry ───────────────────────────────────────────
 // Re-exported from @quantscript/data for backward compatibility.
 export {
@@ -67,6 +97,7 @@ export {
   QuantScriptRuntimeError,
   QuantScriptFailClosedError,
   QuantScriptUnknownFunctionError,
+  QuantScriptUnknownSymbolError,
   QuantScriptTransientError,
   QuantScriptAbortError,
   BreakSignal,
@@ -317,6 +348,8 @@ export {
   brokerInstrumentToQSSymbolInfo,
   brokerInstrumentToQSSymbolInfoView,
   qsSymbolInfoViewToBrokerInstrument,
+  qsSymbolInfoViewToQSSymbolInfo,
+  qsSymbolInfoToQSSymbolInfoView,
   qsPositionToBrokerPosition,
   qsOrderToBrokerOrder,
   qsAccountViewToBrokerAccountInfo,
@@ -373,12 +406,33 @@ export {
   mergeDataConfigs,
   extractDataLoadCalls,
   extractTicksConfig,
+  extractInstrumentDeclarations,
+  SYMBOL_DEF_KEYS,
+  SYMBOL_SESSION_KEYS,
+  SYMBOL_SESSION_DAY_KEYS,
+  SYMBOL_SESSION_INTERVAL_KEYS,
+  symbolDefKeyError,
+  symbolSessionKeyError,
+  symbolSessionDayKeyError,
+  symbolSessionIntervalKeyError,
   type ScriptDataConfig,
   type PositionType,
   type BrokerConfigExtract,
   type DataLoadConfig,
   type TicksConfig,
+  type InstrumentDeclarationEntry,
 } from './strategy-config.ts';
+
+// ── Symbol Definitions ──────────────────────────────────────────────────────
+export {
+  prepareSymbolDefinitions,
+  prepareSymbolInstruments,
+  assertRunSymbolsKnown,
+  prepareAndAssertRunSymbols,
+  validateSymbolDefinition,
+  unknownSymbolMessage,
+  type RunSymbolCheck,
+} from './symbol-resolution.ts';
 
 // ── Deployment Bindings ─────────────────────────────────────────────────────
 // The versioned broker()/candles() overlay a deployment stores while its script

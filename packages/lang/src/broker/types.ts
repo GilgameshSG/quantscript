@@ -2,6 +2,8 @@
 // Broker-agnostic types for trade execution, account management, and instrument info.
 // Modeled after TradingView's Broker API REST specification.
 
+import type { AssetClass, CanonicalSymbolSessionPair } from '@quantscript/data';
+
 // ── Connection / Lifecycle ──────────────────────────────────────────────────────
 
 /** Connection status for a broker adapter. */
@@ -115,6 +117,12 @@ export interface BrokerInstrumentInfo {
   spread: number;
   /** Trading session info (null = 24/7, e.g. crypto). */
   tradingHours: TradingHours | null;
+  /** Canonical lowercase asset class reported by the venue (catalog is the fallback). */
+  assetClass?: AssetClass;
+  /** True when the venue trades this as a contract for difference. */
+  isCfd?: boolean;
+  /** Quote and tradable session schedules as published by the venue. */
+  sessions?: CanonicalSymbolSessionPair | null;
 }
 
 // ── Orders ───────────────────────────────────────────────────────────────────────

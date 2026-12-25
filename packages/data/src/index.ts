@@ -7,7 +7,16 @@
 // ── Core Types ──────────────────────────────────────────────────────────────────
 export type { Candle, Tick, Instrument, CandleSeries, SymbolInfo, AssetClass } from './types.ts';
 
-// ── Symbol Registry ─────────────────────────────────────────────────────────────
+// ── Asset Class Vocabulary ──────────────────────────────────────────────────────
+export {
+  CANONICAL_ASSET_CLASSES,
+  LEGACY_ASSET_CLASS_MAP,
+  normalizeAssetClass,
+  type CanonicalAssetClass,
+  type LegacyAssetClass,
+} from './asset-class.ts';
+
+// ── Symbol Registry (compatibility shim) ────────────────────────────────────────
 export {
   getSymbolDefaults,
   registerSymbol,
@@ -15,6 +24,46 @@ export {
   getRegisteredSymbols,
   type SymbolDefaults,
 } from './symbol-registry.ts';
+
+// ── Symbol Catalog ──────────────────────────────────────────────────────────────
+export {
+  GENERIC_SYMBOL_MECHANICS,
+  normalizeSymbolKey,
+  getCatalogSymbol,
+  listCatalogSymbols,
+  listKnownSymbols,
+  registerUserSymbol,
+  registerHostSymbol,
+  resetUserSymbols,
+  resolveSymbol,
+  type SymbolMechanics,
+  type SymbolIdentity,
+  type SymbolProvenance,
+  type CanonicalSymbol,
+  type SymbolDefinitionInput,
+  type VenueSymbolRecord,
+  type ResolvedSymbol,
+} from './symbol-catalog.ts';
+
+// ── Trading Sessions ────────────────────────────────────────────────────────────
+export {
+  CANONICAL_SESSION_DAYS,
+  NO_SESSIONS,
+  MIN_REST_MS,
+  REST_HORIZON_DAYS,
+  REST_WAKE_BUFFER_MS,
+  MAX_REST_WAKE_JITTER_MS,
+  parseTradingHoursOffset,
+  formatUtcOffsetHHMM,
+  computeNextRestWindow,
+  computeRestWakeTime,
+  sessionStatusAt,
+  type CanonicalSessionDay,
+  type CanonicalSessionInterval,
+  type CanonicalSymbolSessions,
+  type CanonicalSymbolSessionPair,
+  type RestWindow,
+} from './sessions.ts';
 
 // ── Logger ──────────────────────────────────────────────────────────────────────
 export {

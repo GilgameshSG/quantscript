@@ -81,7 +81,7 @@ describe('FrameModel', () => {
 
   describe('candle mutation events', () => {
     const mockInstrument: Instrument = {
-      symbol: 'EURUSD', displayName: 'EUR/USD', assetClass: 'forex' as any,
+      symbol: 'EURUSD', displayName: 'EUR/USD', assetClass: 'forex',
     };
 
     function makeSeries(candles: Candle[]): CandleSeries {

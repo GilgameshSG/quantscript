@@ -22,6 +22,8 @@
 //   - Date only: 2024-01-15 (treated as midnight UTC)
 
 import type { Candle, CandleSeries, Instrument, AssetClass } from '../types.ts';
+import { normalizeAssetClass } from '../asset-class.ts';
+import { getCatalogSymbol } from '../symbol-catalog.ts';
 import type {
   CandleAdapter,
   CandleFetchOptions,
@@ -194,11 +196,15 @@ export function parseCommentMetadata(text: string): CsvCandleMetadata {
       case 'display_name':
         result.displayName = value;
         break;
-      case 'asset_class':
-        if (isValidAssetClass(value)) {
-          result.assetClass = value;
+      case 'asset_class': {
+        // Accepts both the canonical lowercase labels and the legacy uppercase
+        // ones; stores the normalised canonical value.
+        const normalized = normalizeAssetClass(value);
+        if (normalized !== 'unknown' || value.trim().toLowerCase() === 'unknown') {
+          result.assetClass = normalized;
         }
         break;
+      }
       case 'currency':
         result.currency = value;
         break;
@@ -261,7 +267,11 @@ export function resolveMetadata(
 } {
   const symbol = explicit?.symbol ?? comments.symbol ?? filename.symbol ?? 'UNKNOWN';
   const displayName = explicit?.displayName ?? comments.displayName ?? filename.displayName ?? symbol;
-  const assetClass = explicit?.assetClass ?? comments.assetClass ?? filename.assetClass ?? 'CRYPTO';
+  const declaredAssetClass = explicit?.assetClass ?? comments.assetClass ?? filename.assetClass;
+  const assetClass: AssetClass =
+    declaredAssetClass !== undefined
+      ? normalizeAssetClass(declaredAssetClass)
+      : (getCatalogSymbol(symbol)?.assetClass ?? 'unknown');
   const currency = explicit?.currency ?? comments.currency ?? filename.currency ?? 'USD';
   const exchange = explicit?.exchange ?? comments.exchange ?? filename.exchange;
   const timeframe = explicit?.timeframe ?? comments.timeframe ?? filename.timeframe ?? '1d';
@@ -481,7 +491,7 @@ export function parseCsvText(
  * // With explicit metadata:
  * const series = await fetchCandlesFromCsv({
  *   textContent: csvString,
- *   metadata: { symbol: 'AAPL', timeframe: '1d', assetClass: 'STOCKS' },
+ *   metadata: { symbol: 'AAPL', timeframe: '1d', assetClass: 'equity' },
  * });
  * ```
  */
@@ -969,10 +979,6 @@ export class CsvCandlesAdapter implements FileAdapter, CandleAdapter {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-function isValidAssetClass(value: string): value is AssetClass {
-  return ['CRYPTO', 'COMMODITIES', 'STOCKS', 'INDICES', 'FOREX'].includes(value.toUpperCase());
-}
 
 function parseField(
   fields: string[],

@@ -35,7 +35,7 @@ async function runScript(source: string) {
   const df = new DataFrame(bars);
   const interpreter = new QuantScriptInterpreter({ log: () => {}, isAborted: () => false });
   interpreter.getFrameModel().setCandles({
-    instrument: { symbol: 'BTCUSDT', displayName: 'BTCUSDT', assetClass: 'CRYPTO' },
+    instrument: { symbol: 'BTCUSDT', displayName: 'BTCUSDT', assetClass: 'crypto' },
     timeframe: '1h',
     source: 'test',
     candles: bars,
@@ -152,7 +152,7 @@ describe('negative lookback indices (issue #115)', () => {
         return { time: T0 + i * 3600, open: c, high: c, low: c, close: c, volume: 1 };
       });
     const series = (symbol: string, source: string, candles: Candle[]): CandleSeries => ({
-      instrument: { symbol, displayName: symbol, assetClass: 'STOCKS' },
+      instrument: { symbol, displayName: symbol, assetClass: 'equity' },
       timeframe: '1h',
       source,
       candles,

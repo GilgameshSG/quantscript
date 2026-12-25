@@ -14,6 +14,11 @@ import type { CanonicalBroker } from '@quantscript/sim-broker';
 import type { RunLogger } from '@quantscript/journal';
 import type { AuditSinkFn } from '@quantscript/journal';
 import type { Candle } from '../types.ts';
+import {
+  CANONICAL_SESSION_DAYS,
+  type CanonicalSymbolSessionPair,
+  type CanonicalSymbolSessions,
+} from '@quantscript/data';
 import { LogLevel, type LogTag } from '../logger.ts';
 import type { RiskGuardLike } from '../live-runtime.ts';
 import type { IRiskManagement } from '../trading/trade-engine.ts';
@@ -182,6 +187,29 @@ export function qsAccountViewToQSValue(view: QSAccountView): QSValue {
   return { kind: 'object', fields };
 }
 
+function qsSessionScheduleToQSValue(schedule: CanonicalSymbolSessions | null): QSValue {
+  if (!schedule) return qsNull();
+  const fields = new Map<string, QSValue>();
+  fields.set('timeZoneOffset', qsString(schedule.timeZoneOffset));
+  for (const day of CANONICAL_SESSION_DAYS) {
+    const values: QSValue[] = (schedule[day] ?? []).map((interval) => {
+      const iv = new Map<string, QSValue>();
+      iv.set('start', qsString(interval.start));
+      iv.set('end', qsString(interval.end));
+      return { kind: 'object', fields: iv };
+    });
+    fields.set(day, { kind: 'array', values });
+  }
+  return { kind: 'object', fields };
+}
+
+function qsSymbolSessionsToQSValue(pair: CanonicalSymbolSessionPair): QSValue {
+  const fields = new Map<string, QSValue>();
+  fields.set('quotes', qsSessionScheduleToQSValue(pair.quotes));
+  fields.set('tradable', qsSessionScheduleToQSValue(pair.tradable));
+  return { kind: 'object', fields };
+}
+
 function qsSymbolInfoViewToQSValue(view: QSSymbolInfoView): QSValue {
   const fields = new Map<string, QSValue>();
   fields.set('symbol', qsString(view.symbol));
@@ -200,6 +228,10 @@ function qsSymbolInfoViewToQSValue(view: QSSymbolInfoView): QSValue {
   fields.set('bid', qsNumber(view.bid));
   fields.set('ask', qsNumber(view.ask));
   fields.set('last', qsNumber(view.last));
+  fields.set('assetClass', qsString(view.assetClass ?? 'unknown'));
+  fields.set('isCfd', qsBool(view.isCfd ?? false));
+  fields.set('sessionStatus', qsString(view.sessionStatus ?? 'open'));
+  fields.set('sessions', view.sessions ? qsSymbolSessionsToQSValue(view.sessions) : qsNull());
   return { kind: 'object', fields };
 }
 

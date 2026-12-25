@@ -64,6 +64,19 @@ export interface BrokerAxesPayload {
   stopOutLevel: number;
 }
 
+/** One symbol declared in candles({ instruments }), as resolved for the run. */
+export interface DeclaredSymbolPayload {
+  symbol: string;
+  contractSize: number;
+  point: number;
+  digits: number;
+  lotStep: number;
+  minLot: number;
+  maxLot: number;
+  assetClass: string;
+  isCfd: boolean;
+}
+
 /** Flat execution-end payload read from the real FrameModel at run completion. */
 export interface ExecutionEndPayload {
   reason: RunReason;
@@ -80,6 +93,8 @@ export interface ExecutionEndPayload {
   journalEventCount: number;
   /** Effective strategy axes from the engine that ran (absent for indicator runs). */
   brokerAxes?: BrokerAxesPayload;
+  /** Symbols the script declared in candles({ instruments }); empty when none. */
+  declaredSymbols?: DeclaredSymbolPayload[];
 }
 
 export type LabsWorkerEvent =

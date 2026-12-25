@@ -52,6 +52,12 @@ export interface ScriptDataConfig {
   tickProvider?: string;
   /** Polling interval in seconds for OHLCV live-edge fallback. Default: 60. */
   poll?: number;
+  /**
+   * Script-defined symbols from the first candles() declaration, keyed by the
+   * symbol as written. Raw (unvalidated) shape — symbol-resolution.ts checks
+   * and registers them before the run starts.
+   */
+  instruments?: Record<string, unknown>;
   mode?: string;
   positionType?: PositionType;
 }
@@ -130,10 +136,49 @@ export function dataConfigFromFields(fields: Record<string, unknown>): ScriptDat
       case 'poll':
         if (typeof val === 'number') config.poll = val;
         break;
+      case 'instruments': {
+        // User-defined symbol properties. Kept raw here: symbol-resolution.ts
+        // validates and registers them before any engine is built.
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          config.instruments = val as Record<string, unknown>;
+        }
+        break;
+      }
     }
   }
 
   return config;
+}
+
+/** One entry of a candles({ instruments: { SYM: {...} } }) declaration. */
+export interface InstrumentDeclarationEntry {
+  /** Symbol as written in the declaration. */
+  symbol: string;
+  /** Raw definition object (snake_case keys). */
+  definition: Record<string, unknown>;
+}
+
+/**
+ * Every entry of every candles({ instruments: {...} }) declaration, in source
+ * order. Unlike candles()' own fields — which use the first declaration —
+ * symbol definitions accumulate across declarations, so a later candles() can
+ * add a symbol without repeating the first one's.
+ */
+export function extractInstrumentDeclarations(
+  candlesDecls: CandlesDeclaration[],
+): InstrumentDeclarationEntry[] {
+  const entries: InstrumentDeclarationEntry[] = [];
+  for (const decl of candlesDecls) {
+    const fields = normalizeDeclArgs(decl.args);
+    const instruments = fields.instruments;
+    if (!instruments || typeof instruments !== 'object' || Array.isArray(instruments)) continue;
+    for (const [symbol, definition] of Object.entries(instruments)) {
+      if (definition && typeof definition === 'object' && !Array.isArray(definition)) {
+        entries.push({ symbol, definition: definition as Record<string, unknown> });
+      }
+    }
+  }
+  return entries;
 }
 
 // ── Ticks Configuration ──────────────────────────────────────────────────────
@@ -241,8 +286,25 @@ export function applyDeclAliases(decl: Record<string, unknown>): Record<string, 
 /** Candles() top-level keys read by dataConfigFromFields, after aliasing. */
 export const CANDLES_DECL_KEYS = [
   'symbol', 'symbols', 'resolution', 'bars', 'from', 'to', 'from_timestamp', 'to_timestamp',
-  'adapter', 'file', 'fill_file', 'stream', 'poll',
+  'adapter', 'file', 'fill_file', 'stream', 'poll', 'instruments',
 ] as const;
+
+/** Keys accepted inside one candles({ instruments: { SYM: { ... } } }) definition. */
+export const SYMBOL_DEF_KEYS = [
+  'asset_class', 'is_cfd', 'description', 'point', 'digits', 'contract_size', 'tick_value',
+  'lot_step', 'min_lot', 'max_lot', 'default_spread',
+  'currency_base', 'currency_quote', 'currency_profit', 'currency_margin',
+  'aliases', 'sessions',
+] as const;
+
+/** Keys accepted inside a definition's sessions object. */
+export const SYMBOL_SESSION_KEYS = ['timezone_offset', 'quotes', 'tradable'] as const;
+
+/** Day keys of a quotes / tradable schedule. */
+export const SYMBOL_SESSION_DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+
+/** Keys accepted inside one { start, end } session interval. */
+export const SYMBOL_SESSION_INTERVAL_KEYS = ['start', 'end'] as const;
 
 /** Broker() top-level keys read by brokerConfigFromFields, after aliasing. */
 export const BROKER_DECL_KEYS = [
@@ -280,9 +342,17 @@ function editDistance(a: string, b: string): number {
 }
 
 function closestBrokerConfigKey(key: string): string | undefined {
+  return closestKey(key, BROKER_CONFIG_KEYS);
+}
+
+/**
+ * Closest candidate within a spelling-suggestion threshold, or undefined.
+ * Shared by broker-config and symbol-definition key validation.
+ */
+export function closestKey(key: string, candidates: readonly string[]): string | undefined {
   let best: string | undefined;
   let bestDistance = Infinity;
-  for (const candidate of BROKER_CONFIG_KEYS) {
+  for (const candidate of candidates) {
     const distance = editDistance(key, candidate);
     if (distance < bestDistance) {
       best = candidate;
@@ -290,6 +360,35 @@ function closestBrokerConfigKey(key: string): string | undefined {
     }
   }
   return best && bestDistance <= Math.max(1, Math.floor(key.length / 3)) ? best : undefined;
+}
+
+function unknownKeyError(kind: string, key: string, candidates: readonly string[]): string | null {
+  if ((candidates as readonly string[]).includes(key)) return null;
+  const suggestion = closestKey(key, candidates);
+  const hint = suggestion
+    ? `did you mean "${suggestion}"?`
+    : `known keys: ${candidates.join(', ')}`;
+  return `Unknown ${kind} key "${key}" \u2014 ${hint}`;
+}
+
+/** Message for a symbol definition key that is not accepted, or null. */
+export function symbolDefKeyError(key: string): string | null {
+  return unknownKeyError('symbol definition', key, SYMBOL_DEF_KEYS);
+}
+
+/** Message for a sessions key that is not accepted, or null. */
+export function symbolSessionKeyError(key: string): string | null {
+  return unknownKeyError('sessions', key, SYMBOL_SESSION_KEYS);
+}
+
+/** Message for a sessions day key that is not accepted, or null. */
+export function symbolSessionDayKeyError(key: string): string | null {
+  return unknownKeyError('session day', key, SYMBOL_SESSION_DAY_KEYS);
+}
+
+/** Message for a session interval key that is not accepted, or null. */
+export function symbolSessionIntervalKeyError(key: string): string | null {
+  return unknownKeyError('session interval', key, SYMBOL_SESSION_INTERVAL_KEYS);
 }
 
 /**

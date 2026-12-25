@@ -250,7 +250,7 @@ const P0 = 1700000000;
 
 function makeSeries(candles: Candle[], timeframe: string): CandleSeries {
   return {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe,
     source: 'test',
     candles,

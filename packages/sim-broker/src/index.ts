@@ -178,6 +178,34 @@ export {
   type SymbolDefaults,
 } from '@quantscript/data';
 
+// ── Canonical Symbol Catalog ─────────────────────────────────────────────────────
+export {
+  CANONICAL_ASSET_CLASSES,
+  normalizeAssetClass,
+  normalizeSymbolKey,
+  getCatalogSymbol,
+  listCatalogSymbols,
+  listKnownSymbols,
+  registerUserSymbol,
+  registerHostSymbol,
+  resetUserSymbols,
+  resolveSymbol,
+  sessionStatusAt,
+  NO_SESSIONS,
+  type CanonicalAssetClass,
+  type SymbolMechanics,
+  type SymbolIdentity,
+  type SymbolProvenance,
+  type CanonicalSymbol,
+  type SymbolDefinitionInput,
+  type VenueSymbolRecord,
+  type ResolvedSymbol,
+  type CanonicalSessionDay,
+  type CanonicalSessionInterval,
+  type CanonicalSymbolSessions,
+  type CanonicalSymbolSessionPair,
+} from '@quantscript/data';
+
 // ── Metrics ──────────────────────────────────────────────────────────────────────
 export { computeMetrics } from './metrics.ts';
 

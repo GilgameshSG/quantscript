@@ -1,7 +1,16 @@
 import { describe, it, expect } from 'vitest';
-import { qsOrderRequestToBrokerRequest, brokerTradeToQSFill, mapBrokerStatusToQS } from '../src/trading/canonical-mappers.ts';
-import type { QSOrderRequest } from '../src/trading/canonical-types.ts';
-import type { BrokerTrade } from '../src/broker/types.ts';
+import {
+  qsOrderRequestToBrokerRequest,
+  brokerTradeToQSFill,
+  mapBrokerStatusToQS,
+  brokerInstrumentToQSSymbolInfo,
+  brokerInstrumentToQSSymbolInfoView,
+  qsSymbolInfoViewToBrokerInstrument,
+  qsSymbolInfoViewToQSSymbolInfo,
+  qsSymbolInfoToQSSymbolInfoView,
+} from '../src/trading/canonical-mappers.ts';
+import type { QSOrderRequest, QSSymbolInfoView } from '../src/trading/canonical-types.ts';
+import type { BrokerInstrumentInfo, BrokerTrade } from '../src/broker/types.ts';
 
 describe('qsOrderRequestToBrokerRequest — SL/TP forwarding', () => {
   it('forwards stopLoss and takeProfit when present', () => {
@@ -180,5 +189,175 @@ describe('mapBrokerStatusToQS — idempotent across the canonical boundary', () 
     expect(mapBrokerStatusToQS('working')).toBe('acknowledged');
     expect(mapBrokerStatusToQS('rejected')).toBe('rejected_by_broker');
     expect(mapBrokerStatusToQS('nonsense')).toBe('failed_unknown');
+  });
+});
+
+// ── Instrument identity: catalog first, venue overlay, regex last ────────────────
+
+function instrument(overrides: Partial<BrokerInstrumentInfo> = {}): BrokerInstrumentInfo {
+  return {
+    symbol: 'EURUSD',
+    description: 'Euro vs US Dollar',
+    minTick: 0.00001,
+    lotSize: 100000,
+    minLot: 0.01,
+    maxLot: 100,
+    lotStep: 0.01,
+    contractSize: 100000,
+    marginRate: 0.0033,
+    currency: 'USD',
+    digits: 5,
+    point: 0.00001,
+    spread: 2,
+    tradingHours: null,
+    ...overrides,
+  };
+}
+
+const XAU_VIEW: QSSymbolInfoView = {
+  symbol: 'XAUUSD',
+  description: 'Gold vs US Dollar',
+  minTick: 0.01,
+  lotSize: 100,
+  minLot: 0.01,
+  maxLot: 100,
+  lotStep: 0.01,
+  contractSize: 100,
+  marginRate: 0.01,
+  currency: 'USD',
+  digits: 2,
+  point: 0.01,
+  spread: 30,
+  bid: 2000,
+  ask: 2000.3,
+  last: 2000.1,
+  assetClass: 'commodity',
+  isCfd: true,
+  sessionStatus: 'closed',
+};
+
+describe('brokerInstrumentToQSSymbolInfo — catalog-first identity', () => {
+  it('takes asset class and currencies from the catalog for a known symbol', () => {
+    const info = brokerInstrumentToQSSymbolInfo(instrument());
+    expect(info.assetClass).toBe('forex');
+    expect(info.baseCurrency).toBe('EUR');
+    expect(info.quoteCurrency).toBe('USD');
+  });
+
+  it('prefers the venue asset class over the naming heuristic', () => {
+    const info = brokerInstrumentToQSSymbolInfo(instrument({ symbol: 'FOO', assetClass: 'forex' }));
+    expect(info.assetClass).toBe('forex');
+    expect(info.baseCurrency).toBeNull();
+    expect(info.quoteCurrency).toBe('USD');
+  });
+
+  it('falls back to the naming rule only after catalog and venue are silent', () => {
+    expect(brokerInstrumentToQSSymbolInfo(instrument({ symbol: 'XAG' })).assetClass).toBe('commodity');
+    expect(brokerInstrumentToQSSymbolInfo(instrument({ symbol: 'SPX500' })).assetClass).toBe('index');
+    expect(brokerInstrumentToQSSymbolInfo(instrument({ symbol: 'NOPE' })).assetClass).toBe('unknown');
+  });
+});
+
+describe('brokerInstrumentToQSSymbolInfoView — identity and sessions', () => {
+  it('reports catalog identity and overlays venue sessions on the catalog schedule', () => {
+    const venueQuotes = {
+      timeZoneOffset: '-05:00',
+      sun: [] as { start: string; end: string }[],
+      mon: [{ start: '02:00', end: '22:00' }],
+      tue: [], wed: [], thu: [], fri: [], sat: [],
+    };
+    const view = brokerInstrumentToQSSymbolInfoView(instrument({
+      symbol: 'XAUUSD', contractSize: 100, point: 0.01, digits: 2,
+      sessions: { quotes: venueQuotes, tradable: null },
+    }));
+    expect(view.assetClass).toBe('commodity');
+    expect(view.isCfd).toBe(true);
+    expect(view.sessions?.quotes?.timeZoneOffset).toBe('-05:00');
+    expect(view.sessions?.quotes?.mon).toEqual([{ start: '02:00', end: '22:00' }]);
+    expect(view.sessions?.tradable).toBeNull();
+  });
+
+  it('keeps the catalog schedule when the venue publishes none', () => {
+    const view = brokerInstrumentToQSSymbolInfoView(instrument({
+      symbol: 'XAUUSD', contractSize: 100, point: 0.01, digits: 2,
+      sessions: { quotes: null, tradable: null },
+    }));
+    expect(view.sessions?.quotes?.mon).toEqual([{ start: '01:00', end: '23:59' }]);
+  });
+
+  it('reports an unrecognised symbol as unknown with no sessions', () => {
+    const view = brokerInstrumentToQSSymbolInfoView(instrument({ symbol: 'NOPE' }));
+    expect(view.assetClass).toBe('unknown');
+    expect(view.isCfd).toBe(false);
+    expect(view.sessions).toEqual({ quotes: null, tradable: null });
+  });
+});
+
+describe('qsSymbolInfoViewToBrokerInstrument — identity/sessions round-trip', () => {
+  it('preserves assetClass, isCfd and sessions and keeps tradingHours null', () => {
+    const sessions: NonNullable<QSSymbolInfoView['sessions']> = {
+      quotes: {
+        timeZoneOffset: '+03:00',
+        sun: [{ start: '00:00', end: '23:59' }],
+        mon: [], tue: [], wed: [], thu: [], fri: [], sat: [],
+      },
+      tradable: null,
+    };
+    const view: QSSymbolInfoView = {
+      symbol: 'BTCUSD', description: 'Bitcoin', minTick: 0.01, lotSize: 1, minLot: 0.01,
+      maxLot: 10000, lotStep: 0.01, contractSize: 1, marginRate: 0.01, currency: 'USD',
+      digits: 2, point: 0.01, spread: 2500, bid: 1, ask: 2, last: 1.5,
+      assetClass: 'crypto', isCfd: true, sessions,
+    };
+    const info = qsSymbolInfoViewToBrokerInstrument(view);
+    expect(info.assetClass).toBe('crypto');
+    expect(info.isCfd).toBe(true);
+    expect(info.sessions).toEqual(sessions);
+    expect(info.tradingHours).toBeNull();
+
+    const back = brokerInstrumentToQSSymbolInfoView(info);
+    expect(back.assetClass).toBe('crypto');
+    expect(back.isCfd).toBe(true);
+    expect(back.sessions).toEqual(sessions);
+  });
+});
+
+describe('QSSymbolInfo ↔ QSSymbolInfoView converters', () => {
+  it('view → info converts lot-space bounds to base units', () => {
+    const info = qsSymbolInfoViewToQSSymbolInfo(XAU_VIEW);
+    expect(info.symbol).toBe('XAUUSD');
+    expect(info.assetClass).toBe('commodity');
+    expect(info.tickSize).toBe(0.01);
+    expect(info.stepSize).toBeCloseTo(0.01 * 100, 8);
+    expect(info.minQty).toBeCloseTo(0.01 * 100, 8);
+    expect(info.maxQty).toBeCloseTo(100 * 100, 8);
+    expect(info.contractSize).toBe(100);
+    expect(info.sessionStatus).toBe('closed');
+    expect(info.fractionalQty).toBe(true);
+    expect(info.quoteCurrency).toBe('USD');
+    expect(info.rawBrokerPayload).toBe(XAU_VIEW);
+  });
+
+  it('info → view converts bounds back to lots and derives digits from the tick size', () => {
+    const back = qsSymbolInfoToQSSymbolInfoView(qsSymbolInfoViewToQSSymbolInfo(XAU_VIEW));
+    expect(back.symbol).toBe('XAUUSD');
+    expect(back.minTick).toBe(0.01);
+    expect(back.minLot).toBeCloseTo(0.01, 8);
+    expect(back.maxLot).toBeCloseTo(100, 8);
+    expect(back.lotStep).toBeCloseTo(0.01, 8);
+    expect(back.contractSize).toBe(100);
+    expect(back.digits).toBe(2);
+    expect(back.point).toBe(0.01);
+    expect(back.currency).toBe('USD');
+    expect(back.assetClass).toBe('commodity');
+    expect(back.sessionStatus).toBe('closed');
+  });
+
+  it('derives digits for fractional tick sizes', () => {
+    const view: QSSymbolInfoView = { ...XAU_VIEW, symbol: 'EURUSD', minTick: 0.00001, point: 0.00001, digits: 5, contractSize: 100000, minLot: 0.01, maxLot: 100, lotStep: 0.01 };
+    const back = qsSymbolInfoToQSSymbolInfoView(qsSymbolInfoViewToQSSymbolInfo({ ...view, assetClass: 'forex' }));
+    expect(back.digits).toBe(5);
+    expect(back.minLot).toBeCloseTo(0.01, 8);
+    expect(back.maxLot).toBeCloseTo(100, 8);
   });
 });

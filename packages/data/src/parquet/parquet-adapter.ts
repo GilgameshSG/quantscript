@@ -32,6 +32,8 @@ import {
 import type { AsyncBuffer, ColumnData } from 'hyparquet';
 
 import type { Candle, CandleSeries, Instrument, AssetClass } from '../types.ts';
+import { normalizeAssetClass } from '../asset-class.ts';
+import { getCatalogSymbol } from '../symbol-catalog.ts';
 import type {
   CandleAdapter,
   CandleFetchOptions,
@@ -267,11 +269,15 @@ export function parseParquetKeyValueMetadata(
       case 'display_name':
         result.displayName = kv.value;
         break;
-      case 'asset_class':
-        if (isValidAssetClass(kv.value)) {
-          result.assetClass = kv.value;
+      case 'asset_class': {
+        // Accepts both the canonical lowercase labels and the legacy uppercase
+        // ones; stores the normalised canonical value.
+        const normalized = normalizeAssetClass(kv.value);
+        if (normalized !== 'unknown' || kv.value.trim().toLowerCase() === 'unknown') {
+          result.assetClass = normalized;
         }
         break;
+      }
       case 'currency':
         result.currency = kv.value;
         break;
@@ -335,8 +341,12 @@ export function resolveParquetMetadata(
   const symbol = explicit?.symbol ?? footerMeta.symbol ?? filename.symbol ?? 'UNKNOWN';
   const displayName =
     explicit?.displayName ?? footerMeta.displayName ?? filename.displayName ?? symbol;
-  const assetClass =
-    explicit?.assetClass ?? footerMeta.assetClass ?? filename.assetClass ?? 'CRYPTO';
+  const declaredAssetClass =
+    explicit?.assetClass ?? footerMeta.assetClass ?? filename.assetClass;
+  const assetClass: AssetClass =
+    declaredAssetClass !== undefined
+      ? normalizeAssetClass(declaredAssetClass)
+      : (getCatalogSymbol(symbol)?.assetClass ?? 'unknown');
   const currency = explicit?.currency ?? footerMeta.currency ?? filename.currency ?? 'USD';
   const exchange = explicit?.exchange ?? footerMeta.exchange ?? filename.exchange;
   const timeframe =
@@ -520,7 +530,7 @@ async function readParquetCandles(
  * // With explicit metadata:
  * const series = await fetchCandlesFromParquet({
  *   filePath: './data/data.parquet',
- *   metadata: { symbol: 'AAPL', timeframe: '1d', assetClass: 'STOCKS' },
+ *   metadata: { symbol: 'AAPL', timeframe: '1d', assetClass: 'equity' },
  * });
  * ```
  */
@@ -1068,12 +1078,6 @@ export class ParquetCandlesAdapter implements FileAdapter, CandleAdapter {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
-
-function isValidAssetClass(value: string): value is AssetClass {
-  return ['CRYPTO', 'COMMODITIES', 'STOCKS', 'INDICES', 'FOREX'].includes(
-    value.toUpperCase(),
-  );
-}
 
 /**
  * Convert a raw Parquet value to a number.

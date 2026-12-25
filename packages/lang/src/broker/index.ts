@@ -49,6 +49,10 @@ export {
   brokerPositionToQSPosition,
   brokerAccountToQSAccount,
   brokerInstrumentToQSSymbolInfo,
+  brokerInstrumentToQSSymbolInfoView,
+  qsSymbolInfoViewToBrokerInstrument,
+  qsSymbolInfoViewToQSSymbolInfo,
+  qsSymbolInfoToQSSymbolInfoView,
 } from '../trading/canonical-mappers.ts';
 
 // Live wire abstraction (transport between LiveBrokerAdapter and the broker)

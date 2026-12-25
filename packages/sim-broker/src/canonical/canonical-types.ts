@@ -7,6 +7,8 @@
 // language interpreter share ONE canonical definition. @quantscript/lang
 // re-exports it (see packages/lang/src/trading/canonical-types.ts).
 
+import type { CanonicalSymbolSessionPair } from '@quantscript/data';
+
 // ── Order Lifecycle States ───────────────────────────────────────────────────────
 
 /**
@@ -276,7 +278,7 @@ export interface QSTradingHours {
 export interface QSSymbolInfo {
   symbol: string;
   brokerSymbol: string;
-  assetClass: 'forex' | 'crypto' | 'equity' | 'futures' | 'options' | 'commodity' | 'index' | 'bond';
+  assetClass: 'forex' | 'crypto' | 'equity' | 'futures' | 'options' | 'commodity' | 'index' | 'bond' | 'unknown';
   baseCurrency: string | null;
   quoteCurrency: string | null;
   tickSize: number;
@@ -321,6 +323,14 @@ export interface QSSymbolInfoView {
   bid: number;
   ask: number;
   last: number;
+  /** Canonical lowercase asset class from the symbol catalog. */
+  assetClass?: QSSymbolInfo['assetClass'];
+  /** True for contracts-for-difference / margin instruments. */
+  isCfd?: boolean;
+  /** Session schedule from the symbol catalog (quotes / tradable, venue local time). */
+  sessions?: CanonicalSymbolSessionPair | null;
+  /** Session state at the current bar, from the tradable (else quotes) schedule. */
+  sessionStatus?: 'open' | 'closed';
 }
 
 // ── Trade Result ─────────────────────────────────────────────────────────────────

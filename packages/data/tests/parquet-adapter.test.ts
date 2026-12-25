@@ -143,7 +143,7 @@ describe('detectColumnsFromSchema', () => {
 });
 
 describe('parseParquetKeyValueMetadata', () => {
-  it('extracts known metadata keys', () => {
+  it('extracts known metadata keys and normalises a legacy uppercase asset_class', () => {
     const meta = parseParquetKeyValueMetadata([
       { key: 'symbol', value: 'BTCUSD' },
       { key: 'timeframe', value: '1h' },
@@ -152,8 +152,13 @@ describe('parseParquetKeyValueMetadata', () => {
     ]);
     expect(meta.symbol).toBe('BTCUSD');
     expect(meta.timeframe).toBe('1h');
-    expect(meta.assetClass).toBe('CRYPTO');
+    expect(meta.assetClass).toBe('crypto');
     expect(meta.currency).toBe('USD');
+  });
+
+  it('accepts a canonical lowercase asset_class value too', () => {
+    const meta = parseParquetKeyValueMetadata([{ key: 'asset_class', value: 'commodity' }]);
+    expect(meta.assetClass).toBe('commodity');
   });
 
   it('returns empty metadata for undefined input', () => {
@@ -206,7 +211,14 @@ describe('resolveParquetMetadata', () => {
     expect(result.symbol).toBe('EXPLICIT');
     expect(result.timeframe).toBe('1h'); // footer wins over filename
     expect(result.source).toBe('parquet');
-    expect(result.assetClass).toBe('CRYPTO');
+    expect(result.assetClass).toBe('unknown'); // not in the catalog, not declared
+  });
+
+  it('defaults assetClass from the catalog for a known symbol and to unknown otherwise', () => {
+    expect(resolveParquetMetadata({ symbol: 'XAUUSD', timeframe: '15m' }, {}, {}).assetClass)
+      .toBe('commodity');
+    expect(resolveParquetMetadata({ symbol: 'XNOUSD', timeframe: '15m' }, {}, {}).assetClass)
+      .toBe('unknown');
   });
 
   it('throws when no timeframe can be resolved (no silent default)', () => {
@@ -272,7 +284,7 @@ describe('fetchCandlesFromParquet (single file)', () => {
     const series = await fetchCandlesFromParquet({ arrayBuffer: buf });
     expect(series.instrument.symbol).toBe('XAUUSD');
     expect(series.timeframe).toBe('15m');
-    expect(series.instrument.assetClass).toBe('COMMODITIES');
+    expect(series.instrument.assetClass).toBe('commodity'); // legacy 'COMMODITIES' normalised
   });
 
   it('applies from/to range filtering', async () => {

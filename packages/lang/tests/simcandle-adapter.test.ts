@@ -295,7 +295,7 @@ describe('fetchCandles returns CandleSeries', () => {
   it('returns proper CandleSeries with instrument metadata', () => {
     const series = fetchCandles({ symbol: 'BTC/USD', seed: 42, outputsize: 100 });
     expect(series.instrument.symbol).toBe('BTC/USD');
-    expect(series.instrument.assetClass).toBe('CRYPTO');
+    expect(series.instrument.assetClass).toBe('crypto');
     expect(series.source).toBe('simcandle');
     expect(series.timeframe).toBe('1day');
     expect(series.candles).toHaveLength(100);
@@ -370,7 +370,7 @@ describe('available symbols and intervals', () => {
     expect(symbols.length).toBeGreaterThanOrEqual(25);
     const btcUsd = symbols.find(s => s.symbol === 'BTC/USD');
     expect(btcUsd).toBeDefined();
-    expect(btcUsd?.assetClass).toBe('CRYPTO');
+    expect(btcUsd?.assetClass).toBe('crypto');
     // Verify new ETF/index symbols are present
     expect(symbols.find(s => s.symbol === 'SPY')).toBeDefined();
     expect(symbols.find(s => s.symbol === 'VIX')).toBeDefined();
@@ -384,7 +384,7 @@ describe('available symbols and intervals', () => {
     expect(symbols.find(s => s.symbol === 'ARKK')).toBeDefined();
     // Verify VIX asset class
     const vix = symbols.find(s => s.symbol === 'VIX');
-    expect(vix?.assetClass).toBe('INDICES');
+    expect(vix?.assetClass).toBe('index');
   });
 
   it('getAvailableIntervals returns TwelveData-compatible intervals', () => {

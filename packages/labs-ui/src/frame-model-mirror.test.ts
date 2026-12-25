@@ -17,7 +17,7 @@ function makeSeries(count: number, baseTime = 1700000000): CandleSeries {
     candles.push({ time: baseTime + i * 3600, open: 100, high: 101, low: 99, close: 100.5, volume: 1 });
   }
   return {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     candles,

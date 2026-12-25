@@ -1473,7 +1473,7 @@ function generateMjs(parsed, runsDir) {
   // confirmedCandleCount is the same function the interpreter uses to place the
   // live edge (interpreter.ts advanceFrameState), so the ported candle.is* flags
   // agree with the .qs by construction rather than by a second implementation.
-  const dataFunctions = ['fetchCandlesFromParquet', 'fetchCandlesFromCsv', 'confirmedCandleCount'];
+  const dataFunctions = ['fetchCandlesFromParquet', 'fetchCandlesFromCsv', 'confirmedCandleCount', 'resolveSymbol'];
   for (const feed of feeds) {
     if (!dataFunctions.includes(feed.loader)) dataFunctions.push(feed.loader);
   }
@@ -1488,6 +1488,7 @@ function generateMjs(parsed, runsDir) {
     'applyDeclAliases', 'dataConfigFromFields', 'simEngineConfigFromFields',
     'CANDLES_DECL_KEYS', 'BROKER_DECL_KEYS', 'BROKER_CONFIG_KEYS',
     'parseTimeframeToSeconds',
+    'prepareSymbolInstruments', 'assertRunSymbolsKnown',
   ];
   if (feeds.length > 0) {
     // Feed alignment comes from the same functions the interpreter calls — a
@@ -1595,6 +1596,11 @@ function generateMjs(parsed, runsDir) {
   parts.push(`// ── Main ────────────────────────────────────────────────────────────────────`);
   parts.push(`async function main() {`);
   parts.push(`  const startTime = performance.now();`);
+  // Canonical symbol boundary — the same validation the CLI/interpreter runs:
+  // install candles({ instruments }) definitions, then refuse an unknown
+  // tradable symbol before any data load or broker call.
+  parts.push(`  prepareSymbolInstruments(__candlesCfg.instruments);`);
+  parts.push(`  assertRunSymbolsKnown({ mode: 'backtest', primarySymbol: SYMBOL });`);
   parts.push(``);
 
   // 9. Data loading — one block, configured by candles() + broker fill_timeframe
@@ -2301,12 +2307,28 @@ const JSONL_TEMPLATE = `  // ── JSONL Output ──────────�
     swapLong: __engineCfg.swapLong,
     swapShort: __engineCfg.swapShort,
   };
+  // Effective mechanics for the traded symbol (catalog, script or host
+  // definition) so report tools never re-derive them without the same catalog.
+  const __manifestResolved = resolveSymbol(SYMBOL);
+  const __symbolMechanics = {
+    symbol: __manifestResolved.symbol,
+    contractSize: __manifestResolved.mechanics.contractSize,
+    point: __manifestResolved.mechanics.point,
+    digits: __manifestResolved.mechanics.digits,
+    lotStep: __manifestResolved.mechanics.lotStep,
+    minLot: __manifestResolved.mechanics.minLot,
+    maxLot: __manifestResolved.mechanics.maxLot,
+    assetClass: __manifestResolved.identity.assetClass,
+    isCfd: __manifestResolved.identity.isCfd,
+    provenance: __manifestResolved.provenance,
+  };
   logger.emit('run.manifest', 'INFO', 'engine', {
     strategyFile: SOURCE_STRATEGY,
     portFile: PORT_FILE,
     scriptName: STRATEGY_NAME,
     symbol: SYMBOL,
     timeframe: TIMEFRAME,
+    symbolMechanics: __symbolMechanics,
     adapter: ADAPTER,
     dataDir: DATA_DIR,
     window: { from: FROM_MONTH, to: TO_MONTH },

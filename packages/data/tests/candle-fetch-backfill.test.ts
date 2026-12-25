@@ -51,7 +51,7 @@ function makeStub(opts: StubOpts): CandleAdapter {
         .sort((a, b) => a.time - b.time);
       if (bars.length === 0 && opts.emptyError) throw new Error(opts.emptyError);
       return {
-        instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'CRYPTO' },
+        instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'crypto' },
         timeframe: o.timeframe,
         source: 'stub',
         candles: bars,

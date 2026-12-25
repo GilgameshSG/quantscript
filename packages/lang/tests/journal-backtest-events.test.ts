@@ -41,7 +41,7 @@ async function runWithJournal(source: string, journalLevel = 'DEBUG', barCount =
   });
 
   const series: CandleSeries = {
-    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'STOCKS' },
+    instrument: { symbol: 'TEST', displayName: 'Test', assetClass: 'equity' },
     timeframe: '1h',
     source: 'test',
     candles: bars,

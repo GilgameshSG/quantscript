@@ -65,6 +65,19 @@ export class QuantScriptUnknownFunctionError extends QuantScriptRuntimeError {
   }
 }
 
+/**
+ * A tradable symbol that is neither in the canonical symbol catalog nor declared
+ * by the script (candles({ instruments: ... })). Fail-closed: the run stops
+ * rather than trade generic contract mechanics for an instrument nobody
+ * defined. Raised at the run boundary, logged once there.
+ */
+export class QuantScriptUnknownSymbolError extends QuantScriptFailClosedError {
+  constructor(message: string, frameIndex?: number) {
+    super(message, frameIndex);
+    this.name = 'QuantScriptUnknownSymbolError';
+  }
+}
+
 export class QuantScriptTransientError extends QuantScriptRuntimeError {
   constructor(message: string, frameIndex?: number) {
     super(message, frameIndex);
