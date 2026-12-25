@@ -490,7 +490,9 @@ export class SimBroker implements CanonicalBroker {
    * Directional validation of attached SL/TP at placement time.
    * Market orders are checked against the current quote; pending orders
    * (limit/stop) against their trigger/limit price, which is the assumed
-   * fill price. Returns an error message, or null when valid.
+   * fill price; stop-limit orders against the whole range between stop and
+   * limit, so the bracket holds wherever the fill lands (#165). Returns an
+   * error message, or null when valid.
    */
   private validateBracketPlacement(side: 'buy' | 'sell', type: string, req: QSOrderRequest): string | null {
     let refLow: number;
@@ -500,25 +502,32 @@ export class SimBroker implements CanonicalBroker {
       if (q.last <= 0) return null; // no quote yet — nothing to validate against
       refLow = q.bid;
       refHigh = q.ask;
+    } else if (type === 'stop_limit') {
+      const stop = req.stopPrice;
+      const limit = req.price;
+      if (stop == null || stop <= 0 || limit == null || limit <= 0) return null; // canonical validation reports these separately
+      refLow = Math.min(stop, limit);
+      refHigh = Math.max(stop, limit);
     } else {
       const ref = type === 'stop' ? req.stopPrice : req.price;
       if (ref == null || ref <= 0) return null; // canonical validation reports this separately
       refLow = ref;
       refHigh = ref;
     }
+    const priceLabel = type === 'stop_limit' ? 'stop-limit price' : 'order price';
     if (side === 'buy') {
       if (req.takeProfit != null && req.takeProfit <= refHigh) {
-        return `takeProfit ${req.takeProfit} must be above the ${type === 'market' ? 'current ask' : 'order price'} ${refHigh} for a buy order`;
+        return `takeProfit ${req.takeProfit} must be above the ${type === 'market' ? 'current ask' : priceLabel} ${refHigh} for a buy order`;
       }
       if (req.stopLoss != null && req.stopLoss >= refLow) {
-        return `stopLoss ${req.stopLoss} must be below the ${type === 'market' ? 'current bid' : 'order price'} ${refLow} for a buy order`;
+        return `stopLoss ${req.stopLoss} must be below the ${type === 'market' ? 'current bid' : priceLabel} ${refLow} for a buy order`;
       }
     } else {
       if (req.takeProfit != null && req.takeProfit >= refLow) {
-        return `takeProfit ${req.takeProfit} must be below the ${type === 'market' ? 'current bid' : 'order price'} ${refLow} for a sell order`;
+        return `takeProfit ${req.takeProfit} must be below the ${type === 'market' ? 'current bid' : priceLabel} ${refLow} for a sell order`;
       }
       if (req.stopLoss != null && req.stopLoss <= refHigh) {
-        return `stopLoss ${req.stopLoss} must be above the ${type === 'market' ? 'current ask' : 'order price'} ${refHigh} for a sell order`;
+        return `stopLoss ${req.stopLoss} must be above the ${type === 'market' ? 'current ask' : priceLabel} ${refHigh} for a sell order`;
       }
     }
     return null;
@@ -541,7 +550,11 @@ export class SimBroker implements CanonicalBroker {
     return { success: true, orderId: existing.id, status: 'cancelled' };
   }
 
-  /** Cancel-and-replace: cancel the old order, place a new one with updated params. */
+  /**
+   * Cancel-and-replace: cancel the old order, place a new one with updated
+   * params, and carry over the original submission bar and stop-limit trigger
+   * latch (#164).
+   */
   private modifyOrderSync(params: SimModifyOrderParams): QSTradeResult {
     const existing = this.findPendingOrder(params.orderId);
     if (!existing) {
@@ -604,6 +617,7 @@ export class SimBroker implements CanonicalBroker {
       existing.comment, existing.symbol,
       stopLoss, takeProfit,
     );
+    this.engine.restoreOrderState(id, existing);
 
     return { success: true, orderId: id, status: 'pending' };
   }

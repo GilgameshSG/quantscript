@@ -336,6 +336,22 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.logDebug(`[TE] strategy.cancel("${id}"): ${cancelled} order(s) cancelled`);
   }
 
+  /**
+   * Restore lifecycle state onto the replacement order after a cancel-and-
+   * replace modify: keeps the submission bar (createdAt / order age) and, for
+   * an already-triggered stop-limit, the trigger latch so the resting limit
+   * still fills and stays a maker (#164).
+   */
+  restoreOrderState(orderId: string, previous: Pick<Order, 'barIndex' | 'triggered' | 'triggeredTime'>): void {
+    const order = this.pendingOrders.find(o => o.id === orderId && o.status === 'pending');
+    if (!order) return;
+    order.barIndex = previous.barIndex;
+    if (previous.triggered) {
+      order.triggered = true;
+      order.triggeredTime = previous.triggeredTime;
+    }
+  }
+
   cancelAll(): void {
     if (this.isForwardtestModeOldBar()) return;
     const count = this.pendingOrders.length + this.pendingExits.length;
