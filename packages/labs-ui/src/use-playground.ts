@@ -9,10 +9,11 @@
  *   mode()    — overridden. forwardtest and live are downgraded to backtest;
  *               indicator (or no mode() at all) stays indicator.
  *   candles() — symbol / resolution honored (first declaration wins, as in the
- *               CLI). The chart follows them; the toolbar's Bars selector and
- *               panning set the window. bars / from / to / adapter are ignored
- *               with a console note. A declaration the loaded candles do not
- *               match is a loud error, never a silent fallback.
+ *               CLI). The chart follows them; the toolbar's window control
+ *               (date range / bar presets) and panning set the window. bars /
+ *               from / to / adapter are ignored with a console note. A
+ *               declaration the loaded candles do not match is a loud error,
+ *               never a silent fallback.
  *   broker()  — seeds the Sim Broker form on first load; the form's settings
  *               take precedence and apply to every execution. Labs always
  *               runs on the simulated broker, never live.
@@ -28,8 +29,14 @@
 import { useRef, useState, useCallback, useEffect } from 'react';
 import type { LabsReportModel, StrategyConfig } from '@quantscript/sim-broker';
 import { ChartPanel } from './chart-panel';
+import { parseTimeframeToSeconds } from '@quantscript/lang';
 import type { JournalOutput, InputDefinition, Candle, CandleSeries } from '@quantscript/lang';
 import type { LabsDataSource } from './data-source';
+import {
+  applyWindowToSeries, buildCandleQuery, planRangeLoad, windowWarning,
+  utcSecToDateString, COVERAGE_GAP_SECS,
+} from './chart-window';
+import type { WindowSelection } from './chart-window';
 import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
 import { FrameModelMirror } from './frame-model-mirror';
 import { extractDeclaredCandles } from './declared-candles';
@@ -38,6 +45,10 @@ import type { InputOverrides, LabsWorkerEvent, BrokerAxesPayload } from './execu
 // InputOverrides now lives in the wire protocol; re-exported so the public
 // surface (index.ts) and existing consumers keep importing it from here.
 export type { InputOverrides } from './execution-protocol';
+
+// Bar-count choices live with the window policy (chart-window.ts); re-exported
+// so the public surface is unchanged.
+export { VIEW_BARS_OPTIONS } from './chart-window';
 
 // ── Log Level Rankings ────────────────────────────────────────────────
 
@@ -64,10 +75,6 @@ export const DEFAULT_CHART_TIMEFRAMES = ['5m', '15m', '30m', '1h', '4h', '1d'] a
 /** Bars to draw when the script's candles() declares no data window. */
 export const DEFAULT_VIEW_BARS = 500;
 
-/** Bar-count choices offered by the toolbar's Bars selector. 5000 is the
- *  adapters' single-page cap; 10000 is the backfill pager's default budget. */
-export const VIEW_BARS_OPTIONS = [250, 500, 1000, 2500, 5000, 10000] as const;
-
 export interface ChartSelection {
   symbol: string;
   timeframe: string;
@@ -81,7 +88,11 @@ export interface LabsConfig {
   symbols?: readonly string[];
   timeframes?: readonly string[];
   defaultSelection?: Partial<ChartSelection>;
+  /** Bars-mode default window when `window` is absent (the Window dropdown's
+   *  bar preset). */
   viewBars?: number;
+  /** The toolbar's window selection (bar presets, "Entire file", date range). */
+  window?: WindowSelection;
   /** Current editor source. Only used to re-run a loaded script after the
    *  candles change, so new data never sits under an idle script. */
   code?: string;
@@ -94,8 +105,9 @@ export interface UsePlaygroundReturn {
   chartContainerRef: React.RefObject<HTMLDivElement | null>;
   consoleLinesRef: React.MutableRefObject<ConsoleEntry[]>;
   /** Execute over the chart's candles. `opts` seeds the candle reload run1
-   *  performs when the chart is empty or holds a different instrument. */
-  run1: (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number }) => Promise<void>;
+   *  performs when the chart is empty or holds a different instrument.
+   *  `window` wins over the legacy `bars` opt. */
+  run1: (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number; window?: WindowSelection }) => Promise<void>;
   clearConsole: () => void;
   /** Drop the last run's status, console, report, inputs and chart outputs and
    *  restart the worker — used when the script is replaced by an empty file. */
@@ -125,20 +137,25 @@ export interface UsePlaygroundReturn {
   fileSeriesMeta: { symbol: string; timeframe: string } | null;
   /** Load a user-picked file (or several, merged by the source) into the chart. */
   loadFileToChart: (file: File | File[]) => Promise<void>;
+  /** Re-slice the loaded file series to a new window (no-op before a file load). */
+  reapplyFileWindow: (window: WindowSelection) => void;
   /** True while the chart's candle reload is in flight. */
   chartLoading: boolean;
   /** Number of candle bars currently loaded into the chart. */
   chartBarCount: number;
+  /** First/last candle time (Unix s) of the loaded window; null before a load. */
+  loadedWindow: { from: number; to: number } | null;
   /** Change the chart symbol and reload the chart. */
   setChartSymbol: (symbol: string) => Promise<void>;
   /** Change the chart timeframe and reload the chart. */
   setChartTimeframe: (timeframe: string) => Promise<void>;
   /** Change the candle datasource and reload the chart. */
   setChartDatasource: (datasource: string) => Promise<void>;
-  /** Refetch candles for the current selection, optionally overriding it and the bar count.
-   *  `suppressAutoRun` skips the re-run of a loaded script after the load — used
-   *  by the mount sequence and by reloads a code edit triggers. */
-  reloadChart: (opts?: { selection?: Partial<ChartSelection>; bars?: number; suppressAutoRun?: boolean }) => Promise<void>;
+  /** Refetch candles for the current selection, optionally overriding it and the window.
+   *  `window` wins over the legacy `bars` opt. `suppressAutoRun` skips the
+   *  re-run of a loaded script after the load — used by the mount sequence and
+   *  by reloads a code edit triggers. */
+  reloadChart: (opts?: { selection?: Partial<ChartSelection>; bars?: number; window?: WindowSelection; suppressAutoRun?: boolean }) => Promise<void>;
   /** Prime input overrides into the registry without executing (session restore). */
   primeInputOverrides: (overrides: InputOverrides) => void;
   /** True while a worker execution is in flight (Run1 / inputs / history re-run). */
@@ -179,6 +196,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // Bars currently loaded into the chart, mirrored from the FrameModel so the
   // header label reflects every series replacement (selector change, reload, reset).
   const [chartBarCount, setChartBarCount] = useState(0);
+  // First/last candle time of the loaded window (Unix s) — drives the toolbar's
+  // From/To date display for bar / "Entire file" windows.
+  const [loadedWindow, setLoadedWindow] = useState<{ from: number; to: number } | null>(null);
   // Metadata of the last loaded file series. File sources have no meaningful
   // toolbar selection until a file is picked, so the header reads this instead
   // of chartSelection (which would show stale query values).
@@ -204,6 +224,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // Authoritative candle series + overrides. The worker is re-seeded from these
   // on (re)spawn, so they — not the worker — are the source of truth.
   const candlesRef = useRef<CandleSeries | null>(null);
+  // Full parsed file series (before any window slice), so a window change can
+  // re-slice without re-picking the file. Query sources leave this null.
+  const fileFullSeriesRef = useRef<CandleSeries | null>(null);
   const overridesRef = useRef<InputOverrides>({});
   // Sim Broker form override; re-seeded into the worker on (re)spawn.
   const brokerConfigRef = useRef<Partial<StrategyConfig> | null>(null);
@@ -324,6 +347,16 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     return client;
   }, [appendLog, handleWorkerEvent]);
 
+  // Replace the chart's series everywhere it lives (ref, mirror, worker) and
+  // republish the loaded window. Callers pass their mirror/sequence guards first.
+  const publishSeries = useCallback((series: CandleSeries) => {
+    candlesRef.current = series;
+    mirrorRef.current?.setCandles(series);
+    ensureWorker().post({ type: 'setCandles', series });
+    const cs = series.candles;
+    setLoadedWindow(cs.length > 0 ? { from: cs[0].time, to: cs[cs.length - 1].time } : null);
+  }, [ensureWorker]);
+
   // Create the mirror, attach the chart, and spin up the execution worker.
   useEffect(() => {
     // A fresh mount has no load in flight; a stale flag from a torn-down mount's
@@ -372,11 +405,12 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // ── Chart Instrument Reload ───────────────────────────────────────────────
   //
   // Loads candles for the header's selection through the injected data source
-  // and replaces the chart's series. The window is the toolbar's bar count
-  // ending now; candles() symbol / timeframe is synced into the selection by
-  // the workbench. Auto-execute is off for labs, so this repaints candles
-  // without executing.
-  const reloadChart = useCallback(async (opts?: { selection?: Partial<ChartSelection>; bars?: number; suppressAutoRun?: boolean }) => {
+  // and replaces the chart's series. The window is the toolbar's window control
+  // (date range / bar presets): bar windows load the last N bars ending now,
+  // range windows load [from, to] up front (pre-clamped to the bar cap).
+  // candles() symbol / timeframe is synced into the selection by the workbench.
+  // Auto-execute is off for labs, so this repaints candles without executing.
+  const reloadChart = useCallback(async (opts?: { selection?: Partial<ChartSelection>; bars?: number; window?: WindowSelection; suppressAutoRun?: boolean }) => {
     const seq = ++loadSeqRef.current;
     const load = async () => {
       const mirror = mirrorRef.current;
@@ -400,7 +434,19 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
       const { symbol, timeframe, datasource } = chartSelectionRef.current;
       const { dataSources, viewBars } = configRef.current;
-      const bars = opts?.bars ?? viewBars ?? DEFAULT_VIEW_BARS;
+      const requested: WindowSelection =
+        opts?.window ??
+        (opts?.bars != null
+          ? { kind: 'bars', bars: opts.bars }
+          : configRef.current.window ?? { kind: 'bars', bars: viewBars ?? DEFAULT_VIEW_BARS });
+      // 'all' (Entire file) is file-only; on a query source fall back to the
+      // default bar window instead of failing the load.
+      const sel: WindowSelection = requested.kind === 'all'
+        ? { kind: 'bars', bars: viewBars ?? DEFAULT_VIEW_BARS }
+        : requested;
+      if (requested.kind === 'all') {
+        appendLog('⚠ Chart: "Entire file" is only meaningful for file sources — using the default window.', 'warn');
+      }
 
       const source = dataSources.find(d => d.id === datasource);
       if (!source) {
@@ -415,17 +461,34 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         return;
       }
 
-      appendLog(`→ Chart: loading ${symbol} (${timeframe}) from ${source.label} — last ${bars} bars.`, 'info');
+      // Range windows validate and parse before any fetch: a bad window never
+      // reaches the data source. The workbench validates too; this is the backstop.
+      let tfSecs = 0;
+      if (sel.kind === 'range') {
+        if (!(sel.from < sel.to)) {
+          appendLog('✗ Window: "from" must be before "to" — chart left unchanged.', 'error');
+          restoreSelection();
+          return;
+        }
+        try {
+          tfSecs = parseTimeframeToSeconds(timeframe);
+        } catch {
+          appendLog(`✗ Window: cannot read timeframe "${timeframe}" — chart left unchanged.`, 'error');
+          restoreSelection();
+          return;
+        }
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      const plan = sel.kind === 'range' ? planRangeLoad(sel.from, sel.to, tfSecs) : null;
+
+      appendLog(sel.kind === 'range'
+        ? `→ Chart: loading ${symbol} (${timeframe}) from ${source.label} — ${utcSecToDateString(sel.from)} → ${utcSecToDateString(sel.to)}.`
+        : `→ Chart: loading ${symbol} (${timeframe}) from ${source.label} — last ${sel.kind === 'bars' ? sel.bars : ''} bars.`, 'info');
 
       chartLoadingRef.current = true;
       setChartLoading(true);
       try {
-        const result = await source.load({
-          symbol,
-          timeframe,
-          bars,
-          to: Math.floor(Date.now() / 1000),
-        });
+        const raw = await source.load(buildCandleQuery(sel, symbol, timeframe, nowSec, tfSecs));
 
         // The mirror this load was started for may have been torn down while the
         // fetch was in flight (Strict Mode remount, unmount), and a newer load
@@ -433,17 +496,27 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         // is no longer wanted, so they must not reach the chart or the worker.
         if (mirrorRef.current !== mirror || seq !== loadSeqRef.current) return;
 
-        if (result.candles.length === 0) {
+        const applied = applyWindowToSeries(raw, sel.kind === 'range' ? sel : { kind: 'all' });
+        if (applied.series.candles.length === 0) {
           appendLog(`✗ Chart: ${source.label} returned no candles for ${symbol} (${timeframe}) — chart left unchanged.`, 'error');
           restoreSelection();
           return;
         }
 
-        candlesRef.current = result;
-        mirror.setCandles(result);
-        ensureWorker().post({ type: 'setCandles', series: result });
+        if (sel.kind === 'range' && plan) {
+          const actual = { from: applied.actualFrom, to: applied.actualTo };
+          if (plan.clamped || applied.trimmed) {
+            appendLog(windowWarning('cap', sel, actual), 'warn');
+          } else if (Math.max(applied.actualFrom - sel.from, sel.to - applied.actualTo) > COVERAGE_GAP_SECS) {
+            appendLog(windowWarning('coverage', sel, actual), 'warn');
+          }
+        }
+
+        publishSeries(applied.series);
         historyExhaustedKeyRef.current = null;
-        appendLog(`✓ Chart: ${result.candles.length} bars of ${symbol} (${timeframe}) from ${source.label}.`, 'info');
+        appendLog(sel.kind === 'range'
+          ? `✓ Chart: ${applied.series.candles.length} bars of ${symbol} (${timeframe}) — ${utcSecToDateString(applied.actualFrom)} → ${utcSecToDateString(applied.actualTo)}.`
+          : `✓ Chart: ${applied.series.candles.length} bars of ${symbol} (${timeframe}) from ${source.label}.`, 'info');
         if (!opts?.suppressAutoRun) autoRunRef.current();
       } catch (err) {
         appendLog(`✗ Chart reload failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -460,12 +533,32 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     const pending = load();
     loadPromiseRef.current = pending;
     await pending;
-  }, [appendLog, ensureWorker]);
+  }, [appendLog, ensureWorker, publishSeries]);
+
+  // Cut a full parsed file series to the window, warning loudly on truncation
+  // or thin coverage. Null when the slice is empty — the caller leaves the
+  // chart alone. Non-range windows never slice.
+  const sliceFileSeries = useCallback((full: CandleSeries, sel: WindowSelection): CandleSeries | null => {
+    if (sel.kind !== 'range') return full;
+    const applied = applyWindowToSeries(full, sel);
+    if (applied.series.candles.length === 0) {
+      appendLog(`✗ Window: no candles inside ${utcSecToDateString(sel.from)} → ${utcSecToDateString(sel.to)} — chart left unchanged.`, 'error');
+      return null;
+    }
+    if (applied.trimmed) {
+      appendLog(windowWarning('cap', sel, { from: applied.actualFrom, to: applied.actualTo }), 'warn');
+    } else if (Math.max(applied.actualFrom - sel.from, sel.to - applied.actualTo) > COVERAGE_GAP_SECS) {
+      appendLog(windowWarning('coverage', sel, { from: applied.actualFrom, to: applied.actualTo }), 'warn');
+    }
+    return applied.series;
+  }, [appendLog]);
 
   // Load a user-picked file through the active 'file' source. The series' own
   // metadata becomes the toolbar selection so the header never lies about what
   // is charted; Run1 then executes on exactly these bars. Several files at once
   // go through the source's loadFiles, which parses and merges them host-side.
+  // The full parsed series is kept (fileFullSeriesRef) so a window change can
+  // re-slice it without re-picking the file.
   const loadFileToChart = useCallback(async (fileOrFiles: File | File[]) => {
     const seq = ++loadSeqRef.current;
     const load = async () => {
@@ -507,19 +600,21 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
           return;
         }
 
-        candlesRef.current = result;
-        mirror.setCandles(result);
-        ensureWorker().post({ type: 'setCandles', series: result });
+        fileFullSeriesRef.current = result;
+        const published = sliceFileSeries(result, configRef.current.window ?? { kind: 'all' });
+        if (!published) return;
+
+        publishSeries(published);
         historyExhaustedKeyRef.current = null;
         const next: ChartSelection = {
-          symbol: result.instrument.symbol,
-          timeframe: result.timeframe,
+          symbol: published.instrument.symbol,
+          timeframe: published.timeframe,
           datasource: source.id,
         };
         chartSelectionRef.current = next;
         setChartSelection(next);
         setFileSeriesMeta({ symbol: next.symbol, timeframe: next.timeframe });
-        appendLog(`✓ Chart: ${result.candles.length} bars of ${next.symbol} (${next.timeframe}) from ${label}.`, 'info');
+        appendLog(`✓ Chart: ${published.candles.length} bars of ${next.symbol} (${next.timeframe}) from ${label}.`, 'info');
         autoRunRef.current();
       } catch (err) {
         appendLog(`✗ File load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -533,7 +628,20 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     const pending = load();
     loadPromiseRef.current = pending;
     await pending;
-  }, [appendLog, ensureWorker]);
+  }, [appendLog, ensureWorker, publishSeries, sliceFileSeries]);
+
+  // Re-slice the already-parsed file series to a new window (the window control
+  // on a file source). Publishes the slice and re-runs the loaded script, like
+  // a query reload. No-op before any file load.
+  const reapplyFileWindow = useCallback((sel: WindowSelection) => {
+    const full = fileFullSeriesRef.current;
+    if (!full || !mirrorRef.current) return;
+    const published = sliceFileSeries(full, sel);
+    if (!published) return;
+    publishSeries(published);
+    historyExhaustedKeyRef.current = null;
+    autoRunRef.current();
+  }, [sliceFileSeries, publishSeries]);
 
   // Apply one selector change, then repaint the chart with the new selection.
   const applyChartSelection = useCallback(async (patch: Partial<ChartSelection>) => {
@@ -565,7 +673,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // and loads candles first when they are empty or differ from the script's
   // candles() declaration (query sources only — file mismatches refuse in the
   // worker).
-  const run1 = useCallback(async (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number }) => {
+  const run1 = useCallback(async (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number; window?: WindowSelection }) => {
     if (runningRef.current) return;
     runningRef.current = true;
     runPostedRef.current = false;
@@ -609,7 +717,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         : '→ Chart candles differ from candles() — reloading the declared symbol / timeframe.', 'info');
       selfLoadRef.current = true;
       try {
-        await reloadChart({ selection: declaredSelection ?? opts?.selection, bars: opts?.bars });
+        await reloadChart({ selection: declaredSelection ?? opts?.selection, bars: opts?.bars, window: opts?.window });
       } finally {
         selfLoadRef.current = false;
       }
@@ -680,6 +788,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // injected source, prepend it into the mirror + worker series, and let the
   // worker re-execute the cached AST (reason 'history' — no report spam/popup).
   const loadHistoryPage = useCallback(async (beforeTs: number, count: number): Promise<Candle[] | null> => {
+    // A date-range window loads its whole range up front; there is nothing to
+    // page past `from` — panning stops like exhausted history.
+    if (configRef.current.window?.kind === 'range') return null;
     const mirror = mirrorRef.current;
     if (!mirror || chartLoadingRef.current || runningRef.current) return null;
 
@@ -712,7 +823,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
       const series = candlesRef.current;
       if (!series) return null;
-      candlesRef.current = { ...series, candles: [...older, ...series.candles] };
+      const merged = [...older, ...series.candles];
+      candlesRef.current = { ...series, candles: merged };
+      setLoadedWindow({ from: merged[0].time, to: merged[merged.length - 1].time });
       mirror.prependCandles(older);
       // A worker spawned here is already seeded with the merged series by init,
       // so prepending as well would count the older bars twice (#144).
@@ -829,8 +942,10 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     chartSelection,
     fileSeriesMeta,
     loadFileToChart,
+    reapplyFileWindow,
     chartLoading,
     chartBarCount,
+    loadedWindow,
     setChartSymbol,
     setChartTimeframe,
     setChartDatasource,

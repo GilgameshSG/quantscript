@@ -360,7 +360,7 @@ export class LabsExecutionCore {
       return { ok: false, status: 'error' };
     }
     if (dataCfg.symbol != null || dataCfg.timeframe != null) {
-      this.appendLog('↷ candles() symbol / timeframe honored — the chart follows the script; the Bars selector and panning set the window.', 'info');
+      this.appendLog('↷ candles() symbol / timeframe honored — the chart follows the script; the window control (date range / bar presets) and panning set the window.', 'info');
     }
 
     // ── Symbol catalog: install script-defined symbols, then refuse an unknown
@@ -393,7 +393,7 @@ export class LabsExecutionCore {
       return { ok: false, status: 'error' };
     }
     if (dataCfg.bars != null || dataCfg.from != null || dataCfg.to != null) {
-      this.appendLog('↷ candles() window (bars / from / to) ignored — the toolbar’s Bars selector and panning set the range.', 'info');
+      this.appendLog('↷ candles() window (bars / from / to) ignored — the toolbar’s window control (date range / bar presets) and panning set the range.', 'info');
     }
     if (dataCfg.provider != null) {
       this.appendLog(`↷ candles() adapter "${dataCfg.provider}" ignored — labs uses the chart's data source.`, 'info');

@@ -108,6 +108,144 @@
   color: var(--qs-text-primary);
 }
 
+/* ── Date-range picker (chart window control) ───────────────────────── */
+
+.qs-labs .qs-drp {
+  display: inline-flex;
+}
+
+.qs-labs .qs-drp-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.qs-labs .qs-drp-caret {
+  font-size: 9px;
+  color: var(--qs-text-secondary);
+}
+
+.qs-labs .qs-drp-popover {
+  position: fixed;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--qs-bg-secondary);
+  border: 1px solid var(--qs-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  cursor: default;
+}
+
+.qs-labs .qs-drp-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.qs-labs .qs-drp-months {
+  display: flex;
+  gap: 14px;
+}
+
+.qs-labs .qs-drp-month {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.qs-labs .qs-drp-month-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--qs-text-primary);
+  padding: 2px 4px;
+}
+
+.qs-labs .qs-drp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 26px);
+  gap: 2px;
+}
+
+.qs-labs .qs-drp-weekday {
+  font-size: 9px;
+  color: var(--qs-text-muted);
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.qs-labs .qs-drp-day {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  font-size: 10px;
+  font-family: var(--qs-font-mono);
+  color: var(--qs-text-primary);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.qs-labs .qs-drp-day:hover {
+  background: var(--qs-bg-tertiary);
+}
+
+.qs-labs .qs-drp-day-dim {
+  color: var(--qs-text-muted);
+}
+
+.qs-labs .qs-drp-day-today {
+  box-shadow: inset 0 0 0 1px var(--qs-border);
+}
+
+.qs-labs .qs-drp-day-range {
+  background: rgba(88, 166, 255, 0.18);
+  border-radius: 0;
+}
+
+.qs-labs .qs-drp-day-start,
+.qs-labs .qs-drp-day-end {
+  background: var(--qs-accent);
+  color: #0d1117;
+  font-weight: 700;
+}
+
+.qs-labs .qs-drp-day-start {
+  border-radius: 4px 0 0 4px;
+}
+
+.qs-labs .qs-drp-day-end {
+  border-radius: 0 4px 4px 0;
+}
+
+.qs-labs .qs-drp-day-start.qs-drp-day-end {
+  border-radius: 4px;
+}
+
+.qs-labs .qs-drp-nav {
+  padding: 2px 7px;
+  font-size: 12px;
+  color: var(--qs-text-primary);
+  background: transparent;
+  border: 1px solid var(--qs-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.qs-labs .qs-drp-nav:hover {
+  border-color: var(--qs-text-muted);
+}
+
+.qs-labs .qs-drp-footer {
+  min-height: 14px;
+  font-size: 10px;
+  color: var(--qs-text-secondary);
+}
+
 /* File sources: read-only instrument labels + the picker button. */
 .qs-labs .qs-chart-file-value {
   cursor: default;

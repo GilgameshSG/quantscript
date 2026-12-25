@@ -7,13 +7,27 @@ import {
   DEFAULT_CHART_SYMBOLS,
   DEFAULT_CHART_TIMEFRAMES,
   DEFAULT_VIEW_BARS,
-  VIEW_BARS_OPTIONS,
   type LabsConfig,
   type ConsoleEntry,
   type ChartSelection,
   type InputOverrides,
 } from './use-playground';
+import {
+  queryWindowPresets,
+  fileWindowPresets,
+  presetToRange,
+  restoreWindow,
+  windowSig,
+  utcSecToDateString,
+  dateStringToUtcStart,
+  dateStringToUtcEnd,
+  VIEW_BARS_OPTIONS,
+  type WindowSelection,
+  type WindowPresetId,
+  type TimePresetId,
+} from './chart-window';
 import { loadLabsSession, saveLabsSession } from './session';
+import { DateRangePicker } from './date-range-picker';
 import { useHorizontalSplitter, useVerticalSplitter } from './use-splitter';
 import { EditorPanel } from './editor-panel';
 import { EditorToolbar } from './editor-toolbar';
@@ -50,9 +64,9 @@ export interface LabsWorkbenchProps {
   symbols?: readonly string[];
   timeframes?: readonly string[];
   defaultSelection?: LabsConfig['defaultSelection'];
-  /** Initial bar count for the chart window (toolbar Bars selector default). */
+  /** Bars-mode default window (the Window dropdown's default bar preset). */
   viewBars?: number;
-  /** Opt-in localStorage persistence of code/title/selection/bars/inputs under
+  /** Opt-in localStorage persistence of code/title/selection/window/inputs under
    *  `qs-labs-session:<key>`. Hosts pass distinct keys so surfaces never share. */
   persistKey?: string;
   /** Controlled editor source (the host owns it, e.g. to load ?scriptId=). */
@@ -110,7 +124,8 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     return options;
   }, [viewBars]);
 
-  const [bars, setBars] = useState<number>(viewBars ?? DEFAULT_VIEW_BARS);
+  const [windowSel, setWindowSel] = useState<WindowSelection>({ kind: 'bars', bars: viewBars ?? DEFAULT_VIEW_BARS });
+  const [windowPreset, setWindowPreset] = useState<WindowPresetId>(`bars:${viewBars ?? DEFAULT_VIEW_BARS}`);
   const [inputOverrides, setInputOverrides] = useState<InputOverrides>({});
   // The script's first candles() declaration owns symbol / timeframe. Deferred
   // so typing stays responsive; Run1 re-reads the exact code it executes.
@@ -118,12 +133,13 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   const declaredCandles = useMemo(() => extractDeclaredCandles(deferredCode), [deferredCode]);
   const scriptPicksSymbol = declaredCandles?.symbol != null;
   const scriptPicksTimeframe = declaredCandles?.timeframe != null;
-  // Last bars value the chart was (re)loaded for, advanced only by the Bars
-  // selector effect so it always means "what the chart holds".
-  const prevBarsRef = useRef(bars);
-  // The window the restore chain loads itself. The Bars effect skips that one
-  // transition and clears it, so every later selector change reloads.
-  const restoreBarsRef = useRef<number | null>(null);
+  // Last window the chart was (re)loaded for, keyed by signature so semantically
+  // equal windows (new object identity) never reload.
+  const prevWindowSigRef = useRef(windowSig({ kind: 'bars', bars: viewBars ?? DEFAULT_VIEW_BARS }));
+  // The window the restore chain loads itself. The window effect skips that one
+  // transition and clears the ref unconditionally — a restore equal to the
+  // initial window must not leak into (i.e. swallow) a later user change.
+  const restoreWindowSigRef = useRef<string | null>(null);
   // Persistence is gated on restore so the debounced save never writes
   // defaults over a saved session before it has been read.
   const restoreDoneRef = useRef(false);
@@ -132,20 +148,20 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // identities for dataSources / defaultSelection / callbacks) cannot re-run
   // the chain and re-restore the session over live edits.
   const hostRef = useRef({
-    dataSources, defaultSelection, chartSymbols, chartTimeframes, barsOptions,
+    dataSources, defaultSelection, chartSymbols, chartTimeframes, barsOptions, viewBars,
     onCodeChange, onTitleChange, defaultCode, defaultTitle,
   });
   hostRef.current = {
-    dataSources, defaultSelection, chartSymbols, chartTimeframes, barsOptions,
+    dataSources, defaultSelection, chartSymbols, chartTimeframes, barsOptions, viewBars,
     onCodeChange, onTitleChange, defaultCode, defaultTitle,
   };
 
   const {
     chartContainerRef, consoleLinesRef, run1, clearConsole, resetRunState, status, getJournal,
     inputDefinitions, applyInputOverrides, setBrokerConfig, runErrorSignal, executionEndSignal, backtestSummary, chartSelection, fileSeriesMeta,
-    loadFileToChart, chartLoading, chartBarCount, setChartSymbol, setChartTimeframe,
+    loadFileToChart, reapplyFileWindow, chartLoading, chartBarCount, loadedWindow, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
-  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars, code });
+  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, window: windowSel, code });
 
   const [logLevel, setLogLevel] = useState('debug');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -247,11 +263,24 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       if (savedSel?.timeframe && (host.chartTimeframes as readonly string[]).includes(savedSel.timeframe)) selection.timeframe = savedSel.timeframe;
     }
 
-    const nextBars = session?.bars != null && host.barsOptions.includes(session.bars)
-      ? session.bars
-      : prevBarsRef.current;
-    restoreBarsRef.current = nextBars;
-    setBars(nextBars);
+    const restored = restoreWindow(
+      session?.window,
+      session?.bars,
+      host.barsOptions,
+      source?.kind === 'file' ? 'file' : 'query',
+      Math.floor(Date.now() / 1000),
+      host.viewBars ?? DEFAULT_VIEW_BARS,
+    );
+    restoreWindowSigRef.current = windowSig(restored.sel);
+    setWindowSel(restored.sel);
+    setWindowPreset(restored.preset);
+    if (restored.note) {
+      consoleLinesRef.current.push({
+        line: restored.note.line,
+        level: restored.note.level,
+        rank: LEVEL_RANK[restored.note.level] ?? 1,
+      });
+    }
 
     if (session?.inputs) {
       setInputOverrides(session.inputs);
@@ -296,7 +325,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
         // Query sources load. A file source only adopts the restored selection,
         // so the toolbar and the file picker describe the source the session was
         // on — its candles cannot rehydrate from a session.
-        await reloadChart({ selection, bars: nextBars, suppressAutoRun: true });
+        await reloadChart({ selection, window: restored.sel, suppressAutoRun: true });
       }
       // A Strict Mode remount queued its own chain; only the newest one runs.
       if (token !== mountTokenRef.current) return;
@@ -314,19 +343,35 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   const activeSource = dataSources.find(d => d.id === chartSelection.datasource);
   const isFileSource = activeSource?.kind === 'file';
 
-  // Bars selector change → reload the window. The restore chain owns the window
-  // it loaded itself, so that one transition is skipped here; every later
-  // change reloads.
+  // The window currently displayed: a range shows the requested dates (the
+  // console warning explains any truncation); bar / "Entire file" windows show
+  // what is actually loaded, and those dates move as history pages prepend.
+  const displayedWindow = windowSel.kind === 'range' ? windowSel : loadedWindow;
+  const fromDateStr = displayedWindow ? utcSecToDateString(displayedWindow.from) : '';
+  const toDateStr = displayedWindow ? utcSecToDateString(displayedWindow.to) : '';
+  // A bars window on a file source is whole-file behavior; the dropdown says so
+  // while the underlying bars value survives for when a query source returns.
+  const displayedPreset: WindowPresetId = isFileSource && windowSel.kind === 'bars' ? 'all' : windowPreset;
+  const windowPresets = useMemo(
+    () => (isFileSource ? fileWindowPresets() : queryWindowPresets(barsOptions)),
+    [isFileSource, barsOptions],
+  );
+
+  // Window control change → reload the window. The restore chain owns the
+  // window it loaded itself, so that one transition is skipped here; every
+  // later change reloads (or re-slices, for file sources). The restore marker
+  // is cleared unconditionally so a restore equal to the initial window can
+  // never swallow a later user change.
   useEffect(() => {
-    if (prevBarsRef.current === bars) return;
-    prevBarsRef.current = bars;
-    if (restoreBarsRef.current === bars) {
-      restoreBarsRef.current = null;
-      return;
-    }
-    restoreBarsRef.current = null;
-    if (!isFileSource) void reloadChart({ bars });
-  }, [bars, isFileSource, reloadChart]);
+    const sig = windowSig(windowSel);
+    const restoredSig = restoreWindowSigRef.current;
+    restoreWindowSigRef.current = null;
+    if (prevWindowSigRef.current === sig) return;
+    prevWindowSigRef.current = sig;
+    if (restoredSig === sig) return;
+    if (isFileSource) void reapplyFileWindow(windowSel);
+    else void reloadChart({ window: windowSel });
+  }, [windowSel, isFileSource, reloadChart, reapplyFileWindow]);
 
   // candles() owns the instrument: whenever the declaration changes, the chart
   // selection follows it. File sources are picker-driven — a mismatch between
@@ -410,14 +455,20 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
         code,
         title: initialTitle,
         selection: chartSelection,
-        bars,
+        window: {
+          preset: windowPreset,
+          bars: windowSel.kind === 'bars' ? windowSel.bars : undefined,
+          from: windowSel.kind === 'range' ? windowSel.from : undefined,
+          to: windowSel.kind === 'range' ? windowSel.to : undefined,
+        },
+        bars: windowSel.kind === 'bars' ? windowSel.bars : undefined,
         inputs: inputOverrides,
         brokerConfig: brokerDirty ? brokerForm : undefined,
         accordion,
       });
     }, 400);
     return () => clearTimeout(timer);
-  }, [persistKey, code, initialTitle, chartSelection, bars, inputOverrides, brokerDirty, brokerForm, accordion]);
+  }, [persistKey, code, initialTitle, chartSelection, windowSel, windowPreset, inputOverrides, brokerDirty, brokerForm, accordion]);
 
   const handleFilePicked = useCallback((e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -425,6 +476,47 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     if (files.length === 0) return;
     void loadFileToChart(files.length === 1 ? files[0] : files);
   }, [loadFileToChart]);
+
+  // Window control: From/To date edits and the preset dropdown both drive the
+  // same window selection. Invalid pairs refuse loudly and change nothing.
+  const pushWindowError = useCallback(() => {
+    consoleLinesRef.current.push({
+      line: '✗ Window: "from" must be before "to" — chart left unchanged.',
+      level: 'error',
+      rank: LEVEL_RANK.error,
+    });
+  }, [consoleLinesRef]);
+
+  const applyRangeUnix = useCallback((from: number, to: number) => {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || !(from < to)) {
+      pushWindowError();
+      return;
+    }
+    setWindowPreset('custom');
+    setWindowSel({ kind: 'range', from, to });
+  }, [pushWindowError]);
+
+  const handleWindowPresetChange = useCallback((raw: string) => {
+    const id = raw as WindowPresetId;
+    if (id === 'custom') {
+      // Freeze whatever the picker currently shows into an explicit range.
+      applyRangeUnix(dateStringToUtcStart(fromDateStr), dateStringToUtcEnd(toDateStr));
+      return;
+    }
+    if (id === 'all') {
+      setWindowPreset('all');
+      setWindowSel({ kind: 'all' });
+      return;
+    }
+    const barsMatch = /^bars:(\d+)$/.exec(id);
+    if (barsMatch) {
+      setWindowPreset(id);
+      setWindowSel({ kind: 'bars', bars: Number(barsMatch[1]) });
+      return;
+    }
+    setWindowPreset(id);
+    setWindowSel({ kind: 'range', ...presetToRange(id as TimePresetId, Math.floor(Date.now() / 1000)) });
+  }, [applyRangeUnix, fromDateStr, toDateStr]);
 
   const handleEditorTitleChange = useCallback((title: string) => {
     onTitleChange?.(title);
@@ -501,13 +593,13 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     <div className="qs-labs">
       {/* Chart pane */}
       <div ref={hPaneARef} className="qs-chart-pane">
-        <div className="qs-chart-header" title="The script's candles() declaration sets symbol and timeframe when present; the Bars selector and panning set the window. broker() seeds the Sim Broker form, whose settings apply; mode() is forced to backtest / indicator. Labs always runs on the simulated broker, never live.">
+        <div className="qs-chart-header" title="The script's candles() declaration sets symbol and timeframe when present; the window control (date range / bar presets) and panning set the window. broker() seeds the Sim Broker form, whose settings apply; mode() is forced to backtest / indicator. Labs always runs on the simulated broker, never live.">
           <span className="qs-chart-title">Chart</span>
           <div className="qs-chart-controls">
             <span
               className="qs-chart-override"
               title={scriptPicksSymbol || scriptPicksTimeframe
-                ? "The script's candles() sets symbol / timeframe; the Bars selector and panning set the window. broker() seeds the Sim Broker form — the form's settings apply (capital, fees and spread shown in the Backtest Summary)."
+                ? "The script's candles() sets symbol / timeframe; the window control (date range / bar presets) and panning set the window. broker() seeds the Sim Broker form — the form's settings apply (capital, fees and spread shown in the Backtest Summary)."
                 : "No candles() declaration: the chart selection sets the candles. broker() seeds the Sim Broker form — the form's settings apply (capital, fees and spread shown in the Backtest Summary)."}
             >
               {scriptPicksSymbol || scriptPicksTimeframe ? 'Script picks symbol / timeframe' : 'Toolbar picks the candles'}
@@ -590,22 +682,33 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
                   )}
                 </label>
 
-                <label className="qs-chart-field">
-                  <span className="qs-chart-field-label">Bars</span>
-                  <select
-                    className="qs-chart-select"
-                    value={bars}
-                    disabled={chartLoading}
-                    onChange={e => setBars(Number(e.target.value))}
-                    title="Bars loaded into the chart window. Drag-pan left on the chart to load older history."
-                  >
-                    {barsOptions.map(b => (
-                      <option key={b} value={b}>{b}</option>
-                    ))}
-                  </select>
-                </label>
               </>
             )}
+
+            <label className="qs-chart-field">
+              <span className="qs-chart-field-label">Window</span>
+              <select
+                className="qs-chart-select"
+                value={displayedPreset}
+                disabled={chartLoading}
+                onChange={e => handleWindowPresetChange(e.target.value)}
+                title="Quick window presets — calendar periods or bar counts. Edit From/To for a custom date range."
+              >
+                {windowPresets.map(p => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </select>
+            </label>
+
+            <div className="qs-chart-field">
+              <span className="qs-chart-field-label">Range</span>
+              <DateRangePicker
+                from={displayedWindow?.from ?? null}
+                to={displayedWindow?.to ?? null}
+                onApply={applyRangeUnix}
+                disabled={chartLoading}
+              />
+            </div>
 
             <label className="qs-chart-field">
               <span className="qs-chart-field-label">Source</span>

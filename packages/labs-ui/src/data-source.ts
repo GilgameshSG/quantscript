@@ -10,10 +10,16 @@ import type { CandleSeries } from '@quantscript/lang';
 export interface CandleQuery {
   symbol: string;
   timeframe: string;
-  /** Number of bars to load (the chart window). */
+  /** Number of bars to load (the chart window). Ignored when `from` is set. */
   bars: number;
   /** End of the window, Unix seconds. */
   to: number;
+  /**
+   * Window start, Unix seconds (inclusive). When set the window is [from, to]
+   * and `bars` is ignored. Absent ⇒ last `bars` bars up to `to`. The shared UI
+   * pre-clamps the span (≤ ~20k bars of headroom) before it ever reaches here.
+   */
+  from?: number;
 }
 
 export interface LabsDataSource {

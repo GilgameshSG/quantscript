@@ -24,6 +24,17 @@ export type {
 
 export type { LabsDataSource, CandleQuery } from './data-source';
 
+export type {
+  WindowSelection,
+  BarsWindow,
+  AllWindow,
+  RangeWindow,
+  WindowPresetId,
+  WindowPreset,
+  SessionWindow,
+} from './chart-window';
+export { MAX_WINDOW_BARS, QUERY_WINDOW_PRESETS, FILE_WINDOW_PRESETS } from './chart-window';
+
 export { loadLabsSession, saveLabsSession, clearLabsSession } from './session';
 export type { LabsSession } from './session';
 

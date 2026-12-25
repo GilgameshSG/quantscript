@@ -52,6 +52,25 @@ describe('labs session persistence', () => {
     expect(loadLabsSession('test')).toEqual(session);
   });
 
+  it('round-trips a custom-range window selection', () => {
+    const session: LabsSession = {
+      ...SESSION,
+      window: { preset: 'custom', from: 1_700_000_000, to: 1_700_086_400 },
+    };
+    saveLabsSession('test', session);
+    expect(loadLabsSession('test')?.window).toEqual({ preset: 'custom', from: 1_700_000_000, to: 1_700_086_400 });
+  });
+
+  it('round-trips bar-preset and time-preset windows', () => {
+    for (const window of [
+      { preset: 'bars:1000', bars: 1000 },
+      { preset: 'range:1m', from: 1_700_000_000, to: 1_700_086_400 },
+    ]) {
+      saveLabsSession('test', { ...SESSION, window });
+      expect(loadLabsSession('test')?.window).toEqual(window);
+    }
+  });
+
   it('carries a legacy camelCase brokerConfig through load and migrates it', () => {
     localStorage.setItem('qs-labs-session:test', JSON.stringify({
       ...SESSION,

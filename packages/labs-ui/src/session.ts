@@ -6,12 +6,17 @@
 
 import type { ChartSelection, InputOverrides } from './use-playground';
 import type { BrokerConfigFormState } from './broker-config';
+import type { SessionWindow } from './chart-window';
 
 export interface LabsSession {
   version: 1;
   code?: string;
   title?: string;
   selection?: Partial<ChartSelection>;
+  /** Window selection — preset id plus its bounds. `from/to` are authoritative
+   *  only for 'custom'; time presets recompute from today on restore. */
+  window?: SessionWindow;
+  /** Legacy (pre-window-control) bar count. Still written for old readers. */
   bars?: number;
   inputs?: InputOverrides;
   /** Sim Broker form values — saved only once user-owned, so a pristine form

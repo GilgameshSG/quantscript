@@ -247,6 +247,7 @@ describe('candles() declaration rules', () => {
     expect(result.ok).toBe(true);
     expect(lines.some(l => l.line.includes('symbol / timeframe honored'))).toBe(true);
     expect(lines.some(l => l.line.includes('window (bars / from / to) ignored'))).toBe(true);
+    expect(lines.some(l => l.line.includes('window control (date range / bar presets)'))).toBe(true);
   });
 
   it('refuses to run when the loaded symbol mismatches the declaration', async () => {

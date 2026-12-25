@@ -164,8 +164,10 @@ export {
   parseTimeframeToSeconds,
   markLatestCandleIncomplete,
   fetchCandlesBackfill,
+  fetchCandlesChunked,
   DEFAULT_BACKFILL_MAX_BARS,
   type BackfillFetchOptions,
+  type ChunkedFetchOptions,
 } from '@quantscript/data';
 
 // ── Secondary Feeds (data.loadCandles) ───────────────────────────────────────
