@@ -75,8 +75,8 @@ and the CLI points at a directory of chunked monthly files named `{SYMBOL}_{TIME
 
 `apps/labs` is a Vite + React app for charting indicators and running one-shot
 backtests in the browser, built on the same `@quantscript/labs-ui` workbench as
-the hosted platform. It loads **your own local CSV/parquet files only** — there
-are no broker feeds in the open-source build.
+the hosted platform. It ships no broker feeds — the open-source build reads the
+repo's own candle data and your local files.
 
 ```bash
 npm install
@@ -84,19 +84,25 @@ npm run build      # packages must be built first; the app consumes their dist/
 npm run dev:labs   # → http://localhost:5173/labs/ (the root redirects there)
 ```
 
-Labs starts empty — there is no default script or bundled candles. Use
-**Load file…** in the chart toolbar to pick your own OHLC file; name it
-`{SYMBOL}_{TIMEFRAME}[_YYYY-MM].csv|.parquet` (or embed `# symbol:` /
-`# timeframe:` comment headers in CSV) so the instrument metadata resolves.
-Open your own `.qs` strategy with **File → Open File…**, or click **Load Example
-Script** in the report pane to load the EMA + RSI indicator. Press **Run1**;
-strategy runs fill the report pane with a Backtest Summary.
+On a first visit Labs loads every `mybacktests/ohlc/XAUUSD_15m_*.parquet` file
+as the **Repo sample (XAUUSD 15m)** source, puts the EMA + RSI example in the
+editor and runs it — the workbench opens with a chart and a console instead of an
+empty pane. The **Bars** selector and drag-panning pick any window out of that
+history.
+
+For your own data, switch **Source** to **Local CSV/Parquet** and use **Load
+file…**; pick several files at once (e.g. monthly chunks) to merge them into one
+series. Name a file `{SYMBOL}_{TIMEFRAME}[_YYYY-MM].csv|.parquet` (or embed
+`# symbol:` / `# timeframe:` comment headers in CSV) so the instrument metadata
+resolves. Open your own `.qs` strategy with **File → Open File…**, or press
+**Run1**; strategy runs fill the report pane with a Backtest Summary.
 
 A script's `candles()` declaration pins symbol / timeframe: the chart follows
 it and those controls lock, while the toolbar's **Bars** selector and panning
-set the backtest window. The loaded file must match the declaration — a
-mismatch is refused with a clear error. Without a `candles()` declaration the
-toolbar picks the instrument.
+set the backtest window. The loaded candles must match the declaration — a
+mismatch is refused with a clear error, and a source that cannot serve the
+declared instrument fails loudly with the toolbar back on what is charted.
+Without a `candles()` declaration the toolbar picks the instrument.
 
 The bottom-right pane is an accordion: **Parameters** (the script's `input.*`
 form), **Sim Broker** (capital, spread, slippage, candle price, leverage,
