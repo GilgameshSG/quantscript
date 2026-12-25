@@ -36,6 +36,7 @@ export {
   registerHostSymbol,
   resetUserSymbols,
   resolveSymbol,
+  resolveBaseSymbol,
   type SymbolMechanics,
   type SymbolIdentity,
   type SymbolProvenance,

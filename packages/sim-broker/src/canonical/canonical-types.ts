@@ -327,9 +327,12 @@ export interface QSSymbolInfoView {
   assetClass?: QSSymbolInfo['assetClass'];
   /** True for contracts-for-difference / margin instruments. */
   isCfd?: boolean;
-  /** Session schedule from the symbol catalog (quotes / tradable, venue local time). */
+  /**
+   * Live-only, venue-sourced session schedule (quotes / tradable, venue local
+   * time). Absent from sim/backtest views; scripts see it only in live mode.
+   */
   sessions?: CanonicalSymbolSessionPair | null;
-  /** Session state at the current bar, from the tradable (else quotes) schedule. */
+  /** Live-only, venue-sourced session state (`'open'` when the venue is silent). */
   sessionStatus?: 'open' | 'closed';
 }
 

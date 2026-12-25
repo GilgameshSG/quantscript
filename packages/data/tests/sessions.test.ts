@@ -18,10 +18,12 @@ import {
   CANONICAL_SESSION_DAYS,
   MAX_REST_WAKE_JITTER_MS,
   MIN_REST_MS,
+  NO_SESSIONS,
   REST_HORIZON_DAYS,
   REST_WAKE_BUFFER_MS,
   computeNextRestWindow,
   computeRestWakeTime,
+  sessionStatusAt,
   type CanonicalSessionDay,
   type CanonicalSessionInterval,
   type CanonicalSymbolSessions,
@@ -425,5 +427,39 @@ describe('computeRestWakeTime', () => {
     expect(computeRestWakeTime({
       restEnd, timeframeMs: TF_5M, nowMs: restEnd - 60_000, jitterMaxMs: 0,
     })).toBe(restEnd + REST_WAKE_BUFFER_MS);
+  });
+});
+
+describe('sessionStatusAt', () => {
+  // 2026-09-02 is a Wednesday, 09-05 a Saturday.
+  const WED_2 = UTC(2026, 8, 2);
+  const SAT_5 = UTC(2026, 8, 5);
+
+  it('reports an open weekday and a closed weekend day', () => {
+    const pair = { quotes: XAUUSD, tradable: null };
+    expect(sessionStatusAt(pair, WED_2 + 12 * HOUR)).toBe('open');
+    expect(sessionStatusAt(pair, SAT_5 + 12 * HOUR)).toBe('closed');
+  });
+
+  it('reports a 24/7 symbol open all week (the midnight artifact is filtered)', () => {
+    expect(sessionStatusAt({ quotes: BTCUSD, tradable: null }, SAT_5 + 12 * HOUR)).toBe('open');
+  });
+
+  it('treats a missing pair or schedule as always open', () => {
+    expect(sessionStatusAt(null, WED_2)).toBe('open');
+    expect(sessionStatusAt(NO_SESSIONS, WED_2)).toBe('open');
+  });
+
+  it('prefers the tradable schedule when present', () => {
+    const tradable = schedule({
+      mon: [{ start: '08:00', end: '17:00' }],
+      tue: [{ start: '08:00', end: '17:00' }],
+      wed: [{ start: '08:00', end: '17:00' }],
+      thu: [{ start: '08:00', end: '17:00' }],
+      fri: [{ start: '08:00', end: '17:00' }],
+    });
+    const pair = { quotes: BTCUSD, tradable };
+    expect(sessionStatusAt(pair, WED_2 + 12 * HOUR)).toBe('open');
+    expect(sessionStatusAt(pair, SAT_5 + 12 * HOUR)).toBe('closed');
   });
 });

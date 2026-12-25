@@ -959,7 +959,7 @@ describe('Trade Builtins', () => {
       expect(sessions.fields.get('tradable')).toEqual({ kind: 'null' });
     });
 
-    it('defaults assetClass, isCfd, sessionStatus and sessions when the view omits them', async () => {
+    it('defaults assetClass and isCfd but omits sessions when the view does not carry them', async () => {
       mockBroker.symbolInfo = (async () => ({
         symbol: 'EURUSD', description: 'EURUSD',
         minTick: 0.00001, lotSize: 100000, minLot: 0.01, maxLot: 100,
@@ -970,8 +970,9 @@ describe('Trade Builtins', () => {
       const result: any = await symbolInfo.handler([str('EURUSD')], {} as any);
       expect(result.fields.get('assetClass')).toEqual({ kind: 'string', value: 'unknown' });
       expect(result.fields.get('isCfd')).toEqual({ kind: 'boolean', value: false });
-      expect(result.fields.get('sessionStatus')).toEqual({ kind: 'string', value: 'open' });
-      expect(result.fields.get('sessions')).toEqual({ kind: 'null' });
+      // Sessions are live-only: sim/backtest views omit them, so scripts see no fields.
+      expect(result.fields.has('sessionStatus')).toBe(false);
+      expect(result.fields.has('sessions')).toBe(false);
     });
   });
 

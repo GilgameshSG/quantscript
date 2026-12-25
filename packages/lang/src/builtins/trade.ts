@@ -230,8 +230,11 @@ function qsSymbolInfoViewToQSValue(view: QSSymbolInfoView): QSValue {
   fields.set('last', qsNumber(view.last));
   fields.set('assetClass', qsString(view.assetClass ?? 'unknown'));
   fields.set('isCfd', qsBool(view.isCfd ?? false));
-  fields.set('sessionStatus', qsString(view.sessionStatus ?? 'open'));
-  fields.set('sessions', view.sessions ? qsSymbolSessionsToQSValue(view.sessions) : qsNull());
+  // Sessions are live-only: sim/backtest views omit them, so they stay absent.
+  if (view.sessionStatus !== undefined) fields.set('sessionStatus', qsString(view.sessionStatus));
+  if (view.sessions !== undefined) {
+    fields.set('sessions', view.sessions ? qsSymbolSessionsToQSValue(view.sessions) : qsNull());
+  }
   return { kind: 'object', fields };
 }
 

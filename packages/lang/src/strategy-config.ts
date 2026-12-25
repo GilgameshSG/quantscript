@@ -291,20 +291,11 @@ export const CANDLES_DECL_KEYS = [
 
 /** Keys accepted inside one candles({ instruments: { SYM: { ... } } }) definition. */
 export const SYMBOL_DEF_KEYS = [
-  'asset_class', 'is_cfd', 'description', 'point', 'digits', 'contract_size', 'tick_value',
+  'based_on', 'asset_class', 'is_cfd', 'description', 'point', 'digits', 'contract_size', 'tick_value',
   'lot_step', 'min_lot', 'max_lot', 'default_spread',
   'currency_base', 'currency_quote', 'currency_profit', 'currency_margin',
-  'aliases', 'sessions',
+  'aliases',
 ] as const;
-
-/** Keys accepted inside a definition's sessions object. */
-export const SYMBOL_SESSION_KEYS = ['timezone_offset', 'quotes', 'tradable'] as const;
-
-/** Day keys of a quotes / tradable schedule. */
-export const SYMBOL_SESSION_DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
-
-/** Keys accepted inside one { start, end } session interval. */
-export const SYMBOL_SESSION_INTERVAL_KEYS = ['start', 'end'] as const;
 
 /** Broker() top-level keys read by brokerConfigFromFields, after aliasing. */
 export const BROKER_DECL_KEYS = [
@@ -374,21 +365,6 @@ function unknownKeyError(kind: string, key: string, candidates: readonly string[
 /** Message for a symbol definition key that is not accepted, or null. */
 export function symbolDefKeyError(key: string): string | null {
   return unknownKeyError('symbol definition', key, SYMBOL_DEF_KEYS);
-}
-
-/** Message for a sessions key that is not accepted, or null. */
-export function symbolSessionKeyError(key: string): string | null {
-  return unknownKeyError('sessions', key, SYMBOL_SESSION_KEYS);
-}
-
-/** Message for a sessions day key that is not accepted, or null. */
-export function symbolSessionDayKeyError(key: string): string | null {
-  return unknownKeyError('session day', key, SYMBOL_SESSION_DAY_KEYS);
-}
-
-/** Message for a session interval key that is not accepted, or null. */
-export function symbolSessionIntervalKeyError(key: string): string | null {
-  return unknownKeyError('session interval', key, SYMBOL_SESSION_INTERVAL_KEYS);
 }
 
 /**

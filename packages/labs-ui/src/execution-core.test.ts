@@ -470,6 +470,30 @@ describe('canonical symbol boundary', () => {
     ]);
   });
 
+  it('exposes a based_on fork with its inherited mechanics', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(`
+      mode({ mode_type: 'backtest', script_name: 'forked-symbol' });
+      candles({
+        symbol: "TEST", resolution: "1h", bars: 20,
+        instruments: { TEST: { based_on: "BTCUSD" } },
+      });
+      event.onCandle((frame) => {
+        if (candleIndex == 5) { trade.buy({ symbol: "TEST", qty: 1 }); }
+      });
+    `);
+    expect(result.ok).toBe(true);
+    expect(lines.some(l => l.line.includes('symbols declared in candles(): TEST'))).toBe(true);
+    const payload = core.buildEndPayload('run1');
+    expect(payload.declaredSymbols).toEqual([
+      {
+        symbol: 'TEST', contractSize: 1, point: 0.01, digits: 2,
+        lotStep: 0.01, minLot: 0.01, maxLot: 10000, assetClass: 'crypto', isCfd: true,
+      },
+    ]);
+  });
+
   it('refuses an unknown tradable symbol with the catalog error', async () => {
     const { core, lines } = makeCore();
     const series = makeSeries(generateBars(20));

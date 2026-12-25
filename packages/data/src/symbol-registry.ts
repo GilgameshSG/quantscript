@@ -1,7 +1,7 @@
 // ── Symbol Registry — Contract Metadata (compatibility shim) ──────────────────
 // The single source of truth is the canonical catalog in symbol-catalog.ts.
 // This module keeps the pre-catalog API surface compatible:
-//   - SymbolDefaults omits identity and sessions
+//   - SymbolDefaults omits identity
 //   - getSymbolDefaults() still falls back to generic defaults for unknown
 //     symbols so engine-internal callers stay well-defined; the run boundary
 //     decides whether an unknown symbol is an error
@@ -60,8 +60,8 @@ export function getSymbolDefaults(symbol: string): SymbolDefaults {
 /**
  * Register a custom symbol or override an existing one at host level.
  * Writes mechanics and currencies into the catalog's host layer (persistent
- * across runs; unaffected by resetUserSymbols). Identity and sessions of a
- * catalog symbol are left as the catalog defines them.
+ * across runs; unaffected by resetUserSymbols). Identity is left as the lower
+ * layers define it.
  */
 export function registerSymbol(symbol: string, defaults: SymbolDefaults): void {
   registerHostSymbol(symbol, {

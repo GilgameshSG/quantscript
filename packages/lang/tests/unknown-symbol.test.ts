@@ -143,3 +143,36 @@ describe('script-declared symbol', () => {
     expect(lines.some((l) => l.includes('Symbol definition "XNOUSD" is invalid'))).toBe(true);
   });
 });
+
+describe('based_on fork', () => {
+  const FORK_SCRIPT = `
+    mode({ type: 'backtest', script_name: 'fork-symbol-test' });
+    candles({
+      symbol: "XNOUSD", resolution: "1h",
+      instruments: { XNOUSD: { based_on: "BTCUSD" } },
+    });
+    event.onCandle((frame) => {
+      if (candleIndex == 5) {
+        console.log("OBS_CS " + trade.contractSize("XNOUSD"));
+        trade.buy({ symbol: "XNOUSD", size: { lots: 2 } });
+      }
+    });
+  `;
+
+  it('runs a name-only fork with the parent mechanics', async () => {
+    const lines: string[] = [];
+    const interpreter = await runScript(FORK_SCRIPT, 'XNOUSD', lines);
+    expect(lines).toContain('OBS_CS 1'); // BTCUSD contract_size 1
+    const trades = interpreter.getFrameModel().outputs.trades as Array<{ kind: string; qty?: number }>;
+    const entry = trades.find((t) => t.kind === 'entry_filled');
+    expect(entry?.qty).toBe(2); // inherited contract_size 1 × 2 lots
+  });
+
+  it('a fork of an unknown parent stops the run before the engine is built', async () => {
+    const lines: string[] = [];
+    const bad = FORK_SCRIPT.replace('based_on: "BTCUSD"', 'based_on: "NOPE"');
+    const err = await runScript(bad, 'XNOUSD', lines).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('"based_on" references "NOPE", which is not a known symbol');
+  });
+});

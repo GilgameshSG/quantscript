@@ -8,9 +8,16 @@
 // the pull in the row's provenance.
 //
 // Growing the starting set is a data-only change: add a row with a venue
-// attestation. Nothing branches on assetClass, isCfd or sessions — the
-// mechanics fields are the ones that move money (sizing, per-lot fees, swap,
-// slippage in points, price digits).
+// attestation. Nothing branches on assetClass or isCfd — the mechanics fields
+// are the ones that move money (sizing, per-lot fees, swap, slippage in points,
+// price digits).
+//
+// SESSIONS ARE VENUE-ONLY. The catalog ships no schedules and scripts cannot
+// declare them: a resolved symbol's `sessions` comes solely from a live venue
+// overlay (live gateways publish venue schedules, and live deployments read
+// them to time rest/wake alarms). In backtests sessions are not reported at
+// all — the bar loop only fires for candles that exist, so "no bar, no trade"
+// already holds without a calendar.
 //
 // Resolution precedence is field-by-field: user-defined > venue > catalog. A
 // symbol that none of the three knows resolves with `known: false`; the run
@@ -18,10 +25,7 @@
 
 import { normalizeAssetClass, type CanonicalAssetClass } from './asset-class.ts';
 import {
-  CANONICAL_SESSION_DAYS,
   NO_SESSIONS,
-  type CanonicalSessionDay,
-  type CanonicalSessionInterval,
   type CanonicalSymbolSessionPair,
   type CanonicalSymbolSessions,
 } from './sessions.ts';
@@ -58,6 +62,8 @@ export interface SymbolProvenance {
   venue?: string;
   asOf?: string;
   note?: string;
+  /** Parent symbol when a user declaration was forked via `based_on`. */
+  basedOn?: string;
 }
 
 /** A complete catalog row. */
@@ -65,7 +71,6 @@ export interface CanonicalSymbol extends SymbolIdentity, SymbolMechanics {
   /** Canonical key: uppercase, no separator. */
   symbol: string;
   aliases: string[];
-  sessions: CanonicalSymbolSessionPair;
   provenance: SymbolProvenance;
 }
 
@@ -73,8 +78,6 @@ export interface CanonicalSymbol extends SymbolIdentity, SymbolMechanics {
 export interface SymbolDefinitionInput {
   mechanics?: Partial<SymbolMechanics>;
   identity?: Partial<SymbolIdentity>;
-  /** `null` declares "no schedule" explicitly; omitted means "no opinion". */
-  sessions?: CanonicalSymbolSessionPair | null;
   aliases?: string[];
   provenance?: SymbolProvenance;
 }
@@ -97,6 +100,7 @@ export interface VenueSymbolRecord {
   currencyQuote?: string;
   currencyProfit?: string;
   currencyMargin?: string;
+  /** Venue-published schedules (live only). The sole source of sessions. */
   sessions?: Partial<CanonicalSymbolSessionPair> | CanonicalSymbolSessions | null;
 }
 
@@ -110,6 +114,7 @@ export interface ResolvedSymbol {
   known: boolean;
   mechanics: SymbolMechanics;
   identity: SymbolIdentity;
+  /** Venue-supplied schedules; `NO_SESSIONS` when no venue overlay declares any. */
   sessions: CanonicalSymbolSessionPair;
   provenance: SymbolProvenance | null;
 }
@@ -128,37 +133,6 @@ export const GENERIC_SYMBOL_MECHANICS: SymbolMechanics = {
   maxLot: 100_000,
   defaultSpread: 10,
 };
-
-// ── Sessions helpers ──────────────────────────────────────────────────────────
-
-function schedule(
-  timeZoneOffset: string,
-  intervals: Partial<Record<CanonicalSessionDay, CanonicalSessionInterval[]>>,
-): CanonicalSymbolSessions {
-  const result = { timeZoneOffset } as CanonicalSymbolSessions;
-  for (const day of CANONICAL_SESSION_DAYS) result[day] = intervals[day] ?? [];
-  return result;
-}
-
-/** Verified live on MintMarkets XAUUSD 2026-09-03: Mon–Fri 01:00–23:59, server clock +03:00. */
-const XAUUSD_QUOTES = schedule('+03:00', {
-  mon: [{ start: '01:00', end: '23:59' }],
-  tue: [{ start: '01:00', end: '23:59' }],
-  wed: [{ start: '01:00', end: '23:59' }],
-  thu: [{ start: '01:00', end: '23:59' }],
-  fri: [{ start: '01:00', end: '23:59' }],
-});
-
-/** MT5 BTCUSD: all seven days 00:00–23:59 — genuinely 24/7 (30-minute MIN_REST_MS guard applies). */
-const BTCUSD_QUOTES = schedule('+03:00', {
-  sun: [{ start: '00:00', end: '23:59' }],
-  mon: [{ start: '00:00', end: '23:59' }],
-  tue: [{ start: '00:00', end: '23:59' }],
-  wed: [{ start: '00:00', end: '23:59' }],
-  thu: [{ start: '00:00', end: '23:59' }],
-  fri: [{ start: '00:00', end: '23:59' }],
-  sat: [{ start: '00:00', end: '23:59' }],
-});
 
 // ── Provenance ────────────────────────────────────────────────────────────────
 //
@@ -214,18 +188,18 @@ const BTCUSD_PROVENANCE: SymbolProvenance = {
   source: 'catalog',
   venue: 'demotrader.net',
   asOf: '2026-09-06',
-  note: 'mechanics: DemoTrader ORMS pull; quote sessions: MT5 BTCUSD schedule, 00:00-23:59 all seven days',
+  note: 'mechanics: DemoTrader ORMS pull',
 };
 
 const XAUUSD_PROVENANCE: SymbolProvenance = {
   source: 'catalog',
-  note: 'mechanics: initial registry row — no venue pull recorded; quote sessions: MintMarkets XAUUSD verified live 2026-09-03 (server clock +03:00)',
+  note: 'mechanics: initial registry row — no venue pull recorded',
 };
 
 // ── The starting set (11 symbols) ─────────────────────────────────────────────
 // Mechanics copied verbatim from the pre-catalog symbol registry. Identity is
-// derived from the instrument itself; sessions are shipped only where a venue
-// schedule has been verified — never invented.
+// derived from the instrument itself; no row ships a session schedule — those
+// are a live venue overlay only.
 
 const CATALOG_ROWS: CanonicalSymbol[] = [
   {
@@ -245,7 +219,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 10_000,
     defaultSpread: 2500,
-    sessions: { quotes: BTCUSD_QUOTES, tradable: null },
     provenance: BTCUSD_PROVENANCE,
   },
   {
@@ -265,7 +238,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 50_000,
     defaultSpread: 285,
-    sessions: NO_SESSIONS,
     provenance: DEMO_TRADER_CRYPTO,
   },
   {
@@ -285,7 +257,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 200_000,
     defaultSpread: 350,
-    sessions: NO_SESSIONS,
     provenance: DEMO_TRADER_CRYPTO,
   },
   {
@@ -305,7 +276,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 200_000,
     defaultSpread: 55,
-    sessions: NO_SESSIONS,
     provenance: DEMO_TRADER_CRYPTO,
   },
   {
@@ -325,7 +295,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 50_000,
     defaultSpread: 150,
-    sessions: NO_SESSIONS,
     provenance: DEMO_TRADER_CRYPTO,
   },
   {
@@ -345,7 +314,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 200_000,
     defaultSpread: 140,
-    sessions: NO_SESSIONS,
     provenance: DEMO_TRADER_CRYPTO,
   },
   {
@@ -365,7 +333,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 100,
     defaultSpread: 10,
-    sessions: NO_SESSIONS,
     provenance: INITIAL_REGISTRY_ROW,
   },
   {
@@ -385,7 +352,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 100,
     defaultSpread: 15,
-    sessions: NO_SESSIONS,
     provenance: INITIAL_REGISTRY_ROW,
   },
   {
@@ -405,7 +371,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 0.01,
     maxLot: 100,
     defaultSpread: 30,
-    sessions: { quotes: XAUUSD_QUOTES, tradable: null },
     provenance: XAUUSD_PROVENANCE,
   },
   {
@@ -425,7 +390,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 1,
     maxLot: 100_000,
     defaultSpread: 1,
-    sessions: NO_SESSIONS,
     provenance: INITIAL_REGISTRY_ROW,
   },
   {
@@ -445,7 +409,6 @@ const CATALOG_ROWS: CanonicalSymbol[] = [
     minLot: 1,
     maxLot: 100_000,
     defaultSpread: 1,
-    sessions: NO_SESSIONS,
     provenance: INITIAL_REGISTRY_ROW,
   },
 ];
@@ -596,10 +559,15 @@ function normalizeVenueSessions(
   return { quotes, tradable };
 }
 
-function buildResolved(key: string, venue: VenueSymbolRecord | null): ResolvedSymbol {
-  const scriptKey = layerKeyFor(SCRIPT_LAYER, key);
+function buildResolved(
+  key: string,
+  venue: VenueSymbolRecord | null,
+  scriptLayer: SymbolLayer | null = SCRIPT_LAYER,
+): ResolvedSymbol {
+  const scriptKey = scriptLayer ? layerKeyFor(scriptLayer, key) : null;
   const hostKey = layerKeyFor(HOST_LAYER, key);
-  const scriptDef = scriptKey ? (SCRIPT_LAYER.entries.get(scriptKey)?.definition ?? null) : null;
+  const scriptDef =
+    scriptKey && scriptLayer ? (scriptLayer.entries.get(scriptKey)?.definition ?? null) : null;
   const hostDef = hostKey ? (HOST_LAYER.entries.get(hostKey)?.definition ?? null) : null;
   const catalog = CATALOG_BY_KEY.get(catalogKeyFor(key)) ?? null;
 
@@ -663,21 +631,8 @@ function buildResolved(key: string, venue: VenueSymbolRecord | null): ResolvedSy
     venue?.description ??
     catalog?.description;
 
-  const declaredSessions =
-    scriptDef?.sessions !== undefined ? scriptDef.sessions : hostDef?.sessions;
-  let sessions: CanonicalSymbolSessionPair;
-  if (declaredSessions === null) {
-    sessions = NO_SESSIONS;
-  } else if (declaredSessions !== undefined) {
-    sessions = { quotes: declaredSessions.quotes ?? null, tradable: declaredSessions.tradable ?? null };
-  } else {
-    const venueSessions = normalizeVenueSessions(venue?.sessions);
-    const catalogSessions = catalog?.sessions ?? NO_SESSIONS;
-    sessions = {
-      quotes: venueSessions?.quotes ?? catalogSessions.quotes,
-      tradable: venueSessions?.tradable ?? catalogSessions.tradable,
-    };
-  }
+  // Sessions are venue-only: catalog rows and script definitions carry none.
+  const sessions = normalizeVenueSessions(venue?.sessions) ?? NO_SESSIONS;
 
   const userDef = scriptDef ?? hostDef ?? null;
   const provenance: SymbolProvenance | null = userDef
@@ -734,4 +689,17 @@ export function resolveSymbol(
   const resolved = buildResolved(key, venue);
   if (!venue) resolveCache.set(key, resolved);
   return resolved;
+}
+
+/**
+ * Resolve against HOST + VENUE + CATALOG only — never the script layer. Used
+ * for `based_on` fork parents, so neither a previous run's stale script
+ * definitions nor same-script siblings can be inherited. Not cached, because
+ * the resolve cache is script-layer-aware.
+ */
+export function resolveBaseSymbol(
+  raw: string,
+  ctx?: { venue?: VenueSymbolRecord | null },
+): ResolvedSymbol {
+  return buildResolved(normalizeSymbolKey(raw), ctx?.venue ?? null, null);
 }

@@ -17,23 +17,18 @@ import {
   closestKey,
   extractInstrumentDeclarations,
   symbolDefKeyError,
-  symbolSessionKeyError,
-  symbolSessionDayKeyError,
-  symbolSessionIntervalKeyError,
 } from './strategy-config.ts';
 import {
   CANONICAL_ASSET_CLASSES,
-  CANONICAL_SESSION_DAYS,
   listKnownSymbols,
   normalizeAssetClass,
   normalizeSymbolKey,
   registerUserSymbol,
   resetUserSymbols,
+  resolveBaseSymbol,
   resolveSymbol,
   type CanonicalAssetClass,
-  type CanonicalSessionInterval,
-  type CanonicalSymbolSessionPair,
-  type CanonicalSymbolSessions,
+  type ResolvedSymbol,
   type SymbolDefinitionInput,
 } from '@quantscript/data';
 
@@ -85,113 +80,73 @@ function readCurrency(
   return value.trim().toUpperCase();
 }
 
-/** Minutes from midnight for "HH:MM" (or "H:MM"), allowing "24:00" as a close; null if malformed. */
-function parseHhMm(raw: unknown): number | null {
-  if (typeof raw !== 'string') return null;
-  const match = raw.match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) return null;
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (minutes > 59) return null;
-  const total = hours * 60 + minutes;
-  return total > 24 * 60 ? null : total;
+/** Parent mechanics + identity flattened into the raw snake_case definition shape. */
+function parentDefinitionFields(parent: ResolvedSymbol): Record<string, unknown> {
+  return {
+    asset_class: parent.identity.assetClass,
+    is_cfd: parent.identity.isCfd,
+    ...(parent.identity.description !== undefined ? { description: parent.identity.description } : {}),
+    point: parent.mechanics.point,
+    digits: parent.mechanics.digits,
+    contract_size: parent.mechanics.contractSize,
+    tick_value: parent.mechanics.tickValue,
+    lot_step: parent.mechanics.lotStep,
+    min_lot: parent.mechanics.minLot,
+    max_lot: parent.mechanics.maxLot,
+    default_spread: parent.mechanics.defaultSpread,
+    currency_base: parent.identity.currencyBase,
+    currency_quote: parent.identity.currencyQuote,
+    currency_profit: parent.identity.currencyProfit,
+    currency_margin: parent.identity.currencyMargin,
+  };
 }
 
-function parseSchedule(
-  symbol: string,
-  raw: unknown,
-  timeZoneOffset: string,
-  label: 'quotes' | 'tradable',
-): CanonicalSymbolSessions {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    fail(symbol, `"sessions.${label}" must be an object keyed by day (${CANONICAL_SESSION_DAYS.join(', ')})`);
+/** Overlay the script's explicit keys on inherited parent fields (`based_on` excluded). */
+function mergeParentFields(
+  parent: ResolvedSymbol,
+  def: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = parentDefinitionFields(parent);
+  for (const [key, value] of Object.entries(def)) {
+    if (key === 'based_on' || value === undefined) continue;
+    merged[key] = value;
   }
-  const byDay = raw as Record<string, unknown>;
-  for (const dayKey of Object.keys(byDay)) {
-    const message = symbolSessionDayKeyError(dayKey);
-    if (message) fail(symbol, message);
-  }
-
-  const schedule = { timeZoneOffset } as CanonicalSymbolSessions;
-  for (const day of CANONICAL_SESSION_DAYS) {
-    const rawIntervals = byDay[day];
-    if (rawIntervals === undefined) {
-      schedule[day] = [];
-      continue;
-    }
-    if (!Array.isArray(rawIntervals)) {
-      fail(symbol, `"sessions.${label}.${day}" must be an array of { start, end } intervals`);
-    }
-    const intervals: CanonicalSessionInterval[] = [];
-    for (const item of rawIntervals) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
-        fail(symbol, `"sessions.${label}.${day}" entries must be { start, end } objects`);
-      }
-      const rec = item as Record<string, unknown>;
-      for (const key of Object.keys(rec)) {
-        const message = symbolSessionIntervalKeyError(key);
-        if (message) fail(symbol, message);
-      }
-      const start = parseHhMm(rec.start);
-      const end = parseHhMm(rec.end);
-      if (start === null || end === null) {
-        fail(
-          symbol,
-          `"sessions.${label}.${day}" needs start and end as "HH:MM" (got start=${JSON.stringify(rec.start)}, end=${JSON.stringify(rec.end)})`,
-        );
-      }
-      if (end <= start) {
-        fail(
-          symbol,
-          `"sessions.${label}.${day}" interval ${String(rec.start)}-${String(rec.end)} must end after it starts; an overnight span is two day rows, not one`,
-        );
-      }
-      intervals.push({ start: rec.start as string, end: rec.end as string });
-    }
-    schedule[day] = intervals;
-  }
-  return schedule;
-}
-
-function parseSessions(symbol: string, raw: unknown): CanonicalSymbolSessionPair {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    fail(symbol, `"sessions" must be an object with timezone_offset and quotes / tradable schedules`);
-  }
-  const sessions = raw as Record<string, unknown>;
-  for (const key of Object.keys(sessions)) {
-    const message = symbolSessionKeyError(key);
-    if (message) fail(symbol, message);
-  }
-
-  const tz = sessions.timezone_offset;
-  const tzMatch = typeof tz === 'string' ? tz.match(/^([+-])(\d{2}):(\d{2})$/) : null;
-  if (!tzMatch || Number(tzMatch[2]) > 14 || Number(tzMatch[3]) > 59) {
-    fail(symbol, `"sessions.timezone_offset" must be a UTC offset like "+03:00" (got ${JSON.stringify(tz)})`);
-  }
-  if (sessions.quotes === undefined && sessions.tradable === undefined) {
-    fail(symbol, `"sessions" needs at least one of "quotes" or "tradable"`);
-  }
-
-  const offset = tz as string;
-  const quotes = sessions.quotes !== undefined ? parseSchedule(symbol, sessions.quotes, offset, 'quotes') : null;
-  const tradable =
-    sessions.tradable !== undefined ? parseSchedule(symbol, sessions.tradable, offset, 'tradable') : null;
-  // Omitting tradable means "tradable whenever quotes are published".
-  return { quotes, tradable: tradable ?? quotes };
+  return merged;
 }
 
 /**
  * Validate one raw candles({ instruments: { SYM: {...} } }) definition and
  * convert it to the catalog's SymbolDefinitionInput shape. Throws
  * QuantScriptRuntimeError on the first problem.
+ *
+ * `based_on` forks inherit mechanics + identity from a known (catalog or
+ * host-registered) symbol and override only the fields the script states.
  */
 export function validateSymbolDefinition(
   symbol: string,
-  def: Record<string, unknown>,
+  rawDef: Record<string, unknown>,
 ): SymbolDefinitionInput {
-  for (const key of Object.keys(def)) {
+  for (const key of Object.keys(rawDef)) {
     const message = symbolDefKeyError(key);
     if (message) fail(symbol, message);
+  }
+
+  let def = rawDef;
+  let basedOn: string | undefined;
+  if (rawDef.based_on !== undefined) {
+    const rawBase = rawDef.based_on;
+    if (typeof rawBase !== 'string' || rawBase.trim() === '') {
+      fail(symbol, `"based_on" must be a non-empty symbol name string (got ${JSON.stringify(rawBase)})`);
+    }
+    const parent = resolveBaseSymbol(rawBase as string);
+    if (!parent.known) {
+      fail(
+        symbol,
+        `"based_on" references "${String(rawBase).trim()}", which is not a known symbol — a fork may only inherit from a catalog or host-registered symbol`,
+      );
+    }
+    basedOn = parent.symbol;
+    def = mergeParentFields(parent, rawDef);
   }
 
   const missing = REQUIRED_SYMBOL_KEYS.filter((key) => def[key] === undefined);
@@ -270,8 +225,6 @@ export function validateSymbolDefinition(
     aliases = (def.aliases as string[]).map((a) => a.trim());
   }
 
-  const sessions = def.sessions !== undefined ? parseSessions(symbol, def.sessions) : undefined;
-
   const mechanics: SymbolDefinitionInput['mechanics'] = {
     point,
     digits: digits as number,
@@ -296,9 +249,8 @@ export function validateSymbolDefinition(
   return {
     mechanics,
     identity,
-    ...(sessions !== undefined ? { sessions } : {}),
     ...(aliases !== undefined ? { aliases } : {}),
-    provenance: { source: 'user' },
+    provenance: { source: 'user', ...(basedOn !== undefined ? { basedOn } : {}) },
   };
 }
 

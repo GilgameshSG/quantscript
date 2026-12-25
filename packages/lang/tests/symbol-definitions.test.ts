@@ -4,9 +4,6 @@ import {
   extractDataConfig,
   extractInstrumentDeclarations,
   symbolDefKeyError,
-  symbolSessionKeyError,
-  symbolSessionDayKeyError,
-  symbolSessionIntervalKeyError,
 } from '../src/strategy-config.ts';
 import {
   validateSymbolDefinition,
@@ -54,16 +51,15 @@ describe('candles({ instruments }) parsing', () => {
     expect(entries.map((e) => e.symbol)).toEqual(['XNOUSD', 'XAUUSD']);
   });
 
-  it('accepts a well-formed sessions block without parse errors', () => {
-    parseOk(`candles({ symbol: "XNOUSD", instruments: { XNOUSD: {
-      point: 0.01, digits: 2, contract_size: 100, lot_step: 0.01, min_lot: 0.01, max_lot: 50,
-      currency_profit: "USD",
-      sessions: {
-        timezone_offset: "+02:00",
-        quotes: { mon: [{ start: "01:00", end: "23:00" }], sat: [] },
-        tradable: { mon: [{ start: "01:05", end: "22:55" }] },
-      },
-    } } });`);
+  it('accepts a based_on fork without parse errors', () => {
+    parseOk(`candles({ symbol: "XNOUSD", instruments: { XNOUSD: { based_on: "BTCUSD", contract_size: 50 } } });`);
+  });
+
+  it('rejects a script sessions block at parse time (sessions are venue-only)', () => {
+    const { errors } = parse(
+      `candles({ symbol: "XNOUSD", instruments: { XNOUSD: { point: 0.01, sessions: { timezone_offset: "+02:00", quotes: { mon: [] } } } } });`,
+    );
+    expect(errors.some((e) => e.includes('Unknown symbol definition key "sessions"'))).toBe(true);
   });
 
   it('rejects a misspelled definition key with a suggestion', () => {
@@ -73,36 +69,10 @@ describe('candles({ instruments }) parsing', () => {
     expect(errors.some((e) => e.includes('did you mean "contract_size"'))).toBe(true);
   });
 
-  it('rejects a misspelled sessions key with a suggestion', () => {
-    const { errors } = parse(
-      `candles({ symbol: "XNOUSD", instruments: { XNOUSD: { point: 0.01, sessions: { timezone_offset: "+02:00", quote: { mon: [] } } } } });`,
-    );
-    expect(errors.some((e) => e.includes('Unknown sessions key "quote"'))).toBe(true);
-    expect(errors.some((e) => e.includes('did you mean "quotes"'))).toBe(true);
-  });
-
-  it('rejects a misspelled session day key with a suggestion', () => {
-    const { errors } = parse(
-      `candles({ symbol: "XNOUSD", instruments: { XNOUSD: { point: 0.01, sessions: { timezone_offset: "+02:00", quotes: { mond: [] } } } } });`,
-    );
-    expect(errors.some((e) => e.includes('Unknown session day key "mond"'))).toBe(true);
-    expect(errors.some((e) => e.includes('did you mean "mon"'))).toBe(true);
-  });
-
-  it('rejects a misspelled session interval key with a suggestion', () => {
-    const { errors } = parse(
-      `candles({ symbol: "XNOUSD", instruments: { XNOUSD: { point: 0.01, sessions: { timezone_offset: "+02:00", quotes: { mon: [{ start: "01:00", end: "23:00", endd: "x" }] } } } } });`,
-    );
-    expect(errors.some((e) => e.includes('Unknown session interval key "endd"'))).toBe(true);
-    expect(errors.some((e) => e.includes('did you mean "end"'))).toBe(true);
-  });
-
   it('lists the accepted keys when there is no close suggestion', () => {
     expect(symbolDefKeyError('zzzzzzzz')).toContain('known keys:');
     expect(symbolDefKeyError('point')).toBeNull();
-    expect(symbolSessionKeyError('quotes')).toBeNull();
-    expect(symbolSessionDayKeyError('mon')).toBeNull();
-    expect(symbolSessionIntervalKeyError('start')).toBeNull();
+    expect(symbolDefKeyError('based_on')).toBeNull();
   });
 });
 
@@ -185,50 +155,63 @@ describe('validateSymbolDefinition', () => {
       /"aliases" must be an array of non-empty strings/,
     );
   });
+});
 
-  it('omitted tradable schedule defaults to the quotes schedule', () => {
-    const input = validateSymbolDefinition('XNOUSD', {
-      ...base,
-      sessions: {
-        timezone_offset: '+02:00',
-        quotes: { mon: [{ start: '01:00', end: '23:00' }] },
-      },
+describe('validateSymbolDefinition — based_on forks', () => {
+  it('inherits every mechanics and identity field from a catalog symbol', () => {
+    const input = validateSymbolDefinition('XNOUSD', { based_on: 'BTCUSD' });
+    expect(input.mechanics).toEqual({
+      point: 0.01, digits: 2, contractSize: 1, tickValue: 1,
+      lotStep: 0.01, minLot: 0.01, maxLot: 10_000, defaultSpread: 2500,
     });
-    expect(input.sessions?.quotes?.mon).toEqual([{ start: '01:00', end: '23:00' }]);
-    expect(input.sessions?.quotes?.sun).toEqual([]);
-    expect(input.sessions?.tradable).toEqual(input.sessions?.quotes);
+    expect(input.identity).toMatchObject({
+      assetClass: 'crypto', isCfd: true,
+      currencyBase: 'BTC', currencyQuote: 'USD', currencyProfit: 'USD', currencyMargin: 'USD',
+    });
+    expect(input.provenance).toEqual({ source: 'user', basedOn: 'BTCUSD' });
   });
 
-  it('tradable schedule may be shorter than quotes', () => {
+  it('overrides only the fields the script states, including false and zero', () => {
     const input = validateSymbolDefinition('XNOUSD', {
-      ...base,
-      sessions: {
-        timezone_offset: '-05:00',
-        quotes: { mon: [{ start: '00:00', end: '24:00' }] },
-        tradable: { mon: [{ start: '09:30', end: '16:00' }] },
-      },
+      based_on: 'BTCUSD',
+      contract_size: 50,
+      is_cfd: false,
+      default_spread: 0,
+      description: 'Forked BTC',
     });
-    expect(input.sessions?.tradable?.mon).toEqual([{ start: '09:30', end: '16:00' }]);
-    expect(input.sessions?.quotes?.timeZoneOffset).toBe('-05:00');
+    expect(input.mechanics?.contractSize).toBe(50);
+    expect(input.mechanics?.point).toBe(0.01); // inherited
+    expect(input.mechanics?.defaultSpread).toBe(0);
+    expect(input.identity?.isCfd).toBe(false);
+    expect(input.identity?.assetClass).toBe('crypto'); // inherited
+    expect(input.identity?.description).toBe('Forked BTC');
   });
 
-  it('rejects malformed sessions blocks', () => {
-    const withSessions = (sessions: unknown) => () =>
-      validateSymbolDefinition('XNOUSD', { ...base, sessions });
+  it('accepts a host-registered parent (the TEST fixture)', () => {
+    const input = validateSymbolDefinition('FORKTEST', { based_on: 'TEST' });
+    expect(input.provenance).toEqual({ source: 'user', basedOn: 'TEST' });
+    expect(input.mechanics?.contractSize).toBe(1);
+  });
 
-    expect(withSessions({ timezone_offset: '02:00', quotes: { mon: [] } })).toThrow(
-      /"sessions\.timezone_offset" must be a UTC offset/,
+  it('rejects an unknown parent', () => {
+    expect(() => validateSymbolDefinition('XNOUSD', { based_on: 'NOPE' })).toThrow(
+      /"based_on" references "NOPE", which is not a known symbol/,
     );
-    expect(withSessions({ timezone_offset: '+02:00' })).toThrow(/"sessions" needs at least one of "quotes" or "tradable"/);
-    expect(
-      withSessions({ timezone_offset: '+02:00', quotes: { mon: [{ start: '23:00', end: '01:00' }] } }),
-    ).toThrow(/must end after it starts/);
-    expect(
-      withSessions({ timezone_offset: '+02:00', quotes: { mon: [{ start: '9am', end: '17:00' }] } }),
-    ).toThrow(/needs start and end as "HH:MM"/);
-    expect(
-      withSessions({ timezone_offset: '+02:00', quotes: { funday: [] } }),
-    ).toThrow(/Unknown session day key "funday"/);
+  });
+
+  it('rejects a non-string or empty based_on', () => {
+    expect(() => validateSymbolDefinition('XNOUSD', { based_on: 123 })).toThrow(
+      /"based_on" must be a non-empty symbol name string/,
+    );
+    expect(() => validateSymbolDefinition('XNOUSD', { based_on: '  ' })).toThrow(
+      /"based_on" must be a non-empty symbol name string/,
+    );
+  });
+
+  it('validates the merged result, not just the overrides', () => {
+    expect(() => validateSymbolDefinition('XNOUSD', { based_on: 'BTCUSD', min_lot: 60_000 })).toThrow(
+      /"min_lot" \(60000\) must not exceed "max_lot" \(10000\)/,
+    );
   });
 });
 
@@ -288,6 +271,49 @@ describe('prepareSymbolDefinitions', () => {
     // definition is still in place and the invalid one was never registered.
     expect(resolveSymbol('XNOUSD').known).toBe(true);
     expect(resolveSymbol('BADUSD').known).toBe(false);
+  });
+
+  it('registers a name-only fork with the parent mechanics', () => {
+    const ast = parseOk(`candles({ symbol: "XNOUSD", instruments: { XNOUSD: { based_on: "BTCUSD" } } });`);
+    expect(prepareSymbolDefinitions(ast)).toEqual(['XNOUSD']);
+    const resolved = resolveSymbol('XNOUSD');
+    expect(resolved.known).toBe(true);
+    expect(resolved.mechanics.contractSize).toBe(1);
+    expect(resolved.mechanics.maxLot).toBe(10_000);
+    expect(resolved.identity.assetClass).toBe('crypto');
+    expect(resolved.provenance).toEqual({ source: 'user', basedOn: 'BTCUSD' });
+  });
+
+  it('rejects a fork of a sibling declared in the same script', () => {
+    const ast = parseOk(`
+      candles({ symbol: "AUSD", instruments: {
+        AUSD: { based_on: "BUSD" },
+        BUSD: ${XNO_DEF},
+      } });
+    `);
+    expect(() => prepareSymbolDefinitions(ast)).toThrow(
+      /"based_on" references "BUSD", which is not a known symbol/,
+    );
+  });
+
+  it('rejects a fork of the previous run\'s script definition', () => {
+    prepareSymbolDefinitions(parseOk(`candles({ symbol: "XNOUSD", instruments: { XNOUSD: ${XNO_DEF} } });`));
+    expect(resolveSymbol('XNOUSD').known).toBe(true);
+    const next = parseOk(`candles({ symbol: "FORKUSD", instruments: { FORKUSD: { based_on: "XNOUSD" } } });`);
+    expect(() => prepareSymbolDefinitions(next)).toThrow(
+      /"based_on" references "XNOUSD", which is not a known symbol/,
+    );
+    // The failed prepare left the previous layer untouched.
+    expect(resolveSymbol('XNOUSD').known).toBe(true);
+    expect(resolveSymbol('FORKUSD').known).toBe(false);
+  });
+
+  it('leaves the catalog untouched when an invalid fork throws', () => {
+    prepareSymbolDefinitions(parseOk(`candles({ symbol: "XNOUSD", instruments: { XNOUSD: ${XNO_DEF} } });`));
+    const bad = parseOk(`candles({ symbol: "FORKUSD", instruments: { FORKUSD: { based_on: "NOPE" } } });`);
+    expect(() => prepareSymbolDefinitions(bad)).toThrow(QuantScriptRuntimeError);
+    expect(resolveSymbol('XNOUSD').known).toBe(true);
+    expect(resolveSymbol('FORKUSD').known).toBe(false);
   });
 });
 

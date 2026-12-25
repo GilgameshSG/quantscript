@@ -9,9 +9,6 @@ import { DATA_REQUEST_DATASETS } from './data-request.ts';
 import {
   brokerConfigKeyError,
   symbolDefKeyError,
-  symbolSessionKeyError,
-  symbolSessionDayKeyError,
-  symbolSessionIntervalKeyError,
 } from './strategy-config.ts';
 
 // ── QuantScript Parser ───────────────────────────────────────────────────────
@@ -1015,29 +1012,6 @@ class QuantScriptParser extends EmbeddedActionsParser {
         for (const field of defProp.value.properties) {
           const message = symbolDefKeyError(field.key);
           if (message) this.argErrors.push(`Parse error: ${message}`);
-          if (field.key === 'sessions' && field.value.type === 'ObjectLiteral') {
-            this.checkSessionKeys(field.value);
-          }
-        }
-      }
-    }
-  }
-
-  private checkSessionKeys(sessionsObj: AST.ObjectLiteral): void {
-    for (const s of sessionsObj.properties) {
-      const sMessage = symbolSessionKeyError(s.key);
-      if (sMessage) this.argErrors.push(`Parse error: ${sMessage}`);
-      if ((s.key !== 'quotes' && s.key !== 'tradable') || s.value.type !== 'ObjectLiteral') continue;
-      for (const day of s.value.properties) {
-        const dMessage = symbolSessionDayKeyError(day.key);
-        if (dMessage) this.argErrors.push(`Parse error: ${dMessage}`);
-        if (day.value.type !== 'ArrayLiteral') continue;
-        for (const el of day.value.elements) {
-          if (el.type !== 'ObjectLiteral') continue;
-          for (const iv of el.properties) {
-            const iMessage = symbolSessionIntervalKeyError(iv.key);
-            if (iMessage) this.argErrors.push(`Parse error: ${iMessage}`);
-          }
         }
       }
     }

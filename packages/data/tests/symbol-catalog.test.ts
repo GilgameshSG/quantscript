@@ -1,5 +1,5 @@
-// Canonical symbol catalog: pinned mechanics, identity, sessions, user layer and
-// the resolver's precedence (user > venue > catalog).
+// Canonical symbol catalog: pinned mechanics, identity, user layer and the
+// resolver's precedence (user > venue > catalog). Sessions are venue-only.
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -10,11 +10,12 @@ import {
   getSymbolDefaults,
   listCatalogSymbols,
   normalizeSymbolKey,
+  registerHostSymbol,
   registerSymbol,
   registerUserSymbol,
   resetUserSymbols,
+  resolveBaseSymbol,
   resolveSymbol,
-  sessionStatusAt,
   type CanonicalSessionDay,
   type CanonicalSessionInterval,
   type CanonicalSymbolSessions,
@@ -115,28 +116,16 @@ describe('catalog identity', () => {
   });
 });
 
-describe('catalog sessions', () => {
-  it('ships the verified XAUUSD quote schedule and nothing invented elsewhere', () => {
-    const xau = getCatalogSymbol('XAUUSD')!.sessions;
-    expect(xau.quotes).not.toBeNull();
-    expect(xau.quotes!.timeZoneOffset).toBe('+03:00');
-    expect(xau.quotes!.mon).toEqual([{ start: '01:00', end: '23:59' }]);
-    expect(xau.quotes!.fri).toEqual([{ start: '01:00', end: '23:59' }]);
-    expect(xau.quotes!.sat).toEqual([]);
-    expect(xau.quotes!.sun).toEqual([]);
-    expect(xau.tradable).toBeNull();
-
-    for (const symbol of ['ETHUSD', 'SOLUSD', 'XRPUSD', 'BNBUSD', 'DOGEUSD', 'EURUSD', 'GBPUSD', 'AAPL', 'SPY']) {
-      expect(getCatalogSymbol(symbol)!.sessions).toEqual(NO_SESSIONS);
+describe('catalog rows carry no session schedule', () => {
+  it('never ships sessions on a catalog row', () => {
+    for (const symbol of listCatalogSymbols()) {
+      expect('sessions' in getCatalogSymbol(symbol)!).toBe(false);
     }
   });
 
-  it('ships the verified BTCUSD 24/7 schedule', () => {
-    const btc = getCatalogSymbol('BTCUSD')!.sessions;
-    expect(btc.quotes).not.toBeNull();
-    for (const day of CANONICAL_SESSION_DAYS) {
-      expect(btc.quotes![day]).toEqual([{ start: '00:00', end: '23:59' }]);
-    }
+  it('resolves with NO_SESSIONS when no venue overlay declares any', () => {
+    expect(resolveSymbol('XAUUSD').sessions).toEqual(NO_SESSIONS);
+    expect(resolveSymbol('BTCUSD').sessions).toEqual(NO_SESSIONS);
   });
 });
 
@@ -167,10 +156,6 @@ describe('resolveSymbol — user layer', () => {
     registerUserSymbol('XNOUSD', {
       mechanics: { point: 0.01, digits: 2, contractSize: 100, lotStep: 0.01, minLot: 0.01, maxLot: 50, tickValue: 1 },
       identity: { assetClass: 'crypto', isCfd: true, currencyBase: 'XNO', currencyProfit: 'USD' },
-      sessions: {
-        quotes: schedule({ mon: [{ start: '00:00', end: '23:59' }], tue: [{ start: '00:00', end: '23:59' }] }),
-        tradable: null,
-      },
     });
 
     const r = resolveSymbol('XNOUSD');
@@ -181,7 +166,6 @@ describe('resolveSymbol — user layer', () => {
     expect(r.identity.isCfd).toBe(true);
     expect(r.identity.currencyBase).toBe('XNO');
     expect(r.identity.currencyQuote).toBe('USD');
-    expect(r.sessions.quotes).not.toBeNull();
     expect(r.provenance?.source).toBe('user');
     expect(getSymbolDefaults('XNOUSD').contractSize).toBe(100);
   });
@@ -195,7 +179,7 @@ describe('resolveSymbol — user layer', () => {
     expect(r.mechanics.digits).toBe(2); // untouched catalog value
     expect(r.identity.assetClass).toBe('commodity'); // catalog identity kept
     expect(r.identity.isCfd).toBe(true);
-    expect(r.sessions.quotes).not.toBeNull(); // catalog sessions kept
+    expect(r.sessions).toEqual(NO_SESSIONS); // catalog ships no session schedule
     expect(getSymbolDefaults('XAUUSD').contractSize).toBe(50);
   });
 
@@ -266,13 +250,13 @@ describe('resolveSymbol — venue overlay', () => {
     expect(r.mechanics.point).toBe(0.1);
   });
 
-  it('lets a venue sessions pair override the catalog schedules', () => {
+  it('takes sessions from the venue overlay alone (no catalog fallback)', () => {
     const venueTradable = schedule({
       mon: [{ start: '08:00', end: '17:00' }],
     });
     const r = resolveSymbol('XAUUSD', { venue: { sessions: { tradable: venueTradable } } });
     expect(r.sessions.tradable).toBe(venueTradable);
-    expect(r.sessions.quotes).not.toBeNull();
+    expect(r.sessions.quotes).toBeNull();
   });
 
   it('lets a user definition beat the venue', () => {
@@ -282,41 +266,38 @@ describe('resolveSymbol — venue overlay', () => {
   });
 });
 
-describe('sessionStatusAt', () => {
-  // 2026-09-02 is a Wednesday, 09-05 a Saturday.
-  const WED_2 = Date.UTC(2026, 8, 2);
-  const SAT_5 = Date.UTC(2026, 8, 5);
-
-  it('reports XAUUSD open on a Wednesday and closed on a Saturday', () => {
-    const xau = getCatalogSymbol('XAUUSD')!.sessions;
-    expect(sessionStatusAt(xau, WED_2 + 12 * 3600_000)).toBe('open');
-    expect(sessionStatusAt(xau, SAT_5 + 12 * 3600_000)).toBe('closed');
+describe('resolveBaseSymbol — fork parent lookup', () => {
+  it('ignores a script-layer definition (neither sibling nor stale run)', () => {
+    registerUserSymbol('XNOUSD', { mechanics: { contractSize: 100 } });
+    expect(resolveSymbol('XNOUSD').known).toBe(true);
+    expect(resolveBaseSymbol('XNOUSD').known).toBe(false);
   });
 
-  it('reports a 24/7 symbol open all week (the midnight artifact is filtered)', () => {
-    const btc = getCatalogSymbol('BTCUSD')!.sessions;
-    expect(sessionStatusAt(btc, SAT_5 + 12 * 3600_000)).toBe('open');
+  it('sees host-layer definitions', () => {
+    registerHostSymbol('HOSTONLY', { mechanics: { contractSize: 7 } });
+    const base = resolveBaseSymbol('HOSTONLY');
+    expect(base.known).toBe(true);
+    expect(base.mechanics.contractSize).toBe(7);
   });
 
-  it('treats a missing pair or schedule as always open', () => {
-    expect(sessionStatusAt(null, WED_2)).toBe('open');
-    expect(sessionStatusAt(NO_SESSIONS, WED_2)).toBe('open');
+  it('resolves catalog symbols and their aliases', () => {
+    const base = resolveBaseSymbol('xau/usd');
+    expect(base.known).toBe(true);
+    expect(base.symbol).toBe('XAUUSD');
+    expect(base.mechanics.contractSize).toBe(100);
+    expect(base.identity.assetClass).toBe('commodity');
   });
 
-  it('prefers the tradable schedule when present', () => {
-    const quotes = schedule(
-      Object.fromEntries(CANONICAL_SESSION_DAYS.map((d) => [d, [{ start: '00:00', end: '23:59' }]])) as
-        Record<CanonicalSessionDay, CanonicalSessionInterval[]>,
-    );
-    const tradable = schedule({
-      mon: [{ start: '08:00', end: '17:00' }],
-      tue: [{ start: '08:00', end: '17:00' }],
-      wed: [{ start: '08:00', end: '17:00' }],
-      thu: [{ start: '08:00', end: '17:00' }],
-      fri: [{ start: '08:00', end: '17:00' }],
-    });
-    const pair = { quotes, tradable };
-    expect(sessionStatusAt(pair, WED_2 + 12 * 3600_000)).toBe('open');
-    expect(sessionStatusAt(pair, SAT_5 + 12 * 3600_000)).toBe('closed');
+  it('reports known:false for an unknown parent', () => {
+    expect(resolveBaseSymbol('NOPE').known).toBe(false);
+  });
+
+  it('does not read or poison the script-aware resolve cache', () => {
+    registerUserSymbol('XAUUSD', { mechanics: { contractSize: 50 } });
+    expect(resolveSymbol('XAUUSD').mechanics.contractSize).toBe(50); // cache populated
+    expect(resolveBaseSymbol('XAUUSD').mechanics.contractSize).toBe(100); // ignores cache
+    registerUserSymbol('XNOUSD', { mechanics: { contractSize: 100 } });
+    resolveBaseSymbol('XNOUSD');
+    expect(resolveSymbol('XNOUSD').known).toBe(true); // base lookup did not cache known:false
   });
 });

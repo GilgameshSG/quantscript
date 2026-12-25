@@ -10,7 +10,7 @@
 // needs to know about it.
 
 import type { Candle } from '@quantscript/data';
-import { getSymbolDefaults, resolveSymbol, sessionStatusAt } from '@quantscript/data';
+import { getSymbolDefaults, resolveSymbol } from '@quantscript/data';
 import type {
   Direction, Order, StrategyConfig, TradingResult,
 } from './types.ts';
@@ -927,8 +927,6 @@ export class SimBroker implements CanonicalBroker {
     const leverage = this.engine.config.leverage;
     const spread = this.engine.config.spread ?? 0;
     const q = this.getQuotes();
-    const bar = this.formingBar ?? this.engine.getLastBar();
-    const sessionStatus = bar ? sessionStatusAt(resolved.sessions, bar.time * 1000) : 'open';
 
     return {
       symbol: resolved.symbol,
@@ -950,8 +948,6 @@ export class SimBroker implements CanonicalBroker {
       last: q.last,
       assetClass: resolved.identity.assetClass,
       isCfd: resolved.identity.isCfd,
-      sessions: resolved.sessions,
-      sessionStatus,
     };
   }
 

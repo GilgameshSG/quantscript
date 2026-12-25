@@ -5,8 +5,12 @@
 // Shows how to trade a symbol the built-in catalog does not carry. XNOUSD is
 // not one of the catalogued symbols, so without a definition the run stops with
 // "Unknown symbol". Declaring it in candles({ instruments }) supplies the
-// contract mechanics (contract size, point, lot bounds) and its sessions; the
-// engine, trade.contractSize() and trade.symbolInfo() then use that definition.
+// contract mechanics (contract size, point, lot bounds); the engine,
+// trade.contractSize() and trade.symbolInfo() then use that definition.
+//
+// Need the same mechanics as an existing symbol and only a different name?
+// Inherit them with one line:
+//   instruments: { XNOUSD: { based_on: "BTCUSD" } }
 //
 // DATA     mybacktests/ohlc-fixtures/XNOUSD_15m_2025-01.csv — a small synthetic
 //          fixture (320 bars, January 2025). No real XNOUSD feed is shipped.
@@ -54,28 +58,7 @@ candles({
       default_spread: 10,
       currency_base: "XNO",
       currency_profit: "USD",
-      currency_margin: "USD",
-      sessions: {
-        timezone_offset: "+00:00",
-        quotes: {
-          sun: [],
-          mon: [{ start: "00:00", end: "23:59" }],
-          tue: [{ start: "00:00", end: "23:59" }],
-          wed: [{ start: "00:00", end: "23:59" }],
-          thu: [{ start: "00:00", end: "23:59" }],
-          fri: [{ start: "00:00", end: "23:59" }],
-          sat: []
-        },
-        tradable: {
-          sun: [],
-          mon: [{ start: "00:00", end: "23:00" }],
-          tue: [{ start: "00:00", end: "23:00" }],
-          wed: [{ start: "00:00", end: "23:00" }],
-          thu: [{ start: "00:00", end: "23:00" }],
-          fri: [{ start: "00:00", end: "23:00" }],
-          sat: []
-        }
-      }
+      currency_margin: "USD"
     }
   }
 });
@@ -99,7 +82,7 @@ event.onCandle((candle) => {
 
   if (candleIndex == 0) {
     let info = trade.symbolInfo(sym);
-    console.log("EX3_MECHANICS " + info.contractSize + " " + info.assetClass + " " + info.isCfd + " " + info.sessionStatus);
+    console.log("EX3_MECHANICS " + info.contractSize + " " + info.assetClass + " " + info.isCfd);
   }
 
   if (isNaN(fastMA) || isNaN(slowMA)) {

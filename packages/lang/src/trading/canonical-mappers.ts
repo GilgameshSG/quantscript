@@ -350,9 +350,10 @@ export function brokerAccountToQSAccountView(info: BrokerAccountInfo, positions 
  * Quote fields default to 0 — canonical gateways don't push quotes through the
  * symbol-info endpoint; callers overlay live quotes separately.
  *
- * Identity and sessions resolve through the canonical catalog with the venue
- * record as an overlay, so a gateway's instrument list and the sim broker
- * report the same asset class, CFD flag and session schedule.
+ * Identity resolves through the canonical catalog with the venue record as an
+ * overlay. Sessions are venue-only: the schedule comes from the venue record
+ * (NO_SESSIONS when none is published) and sessionStatus from the venue's
+ * trading hours ('open' when the venue is silent).
  */
 export function brokerInstrumentToQSSymbolInfoView(info: BrokerInstrumentInfo): QSSymbolInfoView {
   const resolved = resolveSymbol(info.symbol, { venue: brokerInstrumentVenueRecord(info) });
@@ -376,6 +377,7 @@ export function brokerInstrumentToQSSymbolInfoView(info: BrokerInstrumentInfo): 
     assetClass: resolvedAssetClass(info.symbol, resolved),
     isCfd: resolved.identity.isCfd,
     sessions: resolved.sessions,
+    sessionStatus: info.tradingHours ? (info.tradingHours.isOpen ? 'open' : 'closed') : 'open',
   };
 }
 

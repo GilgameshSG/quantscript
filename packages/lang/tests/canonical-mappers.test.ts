@@ -259,7 +259,7 @@ describe('brokerInstrumentToQSSymbolInfo — catalog-first identity', () => {
 });
 
 describe('brokerInstrumentToQSSymbolInfoView — identity and sessions', () => {
-  it('reports catalog identity and overlays venue sessions on the catalog schedule', () => {
+  it('reports catalog identity and the venue session schedule', () => {
     const venueQuotes = {
       timeZoneOffset: '-05:00',
       sun: [] as { start: string; end: string }[],
@@ -277,12 +277,20 @@ describe('brokerInstrumentToQSSymbolInfoView — identity and sessions', () => {
     expect(view.sessions?.tradable).toBeNull();
   });
 
-  it('keeps the catalog schedule when the venue publishes none', () => {
+  it('reports no sessions when the venue publishes none (no catalog fallback)', () => {
     const view = brokerInstrumentToQSSymbolInfoView(instrument({
       symbol: 'XAUUSD', contractSize: 100, point: 0.01, digits: 2,
       sessions: { quotes: null, tradable: null },
     }));
-    expect(view.sessions?.quotes?.mon).toEqual([{ start: '01:00', end: '23:59' }]);
+    expect(view.sessions).toEqual({ quotes: null, tradable: null });
+  });
+
+  it('derives sessionStatus from venue trading hours and defaults to open when silent', () => {
+    expect(brokerInstrumentToQSSymbolInfoView(instrument()).sessionStatus).toBe('open');
+    const closed = brokerInstrumentToQSSymbolInfoView(instrument({
+      tradingHours: { open: '01:00', close: '23:59', timezone: 'UTC', isOpen: false },
+    }));
+    expect(closed.sessionStatus).toBe('closed');
   });
 
   it('reports an unrecognised symbol as unknown with no sessions', () => {
