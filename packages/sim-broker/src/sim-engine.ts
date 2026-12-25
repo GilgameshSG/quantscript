@@ -197,7 +197,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     this.reset();
   }
 
-  /** Set execution mode. In 'forwardtest' mode, strategy.* calls are gated to only new bars. In 'live' mode, fill simulation is skipped. */
+  /** Set execution mode. In 'forwardtest' mode, order() is gated to only new bars. In 'live' mode, fill simulation is skipped. */
   setExecutionMode(mode: 'backtest' | 'forwardtest' | 'live'): void {
     this.executionMode = mode;
     if (mode === 'backtest') {
@@ -224,23 +224,17 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     qtyType?: QtyType,
     limit?: number,
     stop?: number,
-    _ocaGroup?: string,
-    _ocaType?: number,
     comment?: string,
     symbol?: string,
     stopLoss?: number,
     takeProfit?: number,
   ): void {
     if (this.isForwardtestModeOldBar()) return;
-    if (!this.isDirectionAllowed(direction)) {
-      this.logDebug(`[TE] order("${id}") ignored: direction "${direction}" restricted by strategy declaration`);
-      return;
-    }
     if (!this.checkRiskAllowed(direction)) {
       this.logDebug(`[TE] order("${id}") ignored: risk management blocked ${direction} order`);
       return;
     }
-    // Note: pyramiding check removed — trade.* API requires explicit qty, no default position sizing
+    // Position-model resolution (netting close/add, hedging) happens at fill time in fillOrder.
     const orderType: OrderType =
       limit != null && stop != null ? 'stop_limit'
       : limit != null ? 'limit'
@@ -833,62 +827,12 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   // ── Getters inherited from AbstractTradeEngine ──────────────────────────────────
   // getPositionAvgPrice, getWinTradeCount, getLossTradeCount, getEvents,
   // getOpenTrades, getPendingOrders, getPendingExits, clearAllPending,
-  // setExternalCash, syncExternalPositions, isDirectionAllowed, emitEvent, log
+  // setExternalCash, syncExternalPositions, emitEvent, log
 
   // ── Live Mode: Broker State Injection ──────────────────────────────────────────
   // These methods are called by the BrokerStateSync to reconcile engine state
   // with broker-authoritative data. In live mode, the engine does not simulate fills;
-  // instead, fills are injected from the broker's reported trades.
-
-  /**
-   * Inject a broker-reported fill into the engine's trade tracking.
-   * Creates an open trade (or closes an existing one) based on the fill direction.
-   * Does NOT simulate any price — uses the actual fill price from the broker.
-   */
-  recordExternalFill(
-    entryId: string,
-    direction: Direction,
-    fillPrice: number,
-    qty: number,
-    barIndex: number,
-    commission: number,
-    brokerOrderId: string,
-  ): void {
-    // Check if this is a closing fill (direction opposite to an open trade)
-    const oppositeTrade = this.openTrades.find(t => t.entryId === entryId && t.direction !== direction);
-    if (oppositeTrade) {
-      const closeQty = Math.min(qty, oppositeTrade.qty);
-      const closedLeg = this.closeTrade(oppositeTrade, fillPrice, closeQty, barIndex, commission);
-      if (closedLeg) {
-        const legQty = closedLeg.closeQty ?? closedLeg.qty;
-        this.emitEvent('exit_filled', barIndex, entryId, closedLeg.direction, fillPrice, legQty,
-          `External close "${entryId}" at ${fillPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`);
-        this.logDebug(`[TE] External fill: close "${entryId}" ${closedLeg.direction} ${legQty} @ ${this.formatPrice(fillPrice, closedLeg.symbol)}`);
-      }
-      return;
-    }
-
-    // Check if this is a pyramiding fill (same direction as an open trade)
-    const sameTrade = this.openTrades.find(t => t.entryId === entryId && t.direction === direction);
-    if (sameTrade) {
-      const totalQty = sameTrade.qty + qty;
-      const avgPrice = (sameTrade.entryPrice * sameTrade.qty + fillPrice * qty) / totalQty;
-      sameTrade.entryPrice = avgPrice;
-      sameTrade.qty = totalQty;
-      sameTrade.commission += commission;
-      this.cash -= (fillPrice * qty) * (direction === 'buy' ? 1 : -1) + commission;
-      this.emitEvent('entry_filled', barIndex, entryId, direction, fillPrice, qty,
-        `External pyramid "${entryId}" ${direction} +${qty} @ ${fillPrice.toFixed(2)}, total: ${totalQty}`);
-      this.logDebug(`[TE] External fill: pyramid "${entryId}" ${direction} +${qty} @ ${this.formatPrice(fillPrice, sameTrade.symbol)}, total: ${totalQty}`);
-      return;
-    }
-
-    // New trade
-    this.openTrade(entryId, direction, fillPrice, qty, barIndex, commission, undefined);
-    this.emitEvent('entry_filled', barIndex, entryId, direction, fillPrice, qty,
-      `External open "${entryId}" ${direction} ${qty} @ ${fillPrice.toFixed(2)}`);
-    this.logDebug(`[TE] External fill: open "${entryId}" ${direction} ${qty} @ ${this.formatPrice(fillPrice)}`);
-  }
+  // open positions are synced from the broker via syncExternalPositions().
 
   /**
    * Record that a broker-side order was cancelled or rejected.
@@ -1298,6 +1242,11 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       return this.resolveNettingEntry(order, fillPrice, qty, bar, barIndex, isMaker);
     }
 
+    if (resolution === 'add') {
+      // Netting: same-direction order adds volume to the existing position (#166).
+      return this.resolveNettingAdd(order, fillPrice, qty, bar, barIndex, entryCommission);
+    }
+
     // resolution === 'hedge': open new position alongside existing ones
     if (!this.cashCoversEntry(order.direction, fillPrice, qty, entryCommission, order.symbol)) {
       this.rejectForInsufficientCash(order, fillPrice, qty, barIndex);
@@ -1416,6 +1365,132 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       remaining -= closeQty;
     }
     return { residualQty: remaining, cash, trades: trades.filter(t => t.qty > QTY_EPSILON) };
+  }
+
+  /**
+   * Netting: a same-direction order adds volume to the single net position
+   * (MT5 semantics: qty sums, entryPrice becomes the volume-weighted average;
+   * ticket/entryId/entryBar are preserved; commission is per deal).
+   */
+  private resolveNettingAdd(order: Order, fillPrice: number, qty: number, bar: Candle, barIndex: number, entryCommission: number): OrderOutcomeKind {
+    const target = this.openTrades
+      .filter(t => t.symbol === order.symbol && t.direction === order.direction)
+      .sort((a, b) => a.seqId - b.seqId)[0];
+
+    // The existing position is already in usedMargin and its cost is already
+    // debited from cash, so live-state checks with the add-on qty test exactly
+    // the increment. No projection needed (unlike the reversal pre-check, #163).
+    if (!this.cashCoversEntry(order.direction, fillPrice, qty, entryCommission, order.symbol)) {
+      this.rejectForInsufficientCash(order, fillPrice, qty, barIndex);
+      return 'rejected';
+    }
+    if (!this.marginCoversEntry(order, fillPrice, qty, bar)) {
+      this.rejectForInsufficientMargin(order, fillPrice, qty, bar, barIndex);
+      return 'rejected';
+    }
+
+    const totalQty = target.qty + qty;
+    target.entryPrice = (target.entryPrice * target.qty + fillPrice * qty) / totalQty;
+    target.qty = totalQty;
+    target.commission += entryCommission;
+
+    const cost = fillPrice * qty;
+    if (order.direction === 'buy') {
+      this.cash -= cost + entryCommission;
+      if (this.cash < 0 && this.cash > -MONEY_EPSILON) this.cash = 0;
+    } else {
+      this.cash += cost - entryCommission;
+    }
+
+    this.rearmNettingBrackets(target, order, barIndex);
+
+    this.addActivityFill(order.orderType, order.symbol, qty, fillPrice);
+    this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, qty,
+      `Added ${order.direction} "${order.id}" to net position "${target.entryId}" @ ${fillPrice.toFixed(2)}, qty: ${qty}, total: ${totalQty}, avg: ${target.entryPrice.toFixed(2)}`);
+    this.logDebug(`[TE bar ${barIndex}] FILL netting add "${order.id}" ${order.direction} ${qty} @ ${this.formatPrice(fillPrice, order.symbol)}, total ${totalQty} @ ${this.formatPrice(target.entryPrice, order.symbol)}`);
+    return 'filled';
+  }
+
+  /**
+   * Re-arm brackets at the merged qty after a netting add. Mirrors
+   * modifyPosition's remove+recreate pattern:
+   *  - Per-leg replacement: a leg the add-on specifies replaces the position's
+   *    level, an unspecified leg keeps the existing level.
+   *  - An add-on-supplied level is validated against the merged VWAP entry; an
+   *    inverted level is rejected with a broker.warning and the existing leg
+   *    (if any) is kept. Preserved levels skip that guard (refPrice null):
+   *    a level moved by modifyPosition may legitimately cross the new VWAP.
+   *  - Trailing-stop fields on a preserved leg carry over to the re-armed exit.
+   */
+  private rearmNettingBrackets(trade: Trade, addOn: Order, barIndex: number): void {
+    const attached = (e: ExitOrder): boolean =>
+      (e.fromTicket != null ? e.fromTicket === trade.ticket : e.fromEntryId === trade.entryId)
+      && (e.id.startsWith('bracket-sl:') || e.id.startsWith('bracket-tp:'));
+    const existing = this.pendingExits.filter(attached);
+    if (existing.length === 0 && addOn.stopLoss == null && addOn.takeProfit == null) return;
+
+    const isBuy = trade.direction === 'buy';
+    const rejectAddOnLeg = (leg: 'SL' | 'TP', level: number): void => {
+      const msg = `Bracket ${leg} ${this.formatPrice(level, trade.symbol)} rejected on netting add for ${trade.direction} "${trade.entryId}" @ ${this.formatPrice(trade.entryPrice, trade.symbol)}: ` +
+        (leg === 'SL'
+          ? (isBuy ? 'stopLoss must be below the merged average entry price' : 'stopLoss must be above the merged average entry price')
+          : (isBuy ? 'takeProfit must be above the merged average entry price' : 'takeProfit must be below the merged average entry price')) +
+        ' — add-on leg ignored (MT5 would reject with retcode 10016: Invalid stops)';
+      this.logWarn(`[TE bar ${barIndex}] ${msg}`);
+      this.runLogger?.emit('broker.warning', 'WARN', 'engine', {
+        message: msg,
+        ticket: trade.seqId,
+        orderId: addOn.id,
+        side: trade.direction,
+        leg,
+        level,
+        fillPrice: trade.entryPrice,
+        barIndex,
+      });
+    };
+
+    const existingSl = existing.find(e => e.id.startsWith('bracket-sl:'));
+    const existingTp = existing.find(e => e.id.startsWith('bracket-tp:'));
+    let sl = existingSl?.stopPrice;
+    if (addOn.stopLoss != null) {
+      const valid = isBuy ? addOn.stopLoss < trade.entryPrice : addOn.stopLoss > trade.entryPrice;
+      if (valid) sl = addOn.stopLoss;
+      else rejectAddOnLeg('SL', addOn.stopLoss);
+    }
+    let tp = existingTp?.limitPrice;
+    if (addOn.takeProfit != null) {
+      const valid = isBuy ? addOn.takeProfit > trade.entryPrice : addOn.takeProfit < trade.entryPrice;
+      if (valid) tp = addOn.takeProfit;
+      else rejectAddOnLeg('TP', addOn.takeProfit);
+    }
+
+    this.pendingExits = this.pendingExits.filter(e => !attached(e));
+    if (sl == null && tp == null) return;
+
+    const syntheticOrder: Order = {
+      id: trade.entryId,
+      direction: trade.direction,
+      qty: trade.qty,
+      qtyType: 'fixed',
+      orderType: 'market',
+      stopLoss: sl,
+      takeProfit: tp,
+      barIndex,
+      status: 'pending',
+      seqId: trade.seqId,
+    };
+    this.createBracketExits(syntheticOrder, trade, barIndex, null);
+
+    const carryTrailing = (source: ExitOrder | undefined, prefix: string): void => {
+      if (!source || (source.trailPoints == null && source.trailOffset == null && source.trailingStopPrice == null)) return;
+      const created = this.pendingExits.find(e => e.id.startsWith(prefix) && attached(e));
+      if (!created) return;
+      if (source.trailPoints != null) created.trailPoints = source.trailPoints;
+      if (source.trailOffset != null) created.trailOffset = source.trailOffset;
+      if (source.trailingStopPrice != null) created.trailingStopPrice = source.trailingStopPrice;
+    };
+    carryTrailing(existingSl, 'bracket-sl:');
+    carryTrailing(existingTp, 'bracket-tp:');
   }
 
   /** Cash-only accounts must cover the full notional + fee on buys; MT5 rejects with retcode 10019 (no money). */
@@ -1874,7 +1949,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   }
 
   // ── Private: Helpers ────────────────────────────────────────────────────────────
-  // isDirectionAllowed, emitEvent, log inherited from AbstractTradeEngine
+  // emitEvent, log inherited from AbstractTradeEngine
 
   private logNotice(message: string): void {
     if (this.logFn) this.logFn(message, LogLevel.NOTICE, 'trade');

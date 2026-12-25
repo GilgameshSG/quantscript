@@ -85,7 +85,7 @@ describe('SimEngine fee_model resolution', () => {
   it('charges no commission on a round turn without fee_model', () => {
     const engine = createEngine();
     engine.beginBar(makeBar(), 0);
-    engine.order('entry', 'buy', 2, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+    engine.order('entry', 'buy', 2, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
     engine.beginBar(makeBar(), 1); // market entry fills
     engine.beginBar(makeBar({ high: 112, close: 111 }), 2); // bracket TP fires
     const closed = engine.finalize().closedTrades;
@@ -100,7 +100,7 @@ describe('SimEngine two-sided fee charging', () => {
   it('per-lot fee is charged on BOTH the entry and the exit fill', () => {
     const engine = createEngine({ executionOverrides: { fee_model: 'per-lot', per_lot_fee: 10 } });
     engine.beginBar(makeBar(), 0);
-    engine.order('entry', 'buy', 2, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+    engine.order('entry', 'buy', 2, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
     engine.beginBar(makeBar(), 1); // market entry fills @ 100 → $20 entry fee
     engine.beginBar(makeBar({ high: 112, close: 111 }), 2); // bracket TP fires → $20 exit fee
 
@@ -116,7 +116,7 @@ describe('SimEngine two-sided fee charging', () => {
   it('percent fee is charged on BOTH the entry and the exit fill', () => {
     const engine = createEngine({ executionOverrides: { fee_model: 'percent', fee_percent: 0.1 } });
     engine.beginBar(makeBar(), 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
     engine.beginBar(makeBar(), 1); // entry @ 100: 0.1% of $100 = $0.10
     engine.beginBar(makeBar({ high: 112, close: 111 }), 2); // TP @ 110: 0.1% of $110 = $0.11
 
@@ -150,7 +150,7 @@ describe('SimEngine two-sided fee charging', () => {
     // 150 units @ 100 → notional 15k, margin 7.5k fits capital 10k at entry;
     // the crash to 30 drives equity negative → stop-out.
     // SL sits below the crash bar's low so liquidation (not the bracket) closes.
-    engine.order('liq', 'buy', 150, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 10, 140);
+    engine.order('liq', 'buy', 150, 'fixed', undefined, undefined, undefined, undefined, 10, 140);
     engine.beginBar(makeBar(), 1); // entry @ 100 → $1.50 entry fee (no symbol → 150 lots)
     engine.beginBar(makeBar({ open: 80, high: 82, low: 20, close: 30 }), 2); // crash → liquidation
 

@@ -24,7 +24,7 @@ describe('exact break-even trade classification (issue #103)', () => {
   it('counts a $20 gross / $20 fee trade as even with zero P&L', () => {
     const engine = createEngine();
     engine.beginBar(flat(0, 1.1), 0);
-    engine.order('long', 'buy', 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+    engine.order('long', 'buy', 100, 'fixed', undefined, undefined, undefined, 'XAUUSD');
     engine.beginBar(flat(1, 1.1), 1);
     const open = (engine as any).openTrades[0];
     engine.closeByTicket(open.seqId);
@@ -39,7 +39,7 @@ describe('exact break-even trade classification (issue #103)', () => {
   it('still classifies a genuinely losing trade as loss, not even', () => {
     const engine = createEngine();
     engine.beginBar(flat(0, 1.1), 0);
-    engine.order('long', 'buy', 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+    engine.order('long', 'buy', 100, 'fixed', undefined, undefined, undefined, 'XAUUSD');
     engine.beginBar(flat(1, 1.1), 1);
     const open = (engine as any).openTrades[0];
     engine.closeByTicket(open.seqId);

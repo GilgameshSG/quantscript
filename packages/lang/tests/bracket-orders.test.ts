@@ -39,7 +39,7 @@ describe('Bracket Orders — Market Order', () => {
 
     // Bar 0: submit market order with SL=95, TP=110
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-1', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+    engine.order('long-1', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
     // Order is pending (submitted after beginBar processing)
     expect(engine.getPendingOrders()).toHaveLength(1);
@@ -72,7 +72,7 @@ describe('Bracket Orders — Market Order', () => {
 
     // Bar 0: submit market order with SL=95
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95);
+    engine.order('long-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95);
 
     // Bar 1: market order fills
     engine.beginBar(makeBar({ open: 100, high: 102, low: 98, close: 100 }), 1);
@@ -95,7 +95,7 @@ describe('Bracket Orders — Market Order', () => {
 
     // Bar 0: submit market order with TP=110
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-tp', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+    engine.order('long-tp', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
 
     // Bar 1: market order fills
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 1);
@@ -122,7 +122,7 @@ describe('Bracket Orders — Limit Order', () => {
 
     // Bar 0: submit limit buy at 95 with SL=90, TP=105
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('limit-long', 'buy', 1, 'fixed', 95, undefined, undefined, undefined, undefined, undefined, 90, 105);
+    engine.order('limit-long', 'buy', 1, 'fixed', 95, undefined, undefined, undefined, 90, 105);
 
     // Bar 1: limit not filled yet (bar low=98 > limit=95)
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 1);
@@ -157,7 +157,7 @@ describe('Bracket Orders — Stop Order', () => {
 
     // Bar 0: submit stop buy at 105 with SL=100, TP=115
     engine.beginBar(makeBar({ open: 100, high: 103, low: 98, close: 100 }), 0);
-    engine.order('stop-long', 'buy', 1, 'fixed', undefined, 105, undefined, undefined, undefined, undefined, 100, 115);
+    engine.order('stop-long', 'buy', 1, 'fixed', undefined, 105, undefined, undefined, 100, 115);
 
     // Bar 1: stop not triggered yet (bar high=103 < stop=105)
     engine.beginBar(makeBar({ open: 100, high: 103, low: 98, close: 100 }), 1);
@@ -192,7 +192,7 @@ describe('Bracket Orders — Short Position', () => {
 
     // Bar 0: submit short market order with SL=105, TP=90
     engine.beginBar(makeBar({ open: 100, high: 103, low: 98, close: 100 }), 0);
-    engine.order('short-1', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 105, 90);
+    engine.order('short-1', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, 105, 90);
 
     // Bar 1: market order fills
     engine.beginBar(makeBar({ open: 100, high: 103, low: 98, close: 100 }), 1);
@@ -223,7 +223,7 @@ describe('modifyPosition — Update SL/TP on open positions', () => {
 
     // Bar 0: open position with SL=95, TP=110
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-mod', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+    engine.order('long-mod', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
     // Bar 1: fills
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 1);
@@ -253,7 +253,7 @@ describe('modifyPosition — Update SL/TP on open positions', () => {
 
     // Bar 0: open position with SL=95 only
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-rem', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95);
+    engine.order('long-rem', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95);
 
     // Bar 1: fills
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 1);
@@ -340,7 +340,7 @@ describe('SimBroker — Bracket Order Integration', () => {
 
     // Begin bar 0 and open a position
     broker.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-broker', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+    engine.order('long-broker', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
     // Bar 1: fills
     broker.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 1);
@@ -385,7 +385,7 @@ describe('SimBroker — Bracket Order Integration', () => {
     const engine = broker.engine_;
 
     broker.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-inv', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+    engine.order('long-inv', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
     broker.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 1);
 
     const positions = broker.trade.positions();
@@ -407,7 +407,7 @@ describe('SimBroker — Bracket Order Integration', () => {
     const engine = broker.engine_;
 
     broker.beginBar(makeBar({ open: 100, high: 101, low: 99, close: 100 }), 0);
-    engine.order('seed', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 130, 85);
+    engine.order('seed', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, 130, 85);
     broker.beginBar(makeBar({ open: 100, high: 101, low: 99, close: 100 }), 1);
 
     // Price runs up to 110 — basket TP rebases to 105 (above entry 100)
@@ -431,7 +431,7 @@ describe('Bracket Orders — double-close guard (SL and TP in one bar)', () => {
 
     // Bar 0: submit market order with SL=95 and TP=110
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 0);
-    engine.order('long-both', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+    engine.order('long-both', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
     // Bar 1: fills at 100, both bracket exits created
     engine.beginBar(makeBar({ open: 100, high: 105, low: 98, close: 100 }), 1);

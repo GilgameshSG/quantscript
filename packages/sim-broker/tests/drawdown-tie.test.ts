@@ -53,7 +53,7 @@ describe('max-drawdown halt at an exact limit tie (issue #102)', () => {
     engine.setExecutionMode('backtest');
     engine.setRiskMaxIntradayFilledLoss(0.1, 'cash');
     engine.beginBar(flat(0, 1.0), 0);
-    engine.order('long', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 0.9);
+    engine.order('long', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 0.9);
     engine.beginBar(flat(1, 1.0), 1);
     engine.beginBar(flat(2, 0.9), 2);
     expect(engine.checkRiskAllowed('buy')).toBe(false);

@@ -167,7 +167,7 @@ describe('Spread — exits execute on the opposite side', () => {
     // spread 1 mid: long entry at ask, TP at absolute 110 needs raw high ≥ 110.5.
     const engine = createEngine({ spread: 1, candlePrice: 'mid' });
     engine.beginBar(makeBar({ open: 100, high: 100.5, low: 99.5, close: 100 }), 0);
-    engine.order('long-1', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+    engine.order('long-1', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
 
     engine.beginBar(makeBar({ open: 100, high: 100.5, low: 99.5, close: 100 }), 1);
     expect(engine.getOpenTrades()).toHaveLength(1);
@@ -232,7 +232,7 @@ describe('Spread — exits execute on the opposite side', () => {
       makeBar({ open, high: open, low, close: open });
 
     engine.beginBar(eur(1.06795), 0);
-    engine.order('short-touch', 'sell', 1000, 'fixed', undefined, undefined, undefined, undefined, undefined, 'EURUSD', 1.06876, 1.06730);
+    engine.order('short-touch', 'sell', 1000, 'fixed', undefined, undefined, undefined, 'EURUSD', 1.06876, 1.06730);
     engine.beginBar(eur(1.06795), 1);
     expect(engine.getOpenTrades()).toHaveLength(1);
 

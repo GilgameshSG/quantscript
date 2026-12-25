@@ -39,7 +39,7 @@ describe('SimEngine partial close', () => {
 
       // Bar 0: submit bracket order with SL=3900, TP=3950
       eng.beginBar(bar({ time: T0, open: 3910, high: 3912, low: 3908, close: 3911 }), 0);
-      eng.order('long', 'buy', 4, 'fixed', undefined, undefined, undefined, undefined,
+      eng.order('long', 'buy', 4, 'fixed', undefined, undefined,
         'test-long', 'XAUUSD', 3900, 3950);
 
       // Bar 1: entry fills at open=3911
@@ -115,7 +115,7 @@ describe('SimEngine partial close', () => {
       const eng = engine();
 
       eng.beginBar(bar({ time: T0, open: 3910, high: 3912, low: 3908, close: 3911 }), 0);
-      eng.order('short', 'sell', 4, 'fixed', undefined, undefined, undefined, undefined,
+      eng.order('short', 'sell', 4, 'fixed', undefined, undefined,
         'test-short', 'XAUUSD', 3920, 3880);
 
       // Bar 1: entry fills at open=3911
@@ -256,7 +256,7 @@ describe('SimEngine partial close', () => {
       const eng = engine();
 
       eng.beginBar(bar({ time: T0, open: 3910, high: 3912, low: 3908, close: 3911 }), 0);
-      eng.order('long', 'buy', 4, 'fixed', undefined, undefined, undefined, undefined,
+      eng.order('long', 'buy', 4, 'fixed', undefined, undefined,
         'bracket-test', 'XAUUSD', undefined, 3950);
 
       eng.beginBar(bar({ time: T0 + 900, open: 3911, high: 3913, low: 3909, close: 3912 }), 1);
@@ -306,7 +306,7 @@ describe('SimEngine partial close', () => {
       const eng = engine();
 
       eng.beginBar(bar({ time: T0, open: 3910, high: 3912, low: 3908, close: 3911 }), 0);
-      eng.order('long', 'buy', 4, 'fixed', undefined, undefined, undefined, undefined,
+      eng.order('long', 'buy', 4, 'fixed', undefined, undefined,
         'full-close-test', 'XAUUSD', 3900, 3950);
 
       eng.beginBar(bar({ time: T0 + 900, open: 3911, high: 3913, low: 3909, close: 3912 }), 1);
@@ -331,7 +331,7 @@ describe('SimEngine partial close', () => {
       const eng = engine();
 
       eng.beginBar(bar({ time: T0, open: 3910, high: 3912, low: 3908, close: 3911 }), 0);
-      eng.order('long', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined,
+      eng.order('long', 'buy', 1, 'fixed', undefined, undefined,
         'bracket-full', 'XAUUSD', 3890, 3950);
 
       eng.beginBar(bar({ time: T0 + 900, open: 3911, high: 3913, low: 3909, close: 3912 }), 1);
@@ -423,7 +423,7 @@ describe('SimEngine partial close', () => {
       // Buy test
       const engBuy = engine();
       engBuy.beginBar(barFn(0, 3910, 3912, 3908, 3911), 0);
-      engBuy.order('e1', 'buy', 4, 'fixed', undefined, undefined, undefined, undefined,
+      engBuy.order('e1', 'buy', 4, 'fixed', undefined, undefined,
         'repro', 'XAUUSD', undefined, 3950);
       engBuy.beginBar(barFn(1, 3911, 3913, 3909, 3912), 1);
 
@@ -443,7 +443,7 @@ describe('SimEngine partial close', () => {
       // Sell test
       const engSell = engine();
       engSell.beginBar(barFn(0, 3910, 3912, 3908, 3911), 0);
-      engSell.order('e2', 'sell', 4, 'fixed', undefined, undefined, undefined, undefined,
+      engSell.order('e2', 'sell', 4, 'fixed', undefined, undefined,
         'repro-sell', 'XAUUSD', undefined, 3850);
       engSell.beginBar(barFn(1, 3911, 3913, 3909, 3912), 1);
 

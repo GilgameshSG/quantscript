@@ -37,7 +37,7 @@ describe('activity volume counters', () => {
     const eng = createEngine();
     eng.beginBar(makeBar(), 0);
     // qty is in BASE units: 100 oz of gold is exactly 1 lot at contractSize 100.
-    eng.order('xau', 'buy', 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+    eng.order('xau', 'buy', 100, 'fixed', undefined, undefined, undefined, 'XAUUSD');
     eng.beginBar(makeBar(), 1);
     const { activity } = eng.finalize();
 
@@ -49,11 +49,11 @@ describe('activity volume counters', () => {
   it('reports notional as cumulative turnover across every fill leg', () => {
     const eng = createEngine();
     eng.beginBar(makeBar(), 0);
-    eng.order('btc', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'BTCUSD');
+    eng.order('btc', 'buy', 1, 'fixed', undefined, undefined, undefined, 'BTCUSD');
     eng.beginBar(makeBar(), 1);
     // Close-order ids carry the ticket: "close:{entryId}:{seqId}".
     const ticket = eng.getOpenTrades()[0].seqId;
-    eng.order(`close:btc:${ticket}`, 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'BTCUSD');
+    eng.order(`close:btc:${ticket}`, 'sell', 1, 'fixed', undefined, undefined, undefined, 'BTCUSD');
     eng.beginBar(makeBar(), 2);
     const { activity } = eng.finalize();
 
@@ -65,7 +65,7 @@ describe('activity volume counters', () => {
   it('falls back to contractSize 1 for an unregistered symbol', () => {
     const eng = createEngine();
     eng.beginBar(makeBar(), 0);
-    eng.order('unk', 'buy', 5, 'fixed', undefined, undefined, undefined, undefined, undefined, 'FOOBAR');
+    eng.order('unk', 'buy', 5, 'fixed', undefined, undefined, undefined, 'FOOBAR');
     eng.beginBar(makeBar(), 1);
     const { activity } = eng.finalize();
 
@@ -78,9 +78,9 @@ describe('activity counters in netting mode', () => {
   it('counts the fills and volume that the netting path previously dropped', () => {
     const eng = createEngine({ executionStrategy: 'bar-match-netting' });
     eng.beginBar(makeBar(), 0);
-    eng.order('net', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'BTCUSD');
+    eng.order('net', 'buy', 1, 'fixed', undefined, undefined, undefined, 'BTCUSD');
     eng.beginBar(makeBar(), 1);
-    eng.order('flip', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'BTCUSD');
+    eng.order('flip', 'sell', 1, 'fixed', undefined, undefined, undefined, 'BTCUSD');
     eng.beginBar(makeBar(), 2);
     const { activity } = eng.finalize();
 

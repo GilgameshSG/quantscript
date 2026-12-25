@@ -1642,7 +1642,7 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
 //   risk.portfolio.*  — aggregate exposure, drawdown, losses, concentration
 //   risk.protection.* — circuit breakers, rate limits, emergency halt
 //   risk.require.*    — broker/account suitability (reserved, no functions yet)
-// Layer 1 (engine): Pine-style risk constraints enforced in SimEngine backtest.
+// Layer 1 (engine): script-level risk constraints enforced in SimEngine backtest.
 // Layer 2 (RiskGuard): Application-level circuit breakers for live mode.
 
 function resolveRiskDirection(cv: QSValue | undefined): Direction {

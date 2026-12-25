@@ -27,7 +27,7 @@ function engine(overrides?: Partial<StrategyConfig>): SimEngine {
 }
 
 // order() param order:
-// order(id, direction, qty, qtyType, limit, stop, ocaGroup, ocaType, comment, symbol, stopLoss, takeProfit)
+// order(id, direction, qty, qtyType, limit, stop, comment, symbol, stopLoss, takeProfit)
 
 // ── Test Suite ───────────────────────────────────────────────────────────────────
 //
@@ -50,7 +50,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('creates SL+TP exits tagged to the unique position ticket', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
 
       // Bar 1: market fills at open=100, brackets activate
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -82,7 +82,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('TP trigger cancels the SL leg', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('oco-tp', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('oco-tp', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       expect(eng.getPendingExits()).toHaveLength(2);
 
@@ -98,7 +98,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('SL trigger cancels the TP leg', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('oco-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('oco-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       // Bar 2: touches SL only
@@ -116,7 +116,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('explicit closeByTicket cancels both bracket legs', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('manual', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('manual', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       const ticket = eng.getOpenTrades()[0].ticket;
       expect(eng.getPendingExits()).toHaveLength(2);
@@ -137,7 +137,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('netting close cancels the brackets of the closed position', () => {
       const eng = engine({ executionStrategy: 'bar-match-netting' });
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('net', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('net', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       expect(eng.getOpenTrades()).toHaveLength(1);
       expect(eng.getPendingExits()).toHaveLength(2);
@@ -161,7 +161,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       // 150 units @ ~100 → notional 15k, margin 7.5k fits capital 10k at entry;
       // the crash to 30 drives equity negative → stop-out.
       // SL sits below the crash bar's low so the liquidation (not the bracket) closes.
-      eng.order('liq', 'buy', 150, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 10, 140);
+      eng.order('liq', 'buy', 150, 'fixed', undefined, undefined, undefined, undefined, 10, 140);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       expect(eng.getOpenTrades()).toHaveLength(1);
       expect(eng.getPendingExits()).toHaveLength(2);
@@ -182,7 +182,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('bullish bar: TP wins, SL leg cancelled', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('conflict-bull', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('conflict-bull', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       // Bar 2 spans BOTH levels and closes bullish → TP wins
@@ -197,7 +197,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('bearish bar: SL wins, TP leg cancelled', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('conflict-bear', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('conflict-bear', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       // Bar 2 spans BOTH levels and closes bearish → SL wins
@@ -212,7 +212,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('doji tie-break: close >= open favors the buy position → TP wins', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('conflict-doji', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('conflict-doji', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       // Bar 2 spans both levels, open == close (doji) → deterministic TP for buys
@@ -228,7 +228,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       // Bearish bar favors a sell position → TP wins
       const eng1 = engine();
       eng1.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng1.order('sell-conf', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 110, 90);
+      eng1.order('sell-conf', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, 110, 90);
       eng1.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       eng1.beginBar(bar({ time: T0 + 1800, open: 105, high: 112, low: 85, close: 88 }), 2);
       expect(eng1.finalize().closedTrades[0].exitPrice).toBe(90); // TP
@@ -236,7 +236,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       // Bullish bar opposes a sell position → SL wins
       const eng2 = engine();
       eng2.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng2.order('sell-conf2', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 110, 90);
+      eng2.order('sell-conf2', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, 110, 90);
       eng2.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       eng2.beginBar(bar({ time: T0 + 1800, open: 95, high: 112, low: 88, close: 111 }), 2);
       expect(eng2.finalize().closedTrades[0].exitPrice).toBe(110); // SL
@@ -249,8 +249,8 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
       // Two positions, SAME entryId, different brackets
-      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
-      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 80, 120);
+      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 80, 120);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       const trades = eng.getOpenTrades();
@@ -279,8 +279,8 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('modifyPosition by ticket only re-brackets the targeted position', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
-      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 80, 120);
+      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 80, 120);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       const [t1, t2] = eng.getOpenTrades();
@@ -302,8 +302,8 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('same-bar SL+TP conflict resolves per position, not per entryId', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
-      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 80, 120);
+      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('rung', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 80, 120);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       // Bar spans t1's bracket pair (90..110) but only t2's SL side stays clear
@@ -324,7 +324,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('LIMIT entry: brackets inactive before fill, activate at fill price', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('lim', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('lim', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, 90, 110);
 
       // Bar 1: limit not touched → still pending, NO exits exist yet
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -353,7 +353,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('cancelled LIMIT entry: its inactive brackets never activate', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('lim-cancel', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('lim-cancel', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       eng.cancel('lim-cancel');
@@ -369,7 +369,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('STOP entry: brackets inactive before fill, activate at fill price', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('stp', 'buy', 1, 'fixed', undefined, 105, undefined, undefined, undefined, undefined, 95, 120);
+      eng.order('stp', 'buy', 1, 'fixed', undefined, 105, undefined, undefined, 95, 120);
 
       // Bar 1: stop not touched → no position, no exits
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 103, low: 99, close: 101 }), 1);
@@ -398,7 +398,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('cancelled STOP entry: its inactive brackets never activate', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('stp-cancel', 'buy', 1, 'fixed', undefined, 105, undefined, undefined, undefined, undefined, 95, 120);
+      eng.order('stp-cancel', 'buy', 1, 'fixed', undefined, 105, undefined, undefined, 95, 120);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 103, low: 99, close: 101 }), 1);
 
       eng.cancel('stp-cancel');
@@ -415,7 +415,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('bracket fires on a sub-bar and the sibling leg is cancelled in the same coarse bar', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('intrabar', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('intrabar', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
 
       // Coarse bar 1 with 1m sub-bars:
       //  sub1 fills the market order at open=100 (brackets activate)
@@ -435,7 +435,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('SL firing on a later sub-bar cannot double-close a position already closed by TP', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('intrabar2', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('intrabar2', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
 
       // sub1 fills entry; sub2 touches TP; sub3 crashes through SL
       const sub1 = bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 });
@@ -456,7 +456,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('replaces existing bracket levels and re-tags the same ticket', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('mod', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('mod', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       const ticket = eng.getOpenTrades()[0].ticket;
 
@@ -500,7 +500,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       eng.setRunLogger({ emit: (type: string, _lvl: string, _src: string, data: Record<string, unknown>) => { events.push({ type, data }); } } as never);
 
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('inv', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('inv', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       const ticket = eng.getOpenTrades()[0].ticket;
       expect(eng.getPendingExits()).toHaveLength(2);
@@ -526,7 +526,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('rejects an inverted SL symmetrically', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('inv-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('inv-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       const ticket = eng.getOpenTrades()[0].ticket;
 
@@ -542,7 +542,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       // the leg closes at a per-position loss when the basket TP is hit.
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('seed', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 130, 85);
+      eng.order('seed', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, 130, 85);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       const ticket = eng.getOpenTrades()[0].ticket;
 
@@ -565,7 +565,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
     it('rejects a modify with neither SL nor TP instead of disarming', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('empty', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      eng.order('empty', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       const ticket = eng.getOpenTrades()[0].ticket;
 
@@ -587,7 +587,7 @@ describe('SimEngine bracket SL/TP lifecycle', () => {
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
       // Buy with TP BELOW the fill price — would trigger instantly; MT5
       // refuses to arm it (retcode 10016: Invalid stops)
-      eng.order('gap', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, 95);
+      eng.order('gap', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, 95);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
       // Position opened, SL armed, TP leg rejected

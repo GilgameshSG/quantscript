@@ -38,8 +38,8 @@ function createEngine(overrides?: Partial<StrategyConfig>): SimEngine {
 /** Open a 1-lot XAUUSD position (qty 100 base units) on the bar after entryDay. */
 function openPosition(engine: SimEngine, side: 'buy' | 'sell', entryTime: number, fillTime: number): void {
   engine.beginBar(makeBar(entryTime), 0);
-  // order(id, direction, qty, qtyType, limit, stop, ocaGroup, ocaType, comment, symbol, stopLoss, takeProfit)
-  engine.order('entry', side, 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+  // order(id, direction, qty, qtyType, limit, stop, comment, symbol, stopLoss, takeProfit)
+  engine.order('entry', side, 100, 'fixed', undefined, undefined, undefined, 'XAUUSD');
   engine.beginBar(makeBar(fillTime), 1);
   expect(engine.getOpenTrades()).toHaveLength(1);
 }

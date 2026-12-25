@@ -184,7 +184,7 @@ describe('#154 resting limit orders pay the maker fee', () => {
     const prices = [102, 102, 101, 100, 100];
     for (const [i, p] of prices.entries()) {
       e.beginBar(flatBar(i, p, 900), i);
-      if (i === 0) e.order('A', 'buy', 10, 'fixed', 100, undefined, undefined, undefined, 'test', 'XAUUSD');
+      if (i === 0) e.order('A', 'buy', 10, 'fixed', 100, undefined, 'test', 'XAUUSD');
       if (i === 3) {
         const t = e.getOpenTrades()[0];
         expect(t.commission).toBeCloseTo(1, 10);

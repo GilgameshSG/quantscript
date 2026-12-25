@@ -288,11 +288,6 @@ export abstract class AbstractTradeEngine {
 
   // ── Shared Helpers (protected, for subclass use) ────────────────────────────────
 
-  protected isDirectionAllowed(_direction: Direction): boolean {
-    // Direction restriction removed — all directions allowed
-    return true;
-  }
-
   protected emitEvent(kind: TradeEvent['kind'], barIndex: number, tradeId: string, direction: Direction, price: number, qty: number, message: string, pnl?: number): void {
     this.tradeEvents.push({ kind, barIndex, time: this.lastBar?.time ?? 0, tradeId, direction, price, qty, pnl, message });
   }

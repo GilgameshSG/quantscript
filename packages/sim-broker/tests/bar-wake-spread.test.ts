@@ -68,7 +68,7 @@ describe('bar-wake market orders pay the spread', () => {
   it('bracket take-profit is measured from the ask entry and hit at the bid', () => {
     const engine = wakeEngine({ spread: 0.5 });
     engine.beginBar(bar(0, 100), 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110.25);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110.25);
     engine.beginBar(bar(1, 100), 1);
     expect(engine.getOpenTrades()[0].entryPrice).toBeCloseTo(100.25, 10);
 
@@ -135,7 +135,7 @@ describe('bar-wake exact touches survive spread float dust', () => {
   it('take-profit at 1.1866 fires when the bid lands 1 ULP below it', () => {
     const engine = wakeEngine({ spread: 0.00008 });
     engine.beginBar(bar(0, 1.18), 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'EURUSD', 0.5);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, 'EURUSD', 0.5);
     engine.beginBar(bar(1, 1.1805), 1);
 
     const exit = engine.getPendingExits()[0];
@@ -151,7 +151,7 @@ describe('bar-wake exact touches survive spread float dust', () => {
   it('trailing stop arms from the bid close and fires through 1 ULP of dust', () => {
     const engine = wakeEngine({ spread: 0.00002 });
     engine.beginBar(bar(0, 1.18), 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'EURUSD', 0.5);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, 'EURUSD', 0.5);
     engine.beginBar(bar(1, 1.1805), 1);
 
     const exit = engine.getPendingExits()[0];

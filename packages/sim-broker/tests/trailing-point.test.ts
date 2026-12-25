@@ -35,7 +35,7 @@ describe('trailing stop point size', () => {
     const engine = createEngine();
     engine.setExecutionMode('backtest');
     engine.beginBar(B0, 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'EURUSD', 0.5);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, 'EURUSD', 0.5);
     engine.beginBar(B1, 1);
 
     const exit = engine.getPendingExits()[0];
@@ -51,7 +51,7 @@ describe('trailing stop point size', () => {
     const engine = createEngine({ executionStrategy: 'bar-wake-hedging' });
     engine.setExecutionMode('backtest');
     engine.beginBar(B0, 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'EURUSD', 0.5);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, 'EURUSD', 0.5);
     engine.beginBar(B1, 1);
 
     const exit = engine.getPendingExits()[0];
@@ -68,7 +68,7 @@ describe('trailing stop point size', () => {
     const engine = createEngine();
     engine.setExecutionMode('backtest');
     engine.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 50);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 50);
     engine.beginBar(bar({ time: T0 + 900, open: 100, high: 100.5, low: 99.5, close: 100 }), 1);
 
     const exit = engine.getPendingExits()[0];
@@ -84,7 +84,7 @@ describe('slippage point size', () => {
     const engine = createEngine({ slippage: 1 });
     engine.setExecutionMode('backtest');
     engine.beginBar(B0, 0);
-    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'EURUSD', 0.5);
+    engine.order('entry', 'buy', 1, 'fixed', undefined, undefined, undefined, 'EURUSD', 0.5);
     engine.beginBar(B1, 1);
 
     // 1 point on EURUSD = 0.00001, so the fill is B1.open + 0.00001.

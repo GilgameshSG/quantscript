@@ -76,7 +76,7 @@ describe('SimEngine intrabar fill simulation', () => {
       const engine = createEngine();
       engine.setExecutionMode('backtest');
       engine.beginBar(makeBar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      engine.order('both', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+      engine.order('both', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
       const main1 = makeBar({ time: T0 + 900, open: 100, high: 100.5, low: 99.5, close: 100 });
       engine.beginBar(main1, 1, withIntrabars ? [main1] : undefined); // market entry fills at 100 either way
@@ -118,7 +118,7 @@ describe('SimEngine intrabar fill simulation', () => {
     const engine = createEngine();
     engine.setExecutionMode('backtest');
     engine.beginBar(makeBar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-    engine.order('entry', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, undefined, undefined, 95);
+    engine.order('entry', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, 95);
     engine.beginBar(main1, 1, subs1);
 
     expect(engine.getOpenTrades()).toHaveLength(0);
@@ -135,7 +135,7 @@ describe('SimEngine intrabar fill simulation', () => {
     const coarse = createEngine();
     coarse.setExecutionMode('backtest');
     coarse.beginBar(makeBar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-    coarse.order('entry', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, undefined, undefined, 95);
+    coarse.order('entry', 'buy', 1, 'fixed', 98, undefined, undefined, undefined, 95);
     coarse.beginBar(main1, 1);
     expect(coarse.getOpenTrades()).toHaveLength(1);
   });
@@ -145,7 +145,7 @@ describe('SimEngine intrabar fill simulation', () => {
       const engine = createEngine();
       engine.setExecutionMode('backtest');
       engine.beginBar(makeBar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      engine.order('trail', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90);
+      engine.order('trail', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90);
       engine.beginBar(makeBar({ time: T0 + 900, open: 100, high: 100.5, low: 99.5, close: 100 }), 1);
 
       // Convert the bracket SL into a trailing stop: 100 points * TICK_SIZE 0.01 = 1.0
@@ -184,7 +184,7 @@ describe('SimEngine intrabar fill simulation', () => {
       const engine = createEngine();
       engine.setExecutionMode('backtest');
       engine.beginBar(bars[0], 0, empty ? [] : undefined);
-      engine.order('lim', 'buy', 1, 'fixed', 95, undefined, undefined, undefined, undefined, undefined, 90, 110);
+      engine.order('lim', 'buy', 1, 'fixed', 95, undefined, undefined, undefined, 90, 110);
       for (let i = 1; i < bars.length; i++) engine.beginBar(bars[i], i, empty ? [] : undefined);
       return engine.finalize();
     };

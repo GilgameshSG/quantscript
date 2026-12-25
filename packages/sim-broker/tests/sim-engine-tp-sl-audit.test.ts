@@ -51,7 +51,7 @@ describe('SimEngine TP/SL Audit', () => {
       // Bar 0: process (no orders)
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
       // Queue buy with TP=110
-      eng.order('tp-test', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('tp-test', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
 
       // Bar 1: market fills at open=100; bracket TP created at 110
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -71,7 +71,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('sell TP fills at exactly the limit price when bar reaches it without gap', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('tp-sell', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 90);
+      eng.order('tp-sell', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 90);
 
       // Bar 1: market sell fills at open=100; bracket TP created at 90
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -93,7 +93,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('buy TP: bar opens ABOVE TP → fills at bar open (gap slippage)', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('tp-gap', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('tp-gap', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -111,7 +111,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('sell TP: bar opens BELOW TP → fills at bar open (gap slippage)', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('tp-gap-sell', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 90);
+      eng.order('tp-gap-sell', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 90);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -132,7 +132,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('buy TP=110, bar high=109.99 → NO fill (auto-closed by finalize)', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('tp-miss', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('tp-miss', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -156,7 +156,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('buy SL fills at exactly the stop price when bar reaches it without gap', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('sl-test', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95);
+      eng.order('sl-test', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -174,7 +174,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('buy SL with gap: bar opens BELOW SL → fills at bar open (worse than SL)', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('sl-gap', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95);
+      eng.order('sl-gap', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -198,7 +198,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('bullish bar (close >= open) → TP wins for long position', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('conflict', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+      eng.order('conflict', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -215,7 +215,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('bearish bar (close < open) → SL wins for long position', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('conflict-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+      eng.order('conflict-sl', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -238,9 +238,9 @@ describe('SimEngine TP/SL Audit', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
       // pos1: TP at 105
-      eng.order('pos1', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 105);
+      eng.order('pos1', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 105);
       // pos2: TP at 110
-      eng.order('pos2', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('pos2', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
 
       // Bar 1: both market orders fill at open=102
       eng.beginBar(bar({ time: T0 + 900, open: 102, high: 103, low: 101, close: 102 }), 1);
@@ -269,11 +269,11 @@ describe('SimEngine TP/SL Audit', () => {
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
 
       // Queue 5 limit buys at descending prices with different TPs
-      eng.order('grid-0', 'buy', 0.01, 'fixed', 100, undefined, undefined, undefined, undefined, undefined, undefined, 105);
-      eng.order('grid-1', 'buy', 0.01, 'fixed', 98,  undefined, undefined, undefined, undefined, undefined, undefined, 103);
-      eng.order('grid-2', 'buy', 0.01, 'fixed', 96,  undefined, undefined, undefined, undefined, undefined, undefined, 101);
-      eng.order('grid-3', 'buy', 0.01, 'fixed', 94,  undefined, undefined, undefined, undefined, undefined, undefined, 99);
-      eng.order('grid-4', 'buy', 0.01, 'fixed', 92,  undefined, undefined, undefined, undefined, undefined, undefined, 97);
+      eng.order('grid-0', 'buy', 0.01, 'fixed', 100, undefined, undefined, undefined, undefined, 105);
+      eng.order('grid-1', 'buy', 0.01, 'fixed', 98,  undefined, undefined, undefined, undefined, 103);
+      eng.order('grid-2', 'buy', 0.01, 'fixed', 96,  undefined, undefined, undefined, undefined, 101);
+      eng.order('grid-3', 'buy', 0.01, 'fixed', 94,  undefined, undefined, undefined, undefined, 99);
+      eng.order('grid-4', 'buy', 0.01, 'fixed', 92,  undefined, undefined, undefined, undefined, 97);
 
       // Bar 1: open=100 → grid-0 limit fills at min(100,100)=100
       //   grid-1..4 limits: low=97 < 98 → grid-1 fills at 98
@@ -334,7 +334,7 @@ describe('SimEngine TP/SL Audit', () => {
       // Bar 0: process
       eng.beginBar(mkBar(prices[0], 0), 0);
       // Queue buy with TP = monthly high
-      eng.order('monthly-tp', 'buy', 0.1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, MONTHLY_HIGH);
+      eng.order('monthly-tp', 'buy', 0.1, 'fixed', undefined, undefined, undefined, undefined, undefined, MONTHLY_HIGH);
 
       // Bar 1: fills at open=26050
       eng.beginBar(mkBar(prices[1], 900), 1);
@@ -371,7 +371,7 @@ describe('SimEngine TP/SL Audit', () => {
 
       const eng = engine();
       eng.beginBar(mkBar(prices[0], 0), 0);
-      eng.order('above-high', 'buy', 0.1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, ABOVE_TP);
+      eng.order('above-high', 'buy', 0.1, 'fixed', undefined, undefined, undefined, undefined, undefined, ABOVE_TP);
 
       for (let i = 1; i < prices.length; i++) {
         eng.beginBar(mkBar(prices[i], i * 900), i);
@@ -391,7 +391,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('creates correct SL and TP ExitOrders with absolute prices and point offsets', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('bracket', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+      eng.order('bracket', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
       // Bar 1: fills and creates brackets
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -423,7 +423,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('sell bracket: SL above entry, TP below entry', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('bracket-sell', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 105, 90);
+      eng.order('bracket-sell', 'sell', 1, 'fixed', undefined, undefined, undefined, undefined, 105, 90);
 
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
 
@@ -446,7 +446,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('TP does not fire when bars never reach the level', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('no-phantom', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 120);
+      eng.order('no-phantom', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 120);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -465,7 +465,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('SL does not fire when bar stays above SL level', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('no-sl-phantom', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90);
+      eng.order('no-sl-phantom', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -486,7 +486,7 @@ describe('SimEngine TP/SL Audit', () => {
       const tpPrice = 25997.60;
 
       eng.beginBar(bar({ time: T0, open: entryPrice, high: entryPrice + 1, low: entryPrice - 1, close: entryPrice }), 0);
-      eng.order('precision-tp', 'buy', 0.04, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, tpPrice);
+      eng.order('precision-tp', 'buy', 0.04, 'fixed', undefined, undefined, undefined, undefined, undefined, tpPrice);
 
       // Bar 1: fills at entryPrice
       eng.beginBar(bar({ time: T0 + 900, open: entryPrice, high: entryPrice + 1, low: entryPrice - 1, close: entryPrice }), 1);
@@ -504,9 +504,9 @@ describe('SimEngine TP/SL Audit', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
       // posA: TP at 105
-      eng.order('posA', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 105);
+      eng.order('posA', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 105);
       // posB: TP at 110
-      eng.order('posB', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('posB', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
 
       // Bar 1: both fill at open=102
       eng.beginBar(bar({ time: T0 + 900, open: 102, high: 103, low: 101, close: 102 }), 1);
@@ -529,7 +529,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('TP fires on the FIRST bar that touches the level, not later', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('timing-tp', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('timing-tp', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
 
       // Bar 1: fills at open=100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -550,7 +550,7 @@ describe('SimEngine TP/SL Audit', () => {
     it('after manual close, bracket TP/SL are cancelled', () => {
       const eng = engine();
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('manual-close', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 95, 110);
+      eng.order('manual-close', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 95, 110);
 
       // Bar 1: fills at open=100, creates bracket exits
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -594,9 +594,9 @@ describe('SimEngine TP/SL Audit', () => {
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
 
       // Place 3 positions with different TP/SL
-      eng.order('exact-tp',  'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
-      eng.order('gap-tp',    'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 108);
-      eng.order('exact-sl',  'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 92);
+      eng.order('exact-tp',  'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('gap-tp',    'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 108);
+      eng.order('exact-sl',  'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 92);
 
       // Bar 1: all fill at 100
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
@@ -651,7 +651,7 @@ describe('SimEngine TP/SL Audit', () => {
       const eng = engine();
       const sink = attach(eng);
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('tp-journal', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 110);
+      eng.order('tp-journal', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       // Bar 2: open 105 (below TP) and high 112 → fills exactly at the 110 level.
       eng.beginBar(bar({ time: T0 + 1800, open: 105, high: 112, low: 104, close: 110 }), 2);
@@ -671,7 +671,7 @@ describe('SimEngine TP/SL Audit', () => {
       const eng = engine();
       const sink = attach(eng);
       eng.beginBar(bar({ time: T0, open: 100, high: 101, low: 99, close: 100 }), 0);
-      eng.order('sl-journal', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, undefined, 90, undefined);
+      eng.order('sl-journal', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, 90, undefined);
       eng.beginBar(bar({ time: T0 + 900, open: 100, high: 101, low: 99, close: 100 }), 1);
       // Bar 2: open 95 (above SL) and low 88 → fills exactly at the 90 stop level.
       eng.beginBar(bar({ time: T0 + 1800, open: 95, high: 99, low: 88, close: 90 }), 2);

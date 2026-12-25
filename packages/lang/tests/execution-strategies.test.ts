@@ -87,15 +87,21 @@ describe('Position Strategies', () => {
       expect(strategy.model).toBe('netting');
     });
 
-    it('cannot open parallel position when one exists', () => {
-      const trades = [makeTrade({ direction: 'buy' })];
-      expect(strategy.canOpenParallelPosition('buy', trades)).toBe(false);
-    });
-
     it('resolves opposing order as close', () => {
       const trades = [makeTrade({ direction: 'buy' })];
       const order = makeOrder({ direction: 'sell' });
       expect(strategy.resolveOpposingOrder(trades, order)).toBe('close');
+    });
+
+    it('resolves same-direction order as add (MT5 netting VWAP merge)', () => {
+      const trades = [makeTrade({ direction: 'buy' })];
+      const order = makeOrder({ direction: 'buy' });
+      expect(strategy.resolveOpposingOrder(trades, order)).toBe('add');
+    });
+
+    it('opens a new position when the symbol book is empty', () => {
+      const order = makeOrder({ direction: 'buy' });
+      expect(strategy.resolveOpposingOrder([], order)).toBe('hedge');
     });
 
     it('selects trades to close using FIFO', () => {
@@ -116,11 +122,6 @@ describe('Position Strategies', () => {
       expect(strategy.model).toBe('hedging');
     });
 
-    it('can open parallel position', () => {
-      const trades = [makeTrade({ direction: 'buy' })];
-      expect(strategy.canOpenParallelPosition('buy', trades)).toBe(true);
-    });
-
     it('resolves opposing order as hedge', () => {
       const trades = [makeTrade({ direction: 'buy' })];
       const order = makeOrder({ direction: 'sell' });
@@ -133,11 +134,6 @@ describe('Position Strategies', () => {
 
     it('has isolated model', () => {
       expect(strategy.model).toBe('isolated');
-    });
-
-    it('can open parallel position', () => {
-      const trades = [makeTrade({ direction: 'buy' })];
-      expect(strategy.canOpenParallelPosition('sell', trades)).toBe(true);
     });
   });
 

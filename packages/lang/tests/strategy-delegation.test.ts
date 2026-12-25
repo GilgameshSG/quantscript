@@ -146,23 +146,27 @@ describe('SimEngine Strategy Delegation — Netting Mode', () => {
     expect(openTrades[0].qty).toBe(2);
   });
 
-  it('rejects same-direction order in netting mode', () => {
+  it('merges a same-direction order into the net position at VWAP (MT5 netting)', () => {
     const engine = createEngine('bar-match-netting');
     engine.setExecutionMode('backtest');
 
-    // Open long
+    // Open long: buy limit 1 @ 95 fills on bar 1
     engine.beginBar(makeBar({ open: 100, high: 105, low: 95, close: 100 }), 0);
     engine.order('pos-1', 'buy', 1, 'fixed', 95);
 
     engine.beginBar(makeBar({ open: 100, high: 105, low: 93, close: 100 }), 1);
     expect(engine.getOpenTrades()).toHaveLength(1);
 
-    // Try to open another long — should be rejected in netting mode
+    // Add another long: buy limit 1 @ 93 fills on bar 2 -> merged into pos-1
     engine.order('pos-2', 'buy', 1, 'fixed', 93);
 
     engine.beginBar(makeBar({ open: 100, high: 105, low: 90, close: 100 }), 2);
-    // Still only 1 position (the second long was rejected at submission)
-    expect(engine.getOpenTrades()).toHaveLength(1);
+    const openTrades = engine.getOpenTrades();
+    expect(openTrades).toHaveLength(1);
+    expect(openTrades[0].entryId).toBe('pos-1');
+    expect(openTrades[0].qty).toBe(2);
+    expect(openTrades[0].entryPrice).toBe(94);
+    expect(engine.getPendingOrders()).toHaveLength(0);
   });
 });
 
@@ -301,7 +305,7 @@ describe('SimEngine Strategy Delegation — Axis Overrides', () => {
 
     // 100 XAUUSD base units = 1 lot (contractSize 100) → $3 per side
     engine.beginBar(makeBar(), 0);
-    engine.order('long-1', 'buy', 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+    engine.order('long-1', 'buy', 100, 'fixed', undefined, undefined, undefined, 'XAUUSD');
     engine.beginBar(makeBar(), 1);
     expect(engine.getOpenTrades()[0].commission).toBe(3);
   });
@@ -315,7 +319,7 @@ describe('SimEngine Strategy Delegation — Axis Overrides', () => {
 
     // 1 XAUUSD base unit = 0.01 lot → $0.03 per side
     engine.beginBar(makeBar(), 0);
-    engine.order('long-1', 'buy', 1, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+    engine.order('long-1', 'buy', 1, 'fixed', undefined, undefined, undefined, 'XAUUSD');
     engine.beginBar(makeBar(), 1);
     expect(engine.getOpenTrades()[0].commission).toBeCloseTo(0.03, 10);
   });

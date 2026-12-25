@@ -48,8 +48,6 @@ export interface Order {
   orderType: OrderType;
   limitPrice?: number;
   stopPrice?: number;
-  ocaGroup?: string;
-  ocaType?: number;
   comment?: string;
   /** Stop-loss price for bracket orders (absolute price). */
   stopLoss?: number;

@@ -47,9 +47,9 @@ function resolveParentTrade(exit: ExitOrder, maps: TradeMaps): Trade | undefined
 
 /**
  * Bar touch fill model: fill if price touches level within bar OHLC.
- * This is the current SimEngine behavior (Pine Script-like).
+ * This is the default SimEngine fill behavior.
  * 
- * Market orders: fill at bar open with slippage
+ * Market orders: fill at the next bar's open with slippage
  * Limit orders: fill if bar low/high touches limit price
  * Stop orders: fill if bar high/low touches stop price
  *

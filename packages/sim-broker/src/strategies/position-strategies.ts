@@ -1,11 +1,11 @@
 // ── Position Strategy Implementations ─────────────────────────────────────────────
 // Defines how positions are tracked per symbol:
-// - NettingPosition: one position per symbol, opposing orders close/reduce
+// - NettingPosition: one position per symbol; opposing orders close/reduce, same-direction orders add
 // - HedgingPosition: multiple positions per symbol allowed
 // - IsolatedMarginPosition: hedging with independent margin per position
 // - CrossMarginPosition: shared equity across positions
 
-import type { Direction, Order, Trade } from '../types.ts';
+import type { Order, Trade } from '../types.ts';
 import type { PositionStrategy } from './types.ts';
 
 // ── Shared Helper ────────────────────────────────────────────────────────────────
@@ -34,23 +34,19 @@ function selectTradesToCloseByRule(trades: Trade[], rule: 'FIFO' | 'LIFO' | 'ANY
 // ── Netting Position ──────────────────────────────────────────────────────────────
 
 /**
- * Netting position model: one position per symbol.
- * Opposing orders close or reduce the existing position.
+ * Netting position model: one position per symbol (MT5 netting semantics).
+ * Opposing orders close or reduce the existing position; same-direction
+ * orders add volume to it at a volume-weighted average entry price.
  */
 export class NettingPosition implements PositionStrategy {
   readonly model = 'netting' as const;
 
-  canOpenParallelPosition(_direction: Direction, trades: Trade[]): boolean {
-    // Netting: only one position per symbol per direction
-    return trades.length === 0;
-  }
-
-  resolveOpposingOrder(existing: Trade[], newOrder: Order): 'close' | 'hedge' | 'reject' {
+  resolveOpposingOrder(existing: Trade[], newOrder: Order): 'close' | 'hedge' | 'reject' | 'add' {
     const hasOpposing = existing.some(t => t.direction !== newOrder.direction);
     const hasSameDirection = existing.some(t => t.direction === newOrder.direction);
-    
+
     if (hasOpposing) return 'close';
-    if (hasSameDirection) return 'reject'; // Netting: reject same-direction orders
+    if (hasSameDirection) return 'add'; // MT5 netting: add volume, VWAP entry (#166)
     return 'hedge'; // No existing positions, open new
   }
 
@@ -69,12 +65,7 @@ export class NettingPosition implements PositionStrategy {
 export class HedgingPosition implements PositionStrategy {
   readonly model = 'hedging' as const;
 
-  canOpenParallelPosition(_direction: Direction, _trades: Trade[]): boolean {
-    // Hedging allows unlimited positions per direction
-    return true;
-  }
-
-  resolveOpposingOrder(_existing: Trade[], _newOrder: Order): 'close' | 'hedge' | 'reject' {
+  resolveOpposingOrder(_existing: Trade[], _newOrder: Order): 'close' | 'hedge' | 'reject' | 'add' {
     // In hedging mode, opposing orders always open a new position
     return 'hedge';
   }
@@ -94,12 +85,7 @@ export class HedgingPosition implements PositionStrategy {
 export class IsolatedMarginPosition implements PositionStrategy {
   readonly model = 'isolated' as const;
 
-  canOpenParallelPosition(_direction: Direction, _trades: Trade[]): boolean {
-    // Isolated margin allows multiple positions, each with independent margin
-    return true;
-  }
-
-  resolveOpposingOrder(_existing: Trade[], _newOrder: Order): 'close' | 'hedge' | 'reject' {
+  resolveOpposingOrder(_existing: Trade[], _newOrder: Order): 'close' | 'hedge' | 'reject' | 'add' {
     // Opposing orders open a new isolated position
     return 'hedge';
   }
@@ -119,12 +105,7 @@ export class IsolatedMarginPosition implements PositionStrategy {
 export class CrossMarginPosition implements PositionStrategy {
   readonly model = 'cross' as const;
 
-  canOpenParallelPosition(_direction: Direction, _trades: Trade[]): boolean {
-    // Cross margin allows multiple positions, sharing equity
-    return true;
-  }
-
-  resolveOpposingOrder(_existing: Trade[], _newOrder: Order): 'close' | 'hedge' | 'reject' {
+  resolveOpposingOrder(_existing: Trade[], _newOrder: Order): 'close' | 'hedge' | 'reject' | 'add' {
     // Opposing orders can either hedge or net depending on broker
     // Default to hedging for flexibility
     return 'hedge';

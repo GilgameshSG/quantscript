@@ -38,8 +38,8 @@ function createEngine(overrides?: Partial<StrategyConfig>): SimEngine {
 /** Open a 1-lot XAUUSD position (qty 100 base units) on the bar after entryDay. */
 function openPosition(engine: SimEngine, side: 'buy' | 'sell', entryTime: number, fillTime: number): void {
   engine.beginBar(makeBar(entryTime), 0);
-  // order(id, direction, qty, qtyType, limit, stop, ocaGroup, ocaType, comment, symbol, stopLoss, takeProfit)
-  engine.order('entry', side, 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+  // order(id, direction, qty, qtyType, limit, stop, comment, symbol, stopLoss, takeProfit)
+  engine.order('entry', side, 100, 'fixed', undefined, undefined, undefined, 'XAUUSD');
   engine.beginBar(makeBar(fillTime), 1);
   expect(engine.getOpenTrades()).toHaveLength(1);
 }
@@ -177,7 +177,7 @@ describe('SimEngine MT5 swap charging', () => {
       const engine = createEngine({ swapMode: 'interest', swapLong: -3.65, swapYearDays: 365 });
       const b0 = Date.UTC(2025, 0, 6, 23, 30) / 1000; // Monday 23:30 UTC
       engine.beginBar({ time: b0, open: 2000, high: 2100, low: 1990, close: 2000, volume: null }, 0);
-      engine.order('entry', 'buy', 100, 'fixed', undefined, undefined, undefined, undefined, undefined, 'XAUUSD');
+      engine.order('entry', 'buy', 100, 'fixed', undefined, undefined, undefined, 'XAUUSD');
       engine.beginBar({ time: b0 + 900, open: 2000, high: 2100, low: 1990, close: 2000, volume: null }, 1);
       engine.closeByTicket(engine.getOpenTrades()[0].ticket);
       engine.beginBar({ time: b0 + 1800, open: 2000, high: 2100, low: 1990, close: rolloverClose, volume: null }, 2);

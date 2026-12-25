@@ -144,19 +144,24 @@ describe('free-margin pre-trade check (issue #78)', () => {
   });
 });
 
-describe('position-model rejection reporting (issue #79)', () => {
-  it('counts and reasons a netting same-direction rejection', () => {
-    const engine = createEngine({ initialCapital: 10000, executionStrategy: 'bar-match-netting' });
+describe('rejected-order reporting (issue #79)', () => {
+  // A netting same-direction order now adds to the position (#166); the netting
+  // rejection that still exists is an unaffordable reversal, which must be
+  // counted and reasoned like any other fill-time rejection.
+  it('counts and reasons a netting unaffordable-reversal rejection', () => {
+    const engine = createEngine({ initialCapital: 100, leverage: 1, executionStrategy: 'bar-match-netting' });
     engine.beginBar(makeBar(0), 0);
     engine.order('first', 'buy', 1, 'fixed');
-    engine.beginBar(makeBar(1), 1); // first fills
-    engine.order('second', 'buy', 1, 'fixed');
-    engine.beginBar(makeBar(2), 2); // rejected by netting position model
+    engine.beginBar(makeBar(1), 1); // first fills: margin 100 = equity 100
+    engine.order('second', 'sell', 3, 'fixed');
+    engine.beginBar(makeBar(2), 2); // residual short 2 needs margin 200 > equity 100 -> rejected atomically
 
     const result = engine.finalize();
     expect(result.activity.ordersPlaced.total).toBe(2);
     expect(result.activity.rejected.total).toBe(1);
-    expect(result.activity.rejected.topReason).toBe('position model');
+    expect(result.activity.rejected.topReason).toBe('insufficient margin');
+    // Reversal rejected atomically: the long stays open and is closed only by end-of-data.
+    expect(result.endOfDataAutoCloseCount).toBe(1);
     expect(result.closedTrades).toHaveLength(1);
   });
 });

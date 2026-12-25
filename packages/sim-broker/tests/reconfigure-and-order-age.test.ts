@@ -21,7 +21,7 @@ function flatBar(i: number, step = 60) {
 function runOnce(e: SimEngine) {
   e.setExecutionMode('backtest');
   e.beginBar(flatBar(0), 0);
-  e.order('one', 'buy', 10, 'fixed', undefined, undefined, undefined, undefined, '', 'XAUUSD');
+  e.order('one', 'buy', 10, 'fixed', undefined, undefined, '', 'XAUUSD');
   e.beginBar(flatBar(1), 1);
   return e.finalize();
 }

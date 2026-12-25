@@ -13,7 +13,7 @@ import type { Direction, Order, ExitOrder, Trade, StrategyConfig } from '../type
 /**
  * Position model: how positions are tracked per symbol.
  * 
- * - netting: one position per symbol, opposing orders close/reduce
+ * - netting: one position per symbol; opposing orders close/reduce, same-direction orders add (VWAP entry)
  * - hedging: multiple positions per symbol allowed
  * - isolated: hedging with independent margin per position
  * - cross: shared equity across positions
@@ -22,19 +22,13 @@ export interface PositionStrategy {
   readonly model: 'netting' | 'hedging' | 'isolated' | 'cross';
 
   /**
-   * Can a new order create a second position on the same symbol?
-   * Returns false for netting (must close first), true for hedging/isolated/cross.
-   * Note: pyramiding enforcement removed — trade.* API requires explicit position management.
+   * How to handle an entry order when a position exists.
+   * - 'close': close/reduce the existing opposing position (netting)
+   * - 'add': add volume to the existing same-direction position at VWAP (netting)
+   * - 'hedge': open a new position alongside (hedging/isolated/cross)
+   * - 'reject': reject the order (kept for custom strategies; no built-in returns it)
    */
-  canOpenParallelPosition(direction: Direction, trades: Trade[]): boolean;
-
-  /**
-   * How to handle an opposing order when a position exists.
-   * - 'close': close existing position (netting)
-   * - 'hedge': open new position alongside (hedging)
-   * - 'reject': reject the order
-   */
-  resolveOpposingOrder(existing: Trade[], newOrder: Order): 'close' | 'hedge' | 'reject';
+  resolveOpposingOrder(existing: Trade[], newOrder: Order): 'close' | 'hedge' | 'reject' | 'add';
 
   /**
    * Select which trades to close when closing a position.

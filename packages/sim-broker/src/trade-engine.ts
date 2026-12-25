@@ -35,8 +35,6 @@ export interface IOrderSubmission {
     qtyType?: QtyType,
     limit?: number,
     stop?: number,
-    ocaGroup?: string,
-    ocaType?: number,
     comment?: string,
     symbol?: string,
     stopLoss?: number,
@@ -291,17 +289,6 @@ export interface IStateQuery {
  * Used by: BrokerStateSync.
  */
 export interface IBrokerStateInjection {
-  /** Inject a broker-reported fill (open, close, or pyramid). */
-  recordExternalFill(
-    entryId: string,
-    direction: Direction,
-    fillPrice: number,
-    qty: number,
-    barIndex: number,
-    commission: number,
-    brokerOrderId: string,
-  ): void;
-
   /** Record that a broker-side order was cancelled or rejected. */
   recordExternalCancel(orderId: string): void;
 

@@ -459,14 +459,13 @@ export class SimBroker implements CanonicalBroker {
     const stop = type === 'stop' || type === 'stop_limit' ? req.stopPrice : undefined;
 
     // THE single place in the codebase that knows engine.order() param order:
-    // order(id, direction, qty, qtyType, limit, stop, ocaGroup, ocaType, comment, symbol, stopLoss, takeProfit)
+    // order(id, direction, qty, qtyType, limit, stop, comment, symbol, stopLoss, takeProfit)
     // stopLoss/takeProfit are passed through so bracket orders behave exactly
     // like the canonical (.qs) pipeline — attached at entry, not via a
     // separate modifyPosition call.
     this.engine.order(
       id, side, req.qty!, 'fixed',
       limit, stop,
-      undefined, undefined,    // ocaGroup, ocaType
       req.comment, symbol,
       req.stopLoss, req.takeProfit,
     );
@@ -613,7 +612,6 @@ export class SimBroker implements CanonicalBroker {
     this.engine.order(
       id, existing.direction, qty, 'fixed',
       limit, stop,
-      undefined, undefined,    // ocaGroup, ocaType
       existing.comment, existing.symbol,
       stopLoss, takeProfit,
     );
