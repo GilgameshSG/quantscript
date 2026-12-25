@@ -1237,7 +1237,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
 
     if (resolution === 'close') {
       // Netting: opposing order closes/reduces existing position(s)
-      return this.resolveNettingEntry(order, fillPrice, qty, bar, barIndex, entryCommission);
+      return this.resolveNettingEntry(order, fillPrice, qty, bar, barIndex, isMaker);
     }
 
     // resolution === 'hedge': open new position alongside existing ones
@@ -1265,7 +1265,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
    * Closes opposing trades in order (default: FIFO) until order qty is consumed.
    * Any remaining qty opens a new position in the order's direction.
    */
-  private resolveNettingEntry(order: Order, fillPrice: number, qty: number, bar: Candle, barIndex: number, commission: number): OrderOutcomeKind {
+  private resolveNettingEntry(order: Order, fillPrice: number, qty: number, bar: Candle, barIndex: number, isMaker: boolean): OrderOutcomeKind {
     const opposingTrades = this.openTrades.filter(t => t.direction !== order.direction);
     const selected = this.strategy.position.selectTradesToClose(opposingTrades, qty, 'FIFO');
 
@@ -1273,7 +1273,8 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
     for (const trade of selected) {
       if (remainingQty <= 0) break;
       const closeQty = Math.min(remainingQty, trade.qty);
-      const closeCommission = this.feeFor(trade.symbol, fillPrice, closeQty, order.direction);
+      // One order, so the resting-limit maker flag applies to the closing leg too.
+      const closeCommission = this.feeFor(trade.symbol, fillPrice, closeQty, order.direction, isMaker);
       const closedLeg = this.closeTrade(trade, fillPrice, closeQty, barIndex, closeCommission);
       if (closedLeg) {
         // Netting executes one order as N close legs (plus the residual below). Each
@@ -1299,9 +1300,13 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       remainingQty -= closeQty;
     }
 
-    // Any remaining qty opens a new position in the order's direction
-    if (remainingQty > 0) {
-      if (!this.cashCoversEntry(order.direction, fillPrice, remainingQty, commission, order.symbol)) {
+    // Any remaining qty opens a new position in the order's direction. A
+    // remainder below QTY_EPSILON is float dust from a unit->lot conversion
+    // (or a full offset), not a position in the opposite direction.
+    if (remainingQty > QTY_EPSILON) {
+      // Only the residual opens a new position, so only it pays the entry fee.
+      const entryCommission = this.feeFor(order.symbol, fillPrice, remainingQty, order.direction, isMaker);
+      if (!this.cashCoversEntry(order.direction, fillPrice, remainingQty, entryCommission, order.symbol)) {
         this.rejectForInsufficientCash(order, fillPrice, remainingQty, barIndex);
         return 'rejected';
       }
@@ -1309,7 +1314,7 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
         this.rejectForInsufficientMargin(order, fillPrice, remainingQty, bar, barIndex);
         return 'rejected';
       }
-      const netTrade = this.openTrade(order.id, order.direction, fillPrice, remainingQty, barIndex, commission, order.comment, order.symbol);
+      const netTrade = this.openTrade(order.id, order.direction, fillPrice, remainingQty, barIndex, entryCommission, order.comment, order.symbol);
       this.addActivityFill(order.orderType, order.symbol, remainingQty, fillPrice);
       this.emitEvent('entry_filled', barIndex, order.id, order.direction, fillPrice, remainingQty,
         `Opened ${order.direction} "${order.id}" at ${fillPrice.toFixed(2)}, qty: ${remainingQty}`);
