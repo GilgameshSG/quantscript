@@ -82,6 +82,16 @@ describe('sanitizeAstForLabs', () => {
     expect(sanitized.candlesDecls?.length).toBeGreaterThan(0);
   });
 
+  it('keeps broker() when asked, so settings the form does not cover still apply', () => {
+    const { ast } = parse(`
+      mode({ type: "backtest" });
+      broker({ config: { swap_long: -30 } });
+      event.onCandle((f) => { chart.plot(f.close, "C"); });
+    `);
+    const sanitized = sanitizeAstForLabs(ast!, { keepBrokerDecls: true });
+    expect(sanitized.brokerDecls).toHaveLength(1);
+  });
+
   it('injects a placeholder candles declaration when none exists', () => {
     const { ast } = parse(`event.onCandle((f) => { chart.plot(f.close, "C"); });`);
     const sanitized = sanitizeAstForLabs(ast!);
@@ -311,5 +321,48 @@ describe('Sim Broker config override', () => {
     core.setBrokerConfigOverride(null);
     await core.run(STRATEGY);
     expect(core.buildEndPayload('run1').report?.initialCapital).toBe(100_000);
+  });
+});
+
+describe('broker() settings the Sim Broker form does not cover', () => {
+  // 72 hourly bars span three day rollovers; the position is held throughout.
+  const SWAP_STRATEGY = `
+    mode({ mode_type: 'backtest', script_name: 'swap-test' });
+    broker({ adapter: 'sim', config: { swap_mode: 'money', swap_long: -30, swap_short: -30 } });
+    candles({ symbol: "TEST", resolution: "1h", bars: 72 });
+    event.onCandle((frame) => {
+      if (candleIndex == 1) { trade.buy({ symbol: "TEST", qty: 1 }); }
+    });
+  `;
+
+  it('charges swaps declared in broker() — parity with the CLI', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(72)));
+    expect((await core.run(SWAP_STRATEGY)).ok).toBe(true);
+    expect(core.buildEndPayload('run1').report?.totalSwap).toBeLessThan(0);
+  });
+
+  it('still lets the form override win for the fields it covers', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(72)));
+    core.setBrokerConfigOverride({ initialCapital: 50_000 });
+    expect((await core.run(SWAP_STRATEGY)).ok).toBe(true);
+    const report = core.buildEndPayload('run1').report;
+    expect(report?.initialCapital).toBe(50_000);
+    expect(report?.totalSwap).toBeLessThan(0); // script swaps survive the override
+  });
+
+  it('runs on the form settings when broker() cannot be extracted', async () => {
+    const { core, lines } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    const result = await core.run(`
+      mode({ mode_type: 'backtest', script_name: 'bad-broker' });
+      broker({ adapter: 'sim', config: { commission: 5 } });
+      candles({ symbol: "TEST", resolution: "1h", bars: 20 });
+      event.onCandle((frame) => { if (candleIndex == 5) { trade.buy({ symbol: "TEST", qty: 1 }); } });
+    `);
+    expect(result.ok).toBe(true);
+    expect(core.buildEndPayload('run1').report).not.toBeNull();
+    expect(lines.some(l => l.level === 'error')).toBe(false);
   });
 });

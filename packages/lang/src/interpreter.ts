@@ -102,6 +102,8 @@ export class QuantScriptInterpreter {
   private modeOverride: 'backtest' | 'forwardtest' | 'indicator' | null = null;
   /** When set by the host environment, overrides the simulator config (labs Sim Broker form). Applied on every engine creation. */
   private simConfigOverride: Partial<StrategyConfig> | null = null;
+  /** Last fully-resolved simulator config handed to the engine (defaults < broker() < host override). Null until an engine is created. */
+  private resolvedSimConfig: StrategyConfig | null = null;
   private scriptName: string = '';
   /** Symbols declared in ticks() for TickEngine subscription. */
   private tickSymbols: string[] = [];
@@ -340,6 +342,15 @@ export class QuantScriptInterpreter {
    */
   setSimConfigOverride(cfg: Partial<StrategyConfig> | null): void {
     this.simConfigOverride = cfg;
+  }
+
+  /**
+   * The fully-resolved simulator config the last engine creation used
+   * (defaults < script broker() < host override). The labs report surfaces
+   * these settings. Null until the first execution creates an engine.
+   */
+  getResolvedSimConfig(): StrategyConfig | null {
+    return this.resolvedSimConfig;
   }
 
   /** Get the current execution mode. */
@@ -727,6 +738,9 @@ export class QuantScriptInterpreter {
 
     // Lazily create the engine on first encounter
     if (!this.engineLifecycle.tradingEngine) {
+      // Record what the engine is actually built with — after fill_timeframe
+      // validation may have dropped it — so hosts can report the effective config.
+      this.resolvedSimConfig = initialConfig;
       if (this.mode === 'live') {
         // Live engine creation is owned by the runtime (LiveEngine +
         // BrokerStateSync + LiveBrokerAdapter). Surface the created objects
@@ -1127,6 +1141,9 @@ export class QuantScriptInterpreter {
     this._fillBarGroups = null;
     this._fillTimeframe = null;
     this._fillWarnEmitted = false;
+    // The next run's script/override may resolve a different config; don't
+    // let a stale one leak into a report before the engine is rebuilt.
+    this.resolvedSimConfig = null;
     this._eventBuiltinsRegistered = false;
     this._setupComplete = false;
     // Drop any restore state imported by importState() — a full reset starts a

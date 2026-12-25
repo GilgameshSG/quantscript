@@ -5,7 +5,49 @@
 
 import type { Candle } from '@quantscript/data';
 import type { AnnualisationStatus } from '@quantscript/analytics';
-import type { TradingResult } from './types.ts';
+import type { StrategyConfig, TradingResult } from './types.ts';
+
+/** Snapshot of the sim broker settings the run actually executed with. */
+export interface LabsReportBroker {
+  spread: number;
+  slippage: number;
+  candlePrice: 'bid' | 'mid';
+  leverage: number;
+  currency: string;
+  /** Effective fee model: 'default' keeps the execution strategy's own fees. */
+  feeModel: 'default' | 'none' | 'percent' | 'per-lot' | 'maker-taker' | 'per-share';
+  /** Rate for the percent (% of notional) / per-lot (currency per lot) models. */
+  feeRate: number | null;
+  /** Intrabar fill timeframe when the run simulated one. */
+  fillTimeframe: string | null;
+}
+
+/** Map the effective config's fee overrides the same way SimEngine resolves them,
+ *  so the report shows what was applied, not what was typed. */
+function describeBroker(cfg: StrategyConfig): LabsReportBroker {
+  const ov = (cfg.executionOverrides ?? {}) as Record<string, unknown>;
+  const rawModel = typeof ov.fee_model === 'string' ? ov.fee_model : null;
+  let feeModel: LabsReportBroker['feeModel'] = 'default';
+  let feeRate: number | null = null;
+  if (rawModel === 'none' || rawModel === 'percent' || rawModel === 'maker-taker' || rawModel === 'per-share') {
+    feeModel = rawModel;
+  } else if (rawModel === 'per-lot' || (rawModel === null && typeof ov.per_lot_fee === 'number')) {
+    // per_lot_fee alone implies the per-lot model (SimEngine's own rule).
+    feeModel = 'per-lot';
+  }
+  if (feeModel === 'percent' && typeof ov.fee_percent === 'number') feeRate = ov.fee_percent;
+  if (feeModel === 'per-lot') feeRate = typeof ov.per_lot_fee === 'number' ? ov.per_lot_fee : 10;
+  return {
+    spread: cfg.spread,
+    slippage: cfg.slippage,
+    candlePrice: cfg.candlePrice,
+    leverage: cfg.leverage,
+    currency: cfg.currency,
+    feeModel,
+    feeRate,
+    fillTimeframe: cfg.fillTimeframe ?? null,
+  };
+}
 
 /** Structured backtest summary rendered by the labs Backtest Summary dialog. */
 export interface LabsReportModel {
@@ -45,6 +87,8 @@ export interface LabsReportModel {
   totalCommission: number;
   totalSwap: number;
   inputs: Record<string, number | boolean | string>;
+  /** Sim broker settings the run executed with; absent when the host didn't supply them. */
+  broker?: LabsReportBroker;
 }
 
 /** Optional header metadata supplied by the caller (the chart selection / inputs). */
@@ -55,6 +99,8 @@ export interface LabsReportContext {
   inputs?: Record<string, number | boolean | string>;
   /** Wall-clock time the backtest took to run. */
   executionTimeMs?: number;
+  /** The fully-resolved simulator config from the interpreter (host override included). */
+  brokerConfig?: StrategyConfig;
 }
 
 /** Map a trading result + its candles into the labs summary model. */
@@ -100,5 +146,6 @@ export function buildLabsReport(
     totalCommission: m.totalCommission,
     totalSwap: m.totalSwap,
     inputs: ctx.inputs ?? {},
+    broker: ctx.brokerConfig ? describeBroker(ctx.brokerConfig) : undefined,
   };
 }

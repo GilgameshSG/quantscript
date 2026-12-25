@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ReportPane } from './report-pane';
+import { ReportPane, type ReportRunState } from './report-pane';
 import { EXAMPLE_SCRIPT } from './example-script';
+import type { LabsReportModel } from '@quantscript/sim-broker';
 
 describe('ReportPane empty state', () => {
   it('asks for a strategy or an example script when no code is loaded', () => {
@@ -44,3 +45,76 @@ describe('ReportPane empty state', () => {
     expect(EXAMPLE_SCRIPT).toContain('chart.plot(ta.rsi(candle.close, rsiLen), "RSI"');
   });
 });
+
+function makeSummary(broker?: LabsReportModel['broker']): LabsReportModel {
+  return {
+    symbol: 'XAUUSD', timeframe: '15m', barCount: 100, executionTimeMs: 12,
+    startTime: '2025-01-01T00:00:00.000Z', endTime: '2025-06-01T00:00:00.000Z',
+    initialCapital: 100000, finalEquity: 101000, netProfit: 1000, netProfitPercent: 1,
+    grossProfit: 5000, grossLoss: -4000, profitFactor: 1.25, totalTrades: 10,
+    winningTrades: 6, losingTrades: 4, winRate: 60, avgWin: 100, avgLoss: -50,
+    largestWin: 300, largestLoss: -200, maxDrawdownOpen: 500, maxDrawdownOpenPercent: 0.5,
+    maxDrawdownClosed: 400, maxDrawdownClosedPercent: 0.4, sharpeRatio: 1.5, sortinoRatio: 2,
+    calmarRatio: 3, annualisationStatus: 'full', annualisationDays: 150, expectancy: 100,
+    minimumBalance: 99500, totalCommission: 20, totalSwap: -5, inputs: {}, broker,
+  };
+}
+
+function renderSummary(s: LabsReportModel): string {
+  return renderToStaticMarkup(<ReportPane summary={s} onEditCode={() => {}} hasCode />);
+}
+
+describe('ReportPane broker settings block', () => {
+  it('surfaces spread, slippage, candle price, leverage and fees in Risk & Capital', () => {
+    const html = renderSummary(makeSummary({
+      spread: 0.35, slippage: 0.02, candlePrice: 'bid', leverage: 50,
+      currency: 'USD', feeModel: 'per-lot', feeRate: 3, fillTimeframe: '1m',
+    }));
+    expect(html).toContain('Spread');
+    expect(html).toContain('0.35');
+    expect(html).toContain('Slippage');
+    expect(html).toContain('0.02');
+    expect(html).toContain('>Bid<');
+    expect(html).toContain('1:50');
+    expect(html).toContain('3.00 USD/lot');
+    expect(html).toContain('1m'); // fill timeframe row
+  });
+
+  it('shows mid candle price and preset fee wording for defaults', () => {
+    const html = renderSummary(makeSummary({
+      spread: 0, slippage: 0, candlePrice: 'mid', leverage: 100,
+      currency: 'USD', feeModel: 'default', feeRate: null, fillTimeframe: null,
+    }));
+    expect(html).toContain('>Mid<');
+    expect(html).toContain('Strategy preset');
+    expect(html).toContain('1:100');
+    expect(html).not.toContain('Fill Timeframe'); // absent when the run used coarse fills
+  });
+
+  it('omits the block entirely when no broker snapshot is present', () => {
+    const html = renderSummary(makeSummary(undefined));
+    expect(html).toContain('Risk &amp; Capital');
+    expect(html).not.toContain('Candle Price');
+    expect(html).not.toContain('Slippage');
+  });
+});
+
+describe('ReportPane empty-state copy', () => {
+  const renderEmpty = (runState: ReportRunState) =>
+    renderToStaticMarkup(<ReportPane summary={null} onEditCode={() => {}} hasCode runState={runState} />);
+
+  it('does not ask for Run1 after a successful indicator run', () => {
+    const html = renderEmpty('ok');
+    expect(html).toContain('ran as an indicator');
+    expect(html).not.toContain('press Run1');
+  });
+
+  it('points at the console after a failed run', () => {
+    expect(renderEmpty('failed')).toContain('The last run failed');
+  });
+
+  it('keeps the original hint before any run', () => {
+    expect(renderEmpty('never')).toContain('No backtest report yet');
+  });
+});
+

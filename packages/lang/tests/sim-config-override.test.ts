@@ -103,4 +103,28 @@ describe('setSimConfigOverride', () => {
     const trading = await runWith(interpreter, source);
     expect(trading?.metrics.totalCommission).toBeGreaterThan(0);
   });
+
+  it('getResolvedSimConfig is null before the first execution', () => {
+    expect(makeInterpreter().getResolvedSimConfig()).toBeNull();
+  });
+
+  it('getResolvedSimConfig exposes the merged effective config to the host', async () => {
+    const interpreter = makeInterpreter();
+    interpreter.setSimConfigOverride({ spread: 0.35, candlePrice: 'bid' });
+    const source = `broker({ adapter: 'sim', config: { fee_model: 'per-lot', per_lot_fee: 7, leverage: 30 } });\n${STRATEGY}`;
+    await runWith(interpreter, source);
+    const cfg = interpreter.getResolvedSimConfig();
+    expect(cfg?.spread).toBe(0.35); // override wins
+    expect(cfg?.candlePrice).toBe('bid');
+    expect(cfg?.leverage).toBe(30); // broker() survives where the override is silent
+    expect(cfg?.executionOverrides).toMatchObject({ fee_model: 'per-lot', per_lot_fee: 7 });
+  });
+
+  it('reset() clears the resolved config until the next engine creation', async () => {
+    const interpreter = makeInterpreter();
+    await runWith(interpreter, STRATEGY);
+    expect(interpreter.getResolvedSimConfig()).not.toBeNull();
+    interpreter.reset();
+    expect(interpreter.getResolvedSimConfig()).toBeNull();
+  });
 });

@@ -9,11 +9,31 @@ interface ConsolePanelProps {
   linesRef: React.MutableRefObject<ConsoleEntry[]>;
   /** The output element the controls also write to (inline notices, clear). */
   outputRef: React.RefObject<HTMLDivElement | null>;
+  /** Minimum level currently selected; newly appended lines honour it. */
+  level?: string;
   /** Warn/error tallies updated by the existing polling loop (no extra timers). */
   onCountsChange?: (counts: { warn: number; error: number }) => void;
 }
 
-export function ConsolePanel({ linesRef, outputRef, onCountsChange }: ConsolePanelProps) {
+/** What the imperative renderer must do for the current lines array.
+ *  A new array identity means the host cleared the console (run start, Clear
+ *  button) — comparing lengths misses that whenever the next run refills the
+ *  array past the old count before the poll fires. */
+export function consoleRenderPlan(
+  prev: { lines: ConsoleEntry[] | null; rendered: number },
+  next: ConsoleEntry[],
+): { reset: boolean; start: number } {
+  if (prev.lines !== next || next.length < prev.rendered) return { reset: true, start: 0 };
+  return { reset: false, start: prev.rendered };
+}
+
+/** True when a line of this rank passes the selected minimum level. */
+export function consoleLineVisible(rank: number, level: string): boolean {
+  return rank >= (LEVEL_RANK[level] ?? 1);
+}
+
+export function ConsolePanel({ linesRef, outputRef, level = 'debug', onCountsChange }: ConsolePanelProps) {
+  const lastLinesRef = useRef<ConsoleEntry[] | null>(null);
   const lastRenderedRef = useRef(0);
   const countsRef = useRef({ warn: 0, error: 0 });
 
@@ -23,26 +43,25 @@ export function ConsolePanel({ linesRef, outputRef, onCountsChange }: ConsolePan
     if (!output) return;
 
     const lines = linesRef.current;
-
-    // Detect clear: if the lines array shrank, the host cleared it (e.g. on re-run).
-    // Reset DOM and tracking index to stay in sync.
-    if (lines.length < lastRenderedRef.current) {
+    const plan = consoleRenderPlan({ lines: lastLinesRef.current, rendered: lastRenderedRef.current }, lines);
+    if (plan.reset) {
       output.innerHTML = '';
       lastRenderedRef.current = 0;
       countsRef.current = { warn: 0, error: 0 };
       onCountsChange?.({ ...countsRef.current });
     }
+    lastLinesRef.current = lines;
 
-    const startIndex = lastRenderedRef.current;
     let countsChanged = false;
 
-    for (let i = startIndex; i < lines.length; i++) {
+    for (let i = plan.start; i < lines.length; i++) {
       const entry = lines[i];
       const div = document.createElement('div');
       div.className = `qs-log-line qs-log-${entry.level}`;
       div.dataset.rank = String(entry.rank);
       div.dataset.level = entry.level;
       div.textContent = entry.line;
+      if (!consoleLineVisible(entry.rank, level)) div.style.display = 'none';
       output.appendChild(div);
       if (entry.level === 'warn') { countsRef.current.warn++; countsChanged = true; }
       if (entry.level === 'error') { countsRef.current.error++; countsChanged = true; }
@@ -56,7 +75,7 @@ export function ConsolePanel({ linesRef, outputRef, onCountsChange }: ConsolePan
     if (isNearBottom) {
       output.scrollTop = output.scrollHeight;
     }
-  }, [linesRef, outputRef, onCountsChange]);
+  }, [linesRef, outputRef, level, onCountsChange]);
 
   // Poll for new lines (avoids re-renders per log line)
   useEffect(() => {
@@ -195,11 +214,10 @@ export function useConsoleControls({ linesRef, outputRef, onClear, getJournal, j
 /** Hide lines below the selected level. DOM-driven so it needs no re-render. */
 export function applyConsoleLevelFilter(output: HTMLDivElement | null, level: string): void {
   if (!output) return;
-  const minRank = LEVEL_RANK[level] ?? 1;
   const lineEls = output.querySelectorAll<HTMLDivElement>('.qs-log-line');
   for (const el of lineEls) {
     const rank = parseInt(el.dataset.rank ?? '1', 10);
-    el.style.display = rank >= minRank ? '' : 'none';
+    el.style.display = consoleLineVisible(rank, level) ? '' : 'none';
   }
 }
 

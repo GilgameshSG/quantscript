@@ -101,6 +101,10 @@ export class ChartPanel {
   private overlayPlotStyles = new Map<string, string>();
   private hasOscillators = false;
 
+  /** Whether the editor holds a script — the empty state must not tell someone
+   *  with nothing to run to press Run. */
+  private hasCode = false;
+
   // Labels from chart.label.new()
   private labels: LabelData[] = [];
 
@@ -376,6 +380,13 @@ export class ChartPanel {
     });
   }
 
+  /** Tell the panel whether a script is loaded (changes the empty-state copy). */
+  setHasCode(has: boolean): void {
+    if (this.hasCode === has) return;
+    this.hasCode = has;
+    this.scheduleRedraw();
+  }
+
   private drawEmpty(): void {
     const ctx = this.ctx;
     ctx.fillStyle = COLORS.bg;
@@ -383,7 +394,10 @@ export class ChartPanel {
     ctx.fillStyle = COLORS.textSecondary;
     ctx.font = '13px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('Press Run to execute script', this.width / 2, this.height / 2);
+    const message = this.hasCode
+      ? 'No candles loaded — choose a source in the chart header'
+      : 'No candles loaded';
+    ctx.fillText(message, this.width / 2, this.height / 2);
   }
 
   /** Clear all chart data and show empty state. */
@@ -1149,7 +1163,11 @@ export class ChartPanel {
         ctx.lineTo(rect.right, y);
         ctx.stroke();
 
-        ctx.fillText(fmtPrice(price), rect.left - 6, y + 3);
+        // Keep the label's text box inside its own pane. The main pane's bottom
+        // label and the oscillator pane's top label are only PANE_GAP apart and
+        // would otherwise print on top of each other.
+        const labelY = Math.min(Math.max(y + 3, rect.top + 9), rect.bottom - 1);
+        ctx.fillText(fmtPrice(price), rect.left - 6, labelY);
       }
     }
   }
@@ -2034,6 +2052,13 @@ export class ChartPanel {
       };
       const styleLabel = style ? (styleLabels[style] ?? '') : '';
       const text = `${title}: ${valStr}${styleLabel}`;
+
+      // Backdrop plate: the legend sits over the candles, so wicks must not
+      // print through the text.
+      ctx.font = '11px "JetBrains Mono", monospace';
+      const textWidth = ctx.measureText(text).width;
+      ctx.fillStyle = 'rgba(22, 27, 34, 0.85)';
+      ctx.fillRect(x - 3, offsetY - 1, textWidth + 20, 16);
 
       // Color swatch — style-specific icon
       ctx.fillStyle = color;

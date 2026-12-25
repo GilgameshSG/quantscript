@@ -36,6 +36,8 @@ export function SimBrokerPanel({ form, onChange, onResetToScript, canResetToScri
     <div className="qs-sim-broker-form">
       <div className="qs-sim-broker-note">
         Labs always runs on the simulated broker — never live. Changes apply on the next run.
+        Settings the form does not cover (swaps, execution strategy, fill / margin model) come from
+        the script&rsquo;s broker() declaration.
       </div>
 
       <div className="qs-input-row">

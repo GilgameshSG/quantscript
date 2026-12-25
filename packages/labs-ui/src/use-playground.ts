@@ -82,6 +82,9 @@ export interface LabsConfig {
   timeframes?: readonly string[];
   defaultSelection?: Partial<ChartSelection>;
   viewBars?: number;
+  /** Current editor source. Only used to re-run a loaded script after the
+   *  candles change, so new data never sits under an idle script. */
+  code?: string;
 }
 
 // ── Hook Return Type ──────────────────────────────────────────────────
@@ -90,8 +93,13 @@ export interface UsePlaygroundReturn {
   /** Put this ref on the chart's container div; the ChartPanel is created on mount. */
   chartContainerRef: React.RefObject<HTMLDivElement | null>;
   consoleLinesRef: React.MutableRefObject<ConsoleEntry[]>;
-  run1: (code: string) => Promise<void>;
+  /** Execute over the chart's candles. `opts` seeds the candle reload run1
+   *  performs when the chart is empty or holds a different instrument. */
+  run1: (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number }) => Promise<void>;
   clearConsole: () => void;
+  /** Drop the last run's status, console, report, inputs and chart outputs and
+   *  restart the worker — used when the script is replaced by an empty file. */
+  resetRunState: () => void;
   status: string;
   /** Get the JSONL run journal from the worker (null if no journal available). */
   getJournal: () => Promise<JournalOutput | null>;
@@ -122,8 +130,10 @@ export interface UsePlaygroundReturn {
   setChartTimeframe: (timeframe: string) => Promise<void>;
   /** Change the candle datasource and reload the chart. */
   setChartDatasource: (datasource: string) => Promise<void>;
-  /** Refetch candles for the current selection, optionally overriding it and the bar count. */
-  reloadChart: (opts?: { selection?: Partial<ChartSelection>; bars?: number }) => Promise<void>;
+  /** Refetch candles for the current selection, optionally overriding it and the bar count.
+   *  `suppressAutoRun` skips the re-run of a loaded script after the load — used
+   *  by the mount sequence and by reloads a code edit triggers. */
+  reloadChart: (opts?: { selection?: Partial<ChartSelection>; bars?: number; suppressAutoRun?: boolean }) => Promise<void>;
   /** Prime input overrides into the registry without executing (session restore). */
   primeInputOverrides: (overrides: InputOverrides) => void;
   /** True while a worker execution is in flight (Run1 / inputs / history re-run). */
@@ -192,6 +202,24 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const hasCachedAstRef = useRef(false);
   const runningRef = useRef(false);
 
+  // True while run1's own candle reload is in flight: the post-load auto re-run
+  // must not fire on top of the run that started the load.
+  const selfLoadRef = useRef(false);
+  // Set once run1 exists: called after a candle load run1 did not initiate.
+  const autoRunRef = useRef<() => void>(() => {});
+  // A load that lands while a run is in flight cannot re-run immediately; the
+  // flag makes the re-run happen when that run ends, so new candles never sit
+  // under outputs computed for the window they replaced.
+  const autoRunPendingRef = useRef(false);
+  // True once the in-flight run has been handed to the worker. A load landing
+  // before that point is already covered by the run, which waits for it.
+  const runPostedRef = useRef(false);
+  // Monotonic load id: a load superseded by a newer one must not touch the
+  // chart or the worker, or the older window would win the race.
+  const loadSeqRef = useRef(0);
+  // The newest load, so a run can wait for candles that are still in flight.
+  const loadPromiseRef = useRef<Promise<void> | null>(null);
+
   // The ChartPanel built in the mount effect. The history-loading wiring effect
   // reaches it through this ref; it is nulled in the mount effect's cleanup.
   const chartPanelRef = useRef<ChartPanel | null>(null);
@@ -209,6 +237,13 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const appendLog = useCallback((line: string, level: string) => {
     const rank = LEVEL_RANK[level] ?? 1;
     consoleLinesRef.current.push({ line, level, rank });
+  }, []);
+
+  // A candle load that landed while a run was in flight re-runs now.
+  const flushPendingAutoRun = useCallback(() => {
+    if (!autoRunPendingRef.current) return;
+    autoRunPendingRef.current = false;
+    autoRunRef.current();
   }, []);
 
   // ── Worker Message Handling ───────────────────────────────────────────────
@@ -241,6 +276,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         }
         runningRef.current = false;
         setRunning(false);
+        flushPendingAutoRun();
         break;
       }
       case 'run-failed':
@@ -249,9 +285,10 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         runningRef.current = false;
         setRunning(false);
         setRunErrorSignal(n => n + 1);
+        flushPendingAutoRun();
         break;
     }
-  }, [appendLog]);
+  }, [appendLog, flushPendingAutoRun]);
 
   // Reuse the live client or create one and re-seed it from the authoritative
   // refs (covers first mount, post-cancel respawn, and session priming).
@@ -283,6 +320,15 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     // fetch must not wedge history paging off.
     chartLoadingRef.current = false;
     historyExhaustedKeyRef.current = null;
+    // The torn-down mount's worker is gone, so its run and its loads must not
+    // reach this one.
+    loadSeqRef.current++;
+    loadPromiseRef.current = null;
+    runningRef.current = false;
+    runPostedRef.current = false;
+    autoRunPendingRef.current = false;
+    hasCachedAstRef.current = false;
+    setRunning(false);
 
     const mirror = new FrameModelMirror();
     mirrorRef.current = mirror;
@@ -320,69 +366,90 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // ending now; candles() symbol / timeframe is synced into the selection by
   // the workbench. Auto-execute is off for labs, so this repaints candles
   // without executing.
-  const reloadChart = useCallback(async (opts?: { selection?: Partial<ChartSelection>; bars?: number }) => {
-    const mirror = mirrorRef.current;
-    if (!mirror) return;
+  const reloadChart = useCallback(async (opts?: { selection?: Partial<ChartSelection>; bars?: number; suppressAutoRun?: boolean }) => {
+    const seq = ++loadSeqRef.current;
+    const load = async () => {
+      const mirror = mirrorRef.current;
+      if (!mirror) return;
 
-    if (opts?.selection) {
-      const next = { ...chartSelectionRef.current, ...opts.selection };
-      chartSelectionRef.current = next;
-      setChartSelection(next);
-      if (opts.selection.datasource !== undefined) setFileSeriesMeta(null);
-    }
+      const previous = chartSelectionRef.current;
+      // A load that fails leaves the chart on its old candles, so the toolbar
+      // must go back with it — it may never name an instrument that is not
+      // charted.
+      const restoreSelection = () => {
+        chartSelectionRef.current = previous;
+        setChartSelection(previous);
+      };
 
-    const { symbol, timeframe, datasource } = chartSelectionRef.current;
-    const { dataSources, viewBars } = configRef.current;
-    const bars = opts?.bars ?? viewBars ?? DEFAULT_VIEW_BARS;
+      if (opts?.selection) {
+        const next = { ...chartSelectionRef.current, ...opts.selection };
+        chartSelectionRef.current = next;
+        setChartSelection(next);
+        if (opts.selection.datasource !== undefined) setFileSeriesMeta(null);
+      }
 
-    const source = dataSources.find(d => d.id === datasource);
-    if (!source) {
-      appendLog(`✗ Chart: unknown data source "${datasource}" — chart left unchanged.`, 'error');
-      return;
-    }
+      const { symbol, timeframe, datasource } = chartSelectionRef.current;
+      const { dataSources, viewBars } = configRef.current;
+      const bars = opts?.bars ?? viewBars ?? DEFAULT_VIEW_BARS;
 
-    // File sources are driven by the picker, not by a query. Run1's empty-bars
-    // fallback lands here and then reports "No candles available".
-    if (source.kind === 'file') {
-      appendLog(`→ Chart: ${source.label} is a file source — use "Load file…" to load candles.`, 'info');
-      return;
-    }
-
-    appendLog(`→ Chart: loading ${symbol} (${timeframe}) from ${source.label} — last ${bars} bars.`, 'info');
-
-    chartLoadingRef.current = true;
-    setChartLoading(true);
-    try {
-      const result = await source.load({
-        symbol,
-        timeframe,
-        bars,
-        to: Math.floor(Date.now() / 1000),
-      });
-
-      // The mirror this load was started for may have been torn down while the
-      // fetch was in flight (Strict Mode remount, unmount); its replacement has
-      // its own load.
-      if (mirrorRef.current !== mirror) return;
-
-      if (result.candles.length === 0) {
-        appendLog(`✗ Chart: ${source.label} returned no candles for ${symbol} (${timeframe}) — chart left unchanged.`, 'error');
+      const source = dataSources.find(d => d.id === datasource);
+      if (!source) {
+        appendLog(`✗ Chart: unknown data source "${datasource}" — chart left unchanged.`, 'error');
         return;
       }
 
-      candlesRef.current = result;
-      mirror.setCandles(result);
-      ensureWorker().post({ type: 'setCandles', series: result });
-      historyExhaustedKeyRef.current = null;
-      appendLog(`✓ Chart: ${result.candles.length} bars of ${symbol} (${timeframe}) from ${source.label}.`, 'info');
-    } catch (err) {
-      appendLog(`✗ Chart reload failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-    } finally {
-      if (mirrorRef.current === mirror) {
-        chartLoadingRef.current = false;
-        setChartLoading(false);
+      // File sources are driven by the picker, not by a query. Run1's empty-bars
+      // fallback lands here and then reports "No candles available".
+      if (source.kind === 'file') {
+        appendLog(`→ Chart: ${source.label} is a file source — use "Load file…" to load candles.`, 'info');
+        return;
       }
-    }
+
+      appendLog(`→ Chart: loading ${symbol} (${timeframe}) from ${source.label} — last ${bars} bars.`, 'info');
+
+      chartLoadingRef.current = true;
+      setChartLoading(true);
+      try {
+        const result = await source.load({
+          symbol,
+          timeframe,
+          bars,
+          to: Math.floor(Date.now() / 1000),
+        });
+
+        // The mirror this load was started for may have been torn down while the
+        // fetch was in flight (Strict Mode remount, unmount), and a newer load
+        // supersedes this one — either way its candles belong to a window that
+        // is no longer wanted, so they must not reach the chart or the worker.
+        if (mirrorRef.current !== mirror || seq !== loadSeqRef.current) return;
+
+        if (result.candles.length === 0) {
+          appendLog(`✗ Chart: ${source.label} returned no candles for ${symbol} (${timeframe}) — chart left unchanged.`, 'error');
+          restoreSelection();
+          return;
+        }
+
+        candlesRef.current = result;
+        mirror.setCandles(result);
+        ensureWorker().post({ type: 'setCandles', series: result });
+        historyExhaustedKeyRef.current = null;
+        appendLog(`✓ Chart: ${result.candles.length} bars of ${symbol} (${timeframe}) from ${source.label}.`, 'info');
+        if (!opts?.suppressAutoRun) autoRunRef.current();
+      } catch (err) {
+        appendLog(`✗ Chart reload failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        // Only the newest load owns the toolbar; a superseded one must not
+        // undo the selection its successor already applied.
+        if (mirrorRef.current === mirror && seq === loadSeqRef.current) restoreSelection();
+      } finally {
+        if (mirrorRef.current === mirror && seq === loadSeqRef.current) {
+          chartLoadingRef.current = false;
+          setChartLoading(false);
+        }
+      }
+    };
+    const pending = load();
+    loadPromiseRef.current = pending;
+    await pending;
   }, [appendLog, ensureWorker]);
 
   // Load a user-picked file through the active 'file' source. The series' own
@@ -390,64 +457,72 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // is charted; Run1 then executes on exactly these bars. Several files at once
   // go through the source's loadFiles, which parses and merges them host-side.
   const loadFileToChart = useCallback(async (fileOrFiles: File | File[]) => {
-    const mirror = mirrorRef.current;
-    if (!mirror) return;
-    const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
-    if (files.length === 0) return;
+    const seq = ++loadSeqRef.current;
+    const load = async () => {
+      const mirror = mirrorRef.current;
+      if (!mirror) return;
+      const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
+      if (files.length === 0) return;
 
-    const { datasource } = chartSelectionRef.current;
-    const source = configRef.current.dataSources.find(d => d.id === datasource);
-    if (!source || source.kind !== 'file' || !source.loadFile) {
-      appendLog(`✗ File load: "${datasource}" is not a file source.`, 'error');
-      return;
-    }
-
-    const label = files.length === 1 ? files[0].name : `${files.length} files`;
-    appendLog(`→ Chart: loading ${label} via ${source.label}.`, 'info');
-    chartLoadingRef.current = true;
-    setChartLoading(true);
-    try {
-      let result;
-      if (files.length > 1) {
-        if (!source.loadFiles) {
-          appendLog(`✗ File load: ${source.label} does not support loading multiple files at once.`, 'error');
-          return;
-        }
-        result = await source.loadFiles(files);
-      } else {
-        result = await source.loadFile(files[0]);
-      }
-
-      // The mirror may have been torn down while parsing (Strict Mode remount,
-      // unmount); its replacement has its own load.
-      if (mirrorRef.current !== mirror) return;
-
-      if (result.candles.length === 0) {
-        appendLog(`✗ Chart: ${label} contained no candles — chart left unchanged.`, 'error');
+      const { datasource } = chartSelectionRef.current;
+      const source = configRef.current.dataSources.find(d => d.id === datasource);
+      if (!source || source.kind !== 'file' || !source.loadFile) {
+        appendLog(`✗ File load: "${datasource}" is not a file source.`, 'error');
         return;
       }
 
-      candlesRef.current = result;
-      mirror.setCandles(result);
-      ensureWorker().post({ type: 'setCandles', series: result });
-      historyExhaustedKeyRef.current = null;
-      const next: ChartSelection = {
-        symbol: result.instrument.symbol,
-        timeframe: result.timeframe,
-        datasource: source.id,
-      };
-      chartSelectionRef.current = next;
-      setChartSelection(next);
-      setFileSeriesMeta({ symbol: next.symbol, timeframe: next.timeframe });
-      appendLog(`✓ Chart: ${result.candles.length} bars of ${next.symbol} (${next.timeframe}) from ${label}.`, 'info');
-    } catch (err) {
-      appendLog(`✗ File load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
-    } finally {
-      if (mirrorRef.current === mirror) {
-        chartLoadingRef.current = false;
-        setChartLoading(false);
+      const label = files.length === 1 ? files[0].name : `${files.length} files`;
+      appendLog(`→ Chart: loading ${label} via ${source.label}.`, 'info');
+      chartLoadingRef.current = true;
+      setChartLoading(true);
+      try {
+        let result;
+        if (files.length > 1) {
+          if (!source.loadFiles) {
+            appendLog(`✗ File load: ${source.label} does not support loading multiple files at once.`, 'error');
+            return;
+          }
+          result = await source.loadFiles(files);
+        } else {
+          result = await source.loadFile(files[0]);
+        }
+
+        // The mirror may have been torn down while parsing (Strict Mode remount,
+        // unmount), and a newer load supersedes this one — its candles must not
+        // reach the chart or the worker.
+        if (mirrorRef.current !== mirror || seq !== loadSeqRef.current) return;
+
+        if (result.candles.length === 0) {
+          appendLog(`✗ Chart: ${label} contained no candles — chart left unchanged.`, 'error');
+          return;
+        }
+
+        candlesRef.current = result;
+        mirror.setCandles(result);
+        ensureWorker().post({ type: 'setCandles', series: result });
+        historyExhaustedKeyRef.current = null;
+        const next: ChartSelection = {
+          symbol: result.instrument.symbol,
+          timeframe: result.timeframe,
+          datasource: source.id,
+        };
+        chartSelectionRef.current = next;
+        setChartSelection(next);
+        setFileSeriesMeta({ symbol: next.symbol, timeframe: next.timeframe });
+        appendLog(`✓ Chart: ${result.candles.length} bars of ${next.symbol} (${next.timeframe}) from ${label}.`, 'info');
+        autoRunRef.current();
+      } catch (err) {
+        appendLog(`✗ File load failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      } finally {
+        if (mirrorRef.current === mirror && seq === loadSeqRef.current) {
+          chartLoadingRef.current = false;
+          setChartLoading(false);
+        }
       }
-    }
+    };
+    const pending = load();
+    loadPromiseRef.current = pending;
+    await pending;
   }, [appendLog, ensureWorker]);
 
   // Apply one selector change, then repaint the chart with the new selection.
@@ -480,9 +555,10 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // and loads candles first when they are empty or differ from the script's
   // candles() declaration (query sources only — file mismatches refuse in the
   // worker).
-  const run1 = useCallback(async (code: string) => {
+  const run1 = useCallback(async (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number }) => {
     if (runningRef.current) return;
     runningRef.current = true;
+    runPostedRef.current = false;
     setRunning(true);
     setStatus('running...');
     consoleLinesRef.current = [];
@@ -496,8 +572,23 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       (declared.symbol != null && series.instrument.symbol !== declared.symbol) ||
       (declared.timeframe != null && series.timeframe !== declared.timeframe)
     );
-    if (empty || mismatch) {
-      const selection = declared != null && (declared.symbol != null || declared.timeframe != null)
+    const source = configRef.current.dataSources.find(d => d.id === chartSelectionRef.current.datasource);
+    const isFileSource = source?.kind === 'file';
+
+    // A file source has nothing to reload: say so once and stop instead of
+    // announcing a reload and then failing inside the worker.
+    if (empty && isFileSource) {
+      appendLog('✗ No candles loaded — use "Load file…" to pick a CSV/parquet file, then run again.', 'error');
+      setStatus('error');
+      runningRef.current = false;
+      setRunning(false);
+      setRunErrorSignal(n => n + 1);
+      return;
+    }
+    // A mismatch on a file source can't be reloaded either — the worker refuses
+    // with the one message that matters.
+    if ((empty || mismatch) && !isFileSource) {
+      const declaredSelection = declared != null && (declared.symbol != null || declared.timeframe != null)
         ? {
             symbol: declared.symbol ?? chartSelectionRef.current.symbol,
             timeframe: declared.timeframe ?? chartSelectionRef.current.timeframe,
@@ -506,17 +597,53 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       appendLog(empty
         ? '→ No candles loaded — loading the current chart selection first.'
         : '→ Chart candles differ from candles() — reloading the declared symbol / timeframe.', 'info');
-      await reloadChart(selection ? { selection } : undefined);
+      selfLoadRef.current = true;
+      try {
+        await reloadChart({ selection: declaredSelection ?? opts?.selection, bars: opts?.bars });
+      } finally {
+        selfLoadRef.current = false;
+      }
     }
 
+    // Candles a Bars change or a candles() sync is still fetching: run on the
+    // window they land, never on the one they are about to replace.
+    const pending = loadPromiseRef.current;
+    if (pending) await pending;
+
+    runPostedRef.current = true;
     ensureWorker().post({ type: 'run', code });
   }, [appendLog, reloadChart, ensureWorker]);
+
+  // A loaded script never sits idle on freshly loaded candles: re-run unless
+  // this load was run1's own (it runs right after). A run that has not been
+  // handed to the worker yet will execute over these candles itself; one that
+  // already has needs a re-run once it ends.
+  const autoRunAfterLoad = useCallback(() => {
+    if (selfLoadRef.current) return;
+    const src = configRef.current.code?.trim();
+    if (!src) return;
+    if (runningRef.current) {
+      if (runPostedRef.current) autoRunPendingRef.current = true;
+      return;
+    }
+    void run1(src);
+  }, [run1]);
+
+  useEffect(() => {
+    autoRunRef.current = autoRunAfterLoad;
+  }, [autoRunAfterLoad]);
+
+  // The chart's empty state must not tell someone with no script to press Run.
+  useEffect(() => {
+    chartPanelRef.current?.setHasCode(Boolean(config.code?.trim()));
+  }, [config.code]);
 
   // Apply input overrides and re-execute the last script in the worker using a
   // light reset. Ignored while a run is in flight or before the first Run1.
   const applyInputOverrides = useCallback((overrides: InputOverrides) => {
     if (runningRef.current || !hasCachedAstRef.current) return;
     runningRef.current = true;
+    runPostedRef.current = true;
     setRunning(true);
     setStatus('running...');
     consoleLinesRef.current = [];
@@ -623,6 +750,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       clientRef.current = null;
     }
     runningRef.current = false;
+    runPostedRef.current = false;
+    autoRunPendingRef.current = false;
     setRunning(false);
     setStatus('cancelled');
     appendLog('✗ Execution cancelled.', 'warn');
@@ -640,11 +769,36 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setStatus('idle');
   }, []);
 
+  // The script was replaced by an empty file: drop everything the last run
+  // left behind (status, console, report, inputs, chart outputs) and restart
+  // the worker so its cached AST and overrides cannot leak into the next run.
+  const resetRunState = useCallback(() => {
+    clientRef.current?.terminate();
+    clientRef.current = null;
+    consoleLinesRef.current = [];
+    overridesRef.current = {};
+    hasCachedAstRef.current = false;
+    runningRef.current = false;
+    runPostedRef.current = false;
+    autoRunPendingRef.current = false;
+    setRunning(false);
+    setBacktestSummary(null);
+    setInputDefinitions([]);
+    setJournalReady(false);
+    setStatus('idle');
+    const mirror = mirrorRef.current;
+    if (mirror) {
+      mirror.clear();
+      if (candlesRef.current) mirror.setCandles(candlesRef.current);
+    }
+  }, []);
+
   return {
     chartContainerRef,
     consoleLinesRef,
     run1,
     clearConsole,
+    resetRunState,
     status,
     getJournal,
     inputDefinitions,

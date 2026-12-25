@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildLabsReport } from '../src/labs-report.ts';
-import type { PerformanceMetrics, TradingResult } from '../src/types.ts';
+import { DEFAULT_STRATEGY_CONFIG, type PerformanceMetrics, type StrategyConfig, type TradingResult } from '../src/types.ts';
 import type { Candle } from '@quantscript/data';
 
 const T0 = 1704067200; // 2024-01-01T00:00:00Z
@@ -122,5 +122,80 @@ describe('buildLabsReport', () => {
     expect(report.sortinoRatio).toBeNull();
     expect(report.calmarRatio).toBeNull();
     expect(report.annualisationStatus).toBe('insufficient');
+  });
+});
+
+function makeCfg(overrides: Partial<StrategyConfig> = {}): StrategyConfig {
+  return { ...DEFAULT_STRATEGY_CONFIG, ...overrides };
+}
+
+describe('buildLabsReport broker snapshot', () => {
+  it('omits the broker block when no config is supplied', () => {
+    const report = buildLabsReport(makeTrading(), [makeBar(T0)]);
+    expect(report.broker).toBeUndefined();
+  });
+
+  it('maps spread, slippage, candle price, leverage, currency and fill timeframe', () => {
+    const report = buildLabsReport(makeTrading(), [makeBar(T0)], {
+      brokerConfig: makeCfg({
+        spread: 0.35,
+        slippage: 0.02,
+        candlePrice: 'bid',
+        leverage: 50,
+        currency: 'SGD',
+        fillTimeframe: '1m',
+      }),
+    });
+    expect(report.broker).toMatchObject({
+      spread: 0.35,
+      slippage: 0.02,
+      candlePrice: 'bid',
+      leverage: 50,
+      currency: 'SGD',
+      feeModel: 'default',
+      feeRate: null,
+      fillTimeframe: '1m',
+    });
+  });
+
+  it('reports fee_model none and percent with its rate', () => {
+    const none = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({ executionOverrides: { fee_model: 'none' } }),
+    });
+    expect(none.broker?.feeModel).toBe('none');
+    expect(none.broker?.feeRate).toBeNull();
+
+    const pct = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({ executionOverrides: { fee_model: 'percent', fee_percent: 0.05 } }),
+    });
+    expect(pct.broker?.feeModel).toBe('percent');
+    expect(pct.broker?.feeRate).toBe(0.05);
+  });
+
+  it('treats per_lot_fee alone as the per-lot model and defaults its rate to 10', () => {
+    const withRate = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({ executionOverrides: { per_lot_fee: 3 } }),
+    });
+    expect(withRate.broker?.feeModel).toBe('per-lot');
+    expect(withRate.broker?.feeRate).toBe(3);
+
+    const bare = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({ executionOverrides: { fee_model: 'per-lot' } }),
+    });
+    expect(bare.broker?.feeModel).toBe('per-lot');
+    expect(bare.broker?.feeRate).toBe(10); // SimEngine's own default
+  });
+
+  it('falls back to default for preset (cleared) or unknown fee models', () => {
+    // The labs form's "preset" emits explicit-undefined fee keys.
+    const cleared = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({ executionOverrides: { fee_model: undefined, fee_percent: undefined, per_lot_fee: undefined } }),
+    });
+    expect(cleared.broker?.feeModel).toBe('default');
+
+    const unknown = buildLabsReport(makeTrading(), [], {
+      brokerConfig: makeCfg({ executionOverrides: { fee_model: 'tiered' } }),
+    });
+    expect(unknown.broker?.feeModel).toBe('default'); // SimEngine ignores unknown names
   });
 });

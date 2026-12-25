@@ -22,7 +22,7 @@ import { ConsolePanel, ConsoleControls, useConsoleControls, applyConsoleLevelFil
 import { InputsForm } from './input-panel';
 import { SimBrokerPanel } from './sim-broker-panel';
 import { AccordionSection } from './accordion-section';
-import { ReportPane } from './report-pane';
+import { ReportPane, type ReportRunState } from './report-pane';
 import { extractDeclaredCandles } from './declared-candles';
 import {
   DEFAULT_BROKER_FORM,
@@ -74,6 +74,11 @@ export interface LabsWorkbenchProps {
    *  load. Hosts that are about to load a script of their own (e.g. a pending
    *  ?scriptId= fetch) pass false so the two runs don't race. */
   autoRunOnRestore?: boolean;
+  /** Script loaded on a first visit (no saved session code). It is put in the
+   *  editor and run once the candles are ready, so the workbench never opens
+   *  to an empty chart and an error. */
+  defaultCode?: string;
+  defaultTitle?: string;
   /** Host dialogs (cloud save / auth gate) rendered last inside the .qs-labs
    *  root so they pick up its scoped CSS and paint above the editor overlay. */
   children?: ReactNode;
@@ -87,7 +92,7 @@ export interface LabsWorkbenchProps {
  * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, onScriptLoaded, autoLoadChart = true, autoRunOnRestore = true, children },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, onScriptLoaded, autoLoadChart = true, autoRunOnRestore = true, defaultCode, defaultTitle, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -112,20 +117,34 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   const declaredCandles = useMemo(() => extractDeclaredCandles(deferredCode), [deferredCode]);
   const scriptPicksSymbol = declaredCandles?.symbol != null;
   const scriptPicksTimeframe = declaredCandles?.timeframe != null;
-  // Last bars value the chart was (re)loaded for. The restore effect sets it
-  // before setBars so the bars-change effect doesn't double-fetch; comparing
-  // against it also makes that effect Strict Mode-safe.
+  // Last bars value the chart was (re)loaded for, advanced only by the Bars
+  // selector effect so it always means "what the chart holds".
   const prevBarsRef = useRef(bars);
+  // The window the restore chain loads itself. The Bars effect skips that one
+  // transition and clears it, so every later selector change reloads.
+  const restoreBarsRef = useRef<number | null>(null);
   // Persistence is gated on restore so the debounced save never writes
   // defaults over a saved session before it has been read.
   const restoreDoneRef = useRef(false);
 
+  // Host props the restore chain reads. Held in a ref so a host re-render (new
+  // identities for dataSources / defaultSelection / callbacks) cannot re-run
+  // the chain and re-restore the session over live edits.
+  const hostRef = useRef({
+    dataSources, defaultSelection, chartSymbols, chartTimeframes, barsOptions,
+    onCodeChange, onTitleChange, defaultCode, defaultTitle,
+  });
+  hostRef.current = {
+    dataSources, defaultSelection, chartSymbols, chartTimeframes, barsOptions,
+    onCodeChange, onTitleChange, defaultCode, defaultTitle,
+  };
+
   const {
-    chartContainerRef, consoleLinesRef, run1, clearConsole, status, getJournal,
+    chartContainerRef, consoleLinesRef, run1, clearConsole, resetRunState, status, getJournal,
     inputDefinitions, applyInputOverrides, setBrokerConfig, runErrorSignal, backtestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, chartLoading, chartBarCount, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
-  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars });
+  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, viewBars: bars, code });
 
   const [logLevel, setLogLevel] = useState('debug');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -200,31 +219,35 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // its initial bars. File sources are primed by the shell (e.g. a bundled
   // sample) via loadFile — file bytes can't rehydrate from a session.
   const chartPrimedRef = useRef(false);
+  // Bumped on every mount/cleanup so a Strict Mode remount's chain supersedes
+  // the previous one (which must not run after its mirror is gone).
+  const mountTokenRef = useRef(0);
   useEffect(() => {
     if (chartPrimedRef.current) return;
     chartPrimedRef.current = true;
 
+    const host = hostRef.current;
     const session = persistKey ? loadLabsSession(persistKey) : null;
 
     // Validate the saved selection against what this host actually offers:
     // datasource must exist; symbol/timeframe only apply to query sources.
     const savedSel = session?.selection;
-    const datasource = savedSel?.datasource && dataSources.some(d => d.id === savedSel.datasource)
+    const datasource = savedSel?.datasource && host.dataSources.some(d => d.id === savedSel.datasource)
       ? savedSel.datasource
-      : defaultSelection?.datasource ?? dataSources[0]?.id;
-    const source = dataSources.find(d => d.id === datasource);
+      : host.defaultSelection?.datasource ?? host.dataSources[0]?.id;
+    const source = host.dataSources.find(d => d.id === datasource);
     const isQuerySource = source != null && source.kind !== 'file';
 
     const selection: Partial<ChartSelection> = { datasource };
     if (isQuerySource) {
-      if (savedSel?.symbol && (chartSymbols as readonly string[]).includes(savedSel.symbol)) selection.symbol = savedSel.symbol;
-      if (savedSel?.timeframe && (chartTimeframes as readonly string[]).includes(savedSel.timeframe)) selection.timeframe = savedSel.timeframe;
+      if (savedSel?.symbol && (host.chartSymbols as readonly string[]).includes(savedSel.symbol)) selection.symbol = savedSel.symbol;
+      if (savedSel?.timeframe && (host.chartTimeframes as readonly string[]).includes(savedSel.timeframe)) selection.timeframe = savedSel.timeframe;
     }
 
-    const nextBars = session?.bars != null && barsOptions.includes(session.bars)
+    const nextBars = session?.bars != null && host.barsOptions.includes(session.bars)
       ? session.bars
       : prevBarsRef.current;
-    prevBarsRef.current = nextBars;
+    restoreBarsRef.current = nextBars;
     setBars(nextBars);
 
     if (session?.inputs) {
@@ -249,45 +272,80 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     // Controlled callbacks: the host owns code/title, so restoring through them
     // updates both the host state and the editor. A platform ?scriptId= load
     // lands after mount and deliberately wins over the session.
-    if (session?.code !== undefined) onCodeChange(session.code);
-    if (session?.title !== undefined) onTitleChange?.(session.title);
+    const savedCode = session?.code;
+    if (savedCode !== undefined) host.onCodeChange(savedCode);
+    else if (host.defaultCode) {
+      host.onCodeChange(host.defaultCode);
+      if (host.defaultTitle !== undefined) host.onTitleChange?.(host.defaultTitle);
+    }
+    if (session?.title !== undefined) host.onTitleChange?.(session.title);
 
-    // A restored script is a loaded script: run it instead of leaving the
-    // chart blank with "Press Run". Hosts with their own pending script load
-    // pass autoRunOnRestore={false} so the two runs don't race.
-    if (autoRunOnRestore && session?.code?.trim()) void run1(session.code);
-
-    if (isQuerySource && autoLoadChart) void reloadChart({ selection, bars: nextBars });
+    // A restored (or default) script is a loaded script: candles first, then
+    // run — never a blank chart with "Press Run", and never a run racing its
+    // own candle load. Hosts with their own pending script load pass
+    // autoRunOnRestore={false} so the two runs don't race.
+    const startCode = savedCode !== undefined ? savedCode : (host.defaultCode ?? '');
+    const token = ++mountTokenRef.current;
+    const start = async () => {
+      if (autoLoadChart) {
+        // Query sources load. A file source only adopts the restored selection,
+        // so the toolbar and the file picker describe the source the session was
+        // on — its candles cannot rehydrate from a session.
+        await reloadChart({ selection, bars: nextBars, suppressAutoRun: true });
+      }
+      // A Strict Mode remount queued its own chain; only the newest one runs.
+      if (token !== mountTokenRef.current) return;
+      if (autoRunOnRestore && startCode.trim()) await run1(startCode);
+    };
+    void start();
     restoreDoneRef.current = true;
     return () => {
       chartPrimedRef.current = false;
       restoreDoneRef.current = false;
+      mountTokenRef.current++;
     };
-  }, [reloadChart, dataSources, defaultSelection, persistKey, chartSymbols, chartTimeframes, barsOptions, onCodeChange, onTitleChange, primeInputOverrides, setBrokerConfig, autoLoadChart, autoRunOnRestore, run1]);
+  }, [reloadChart, run1, primeInputOverrides, setBrokerConfig, persistKey, autoLoadChart, autoRunOnRestore]);
 
   const activeSource = dataSources.find(d => d.id === chartSelection.datasource);
   const isFileSource = activeSource?.kind === 'file';
 
-  // Bars selector change → reload the window. prevBarsRef was already advanced
-  // by the restore effect when the change came from a restore, so this skips
-  // that case (the restore already reloaded with the right count).
+  // Bars selector change → reload the window. The restore chain owns the window
+  // it loaded itself, so that one transition is skipped here; every later
+  // change reloads.
   useEffect(() => {
     if (prevBarsRef.current === bars) return;
     prevBarsRef.current = bars;
+    if (restoreBarsRef.current === bars) {
+      restoreBarsRef.current = null;
+      return;
+    }
+    restoreBarsRef.current = null;
     if (!isFileSource) void reloadChart({ bars });
   }, [bars, isFileSource, reloadChart]);
 
   // candles() owns the instrument: whenever the declaration changes, the chart
   // selection follows it. File sources are picker-driven — a mismatch between
-  // the declaration and the loaded file is refused at run time instead.
+  // the declaration and the loaded file is refused at run time instead. A code
+  // edit repaints the candles but never runs by itself; Run1 does.
+  //
+  // A source that cannot serve the declared instrument fails the follow and the
+  // toolbar snaps back to what is charted, so the same declaration / source
+  // pair is attempted once — retrying it on every snap-back would loop.
+  const followedDeclRef = useRef<string | null>(null);
   useEffect(() => {
     if (!declaredCandles || isFileSource || chartLoading) return;
     const patch: Partial<ChartSelection> = {};
     if (declaredCandles.symbol != null && declaredCandles.symbol !== chartSelection.symbol) patch.symbol = declaredCandles.symbol;
     if (declaredCandles.timeframe != null && declaredCandles.timeframe !== chartSelection.timeframe) patch.timeframe = declaredCandles.timeframe;
-    if (patch.symbol === undefined && patch.timeframe === undefined) return;
-    void reloadChart({ selection: patch });
-  }, [declaredCandles, isFileSource, chartLoading, chartSelection.symbol, chartSelection.timeframe, reloadChart]);
+    if (patch.symbol === undefined && patch.timeframe === undefined) {
+      followedDeclRef.current = null;
+      return;
+    }
+    const sig = `${declaredCandles.symbol ?? ''}|${declaredCandles.timeframe ?? ''}|${chartSelection.datasource}`;
+    if (followedDeclRef.current === sig) return;
+    followedDeclRef.current = sig;
+    void reloadChart({ selection: patch, suppressAutoRun: true });
+  }, [declaredCandles, isFileSource, chartLoading, chartSelection.symbol, chartSelection.timeframe, chartSelection.datasource, reloadChart]);
 
   // broker() seeds the Sim Broker form while it is pristine. The signature
   // check means ordinary keystrokes never re-seed; editing broker() itself
@@ -362,11 +420,17 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   }, [applyInputOverrides]);
 
   // Open File / New File replace the whole script: a loaded script runs
-  // immediately instead of waiting for Run1; New File (empty) runs nothing.
+  // immediately instead of waiting for Run1; New File (empty) runs nothing and
+  // clears what the previous run left behind.
   const handleScriptLoaded = useCallback((loadedCode: string) => {
     onScriptLoaded?.();
-    if (loadedCode.trim()) void run1(loadedCode);
-  }, [onScriptLoaded, run1]);
+    if (loadedCode.trim()) {
+      void run1(loadedCode);
+      return;
+    }
+    setInputOverrides({});
+    resetRunState();
+  }, [onScriptLoaded, run1, resetRunState]);
 
   // Broker form edits are stored immediately and apply on the next execution
   // of any kind (Run1, inputs change, history pan) — no per-keystroke re-run.
@@ -392,6 +456,14 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   const handleConsoleCounts = useCallback((counts: { warn: number; error: number }) => {
     setConsoleCounts(counts);
   }, []);
+
+  // What the last run did — the empty report pane must not tell someone who
+  // just ran an indicator to press Run1.
+  const reportRunState: ReportRunState =
+    running ? 'running'
+    : status === 'idle' ? 'never'
+    : status.startsWith('Done') ? 'ok'
+    : 'failed';
 
   return (
     <div className="qs-labs">
@@ -424,7 +496,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
                   disabled={chartLoading}
                   onClick={() => fileInputRef.current?.click()}
                   title={activeSource?.loadFiles
-                    ? 'Load local CSV or parquet files of OHLC candles — pick several (e.g. monthly chunks) to merge them into one series'
+                    ? 'Load local CSV or parquet files of OHLC candles — pick several at once (e.g. monthly chunks) to merge them into one series; picking again replaces the candles'
                     : 'Load a local CSV or parquet file of OHLC candles'}
                 >
                   Load file…
@@ -552,6 +624,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             summary={backtestSummary}
             onEditCode={() => openEditor(editButtonRef.current)}
             hasCode={code.trim().length > 0}
+            runState={reportRunState}
             onLoadExample={onLoadExample}
             exampleHref={exampleHref}
           />
@@ -633,6 +706,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
               <ConsolePanel
                 linesRef={consoleLinesRef}
                 outputRef={consoleOutputRef}
+                level={logLevel}
                 onCountsChange={handleConsoleCounts}
               />
             </AccordionSection>

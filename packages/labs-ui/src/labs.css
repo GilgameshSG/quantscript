@@ -64,7 +64,12 @@
 .qs-labs .qs-chart-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  /* Narrow panes wrap the controls instead of pushing Source and the candle
+     count past the right edge, where nothing can reach them. */
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .qs-labs .qs-chart-field {
@@ -392,6 +397,7 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
+  flex-shrink: 0;
 }
 
 .qs-labs .qs-console-filter {
@@ -772,6 +778,9 @@
   background: var(--qs-bg-tertiary);
   min-height: 28px;
   flex-shrink: 0;
+  /* Controls drop to a second row when the pane is too narrow; clipping them
+     (Copy / Clear cut off) hides actions with no way to reach them. */
+  flex-wrap: wrap;
 }
 
 .qs-labs .qs-accordion-toggle {
@@ -784,6 +793,7 @@
   padding: 6px 8px;
   font-family: var(--qs-font-mono);
   color: var(--qs-text-secondary);
+  min-width: 0;
 }
 
 .qs-labs .qs-accordion-toggle:hover {
@@ -800,6 +810,9 @@
   font-weight: 500;
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .qs-labs .qs-accordion-body {
@@ -829,6 +842,7 @@
 .qs-labs .qs-console-badges {
   display: flex;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 /* Action button floated right on an accordion header row (e.g. Edit Code). */
@@ -856,6 +870,7 @@
   padding: 1px 6px;
   border-radius: 8px;
   border: 1px solid;
+  white-space: nowrap;
 }
 
 .qs-labs .qs-badge-error {

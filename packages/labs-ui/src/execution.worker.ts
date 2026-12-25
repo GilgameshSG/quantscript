@@ -128,9 +128,15 @@ async function handle(req: LabsWorkerRequest): Promise<void> {
   }
 }
 
+// Messages are handled strictly in post order: a run must never interleave
+// with the setCandles it was posted after, or it would execute over a stale
+// series while the chart already shows the newer one.
+let chain: Promise<void> = Promise.resolve();
+
 scope.addEventListener('message', (ev) => {
   const req = ev.data;
-  handle(req)
+  chain = chain
+    .then(() => handle(req))
     .catch((err: unknown) => {
       // Never silent: surface the failure and let the host show a loud error.
       consoleQueue.push({ line: `✗ Worker execution failed: ${err instanceof Error ? err.message : String(err)}`, level: 'error' });

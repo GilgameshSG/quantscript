@@ -8,11 +8,16 @@ interface ReportPaneProps {
   onEditCode: () => void;
   /** True when the editor has source; false/omitted shows the load prompt. */
   hasCode?: boolean;
+  /** What the last run did, so an empty pane says something true. */
+  runState?: ReportRunState;
   /** Host action that loads the built-in example script into the editor. */
   onLoadExample?: () => void;
   /** When set, Load Example renders as a normal link to this URL instead. */
   exampleHref?: string;
 }
+
+/** State of the latest execution, as far as the report pane cares. */
+export type ReportRunState = 'never' | 'running' | 'ok' | 'failed';
 
 function fmt(n: number | null, decimals = 2): string {
   if (n == null) return '—';
@@ -36,7 +41,20 @@ function fmtDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample, exampleHref }: ReportPaneProps) {
+/** Fee model line for the broker-settings block, mirroring the form's wording. */
+function feeText(b: NonNullable<LabsReportModel['broker']>): string {
+  switch (b.feeModel) {
+    case 'default': return 'Strategy preset';
+    case 'none': return 'None';
+    case 'percent': return b.feeRate != null ? `${fmt(b.feeRate)}% of notional` : 'Percent';
+    case 'per-lot': return b.feeRate != null ? `${fmt(b.feeRate)} ${b.currency}/lot` : 'Per lot';
+    case 'maker-taker': return 'Maker/Taker';
+    case 'per-share': return 'Per share';
+    default: return 'Strategy preset';
+  }
+}
+
+export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref }: ReportPaneProps) {
   if (!summary) {
     if (!hasCode) {
       return (
@@ -64,13 +82,15 @@ export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample
         </div>
       );
     }
+    const message =
+      runState === 'running' ? 'Running…'
+      : runState === 'ok' ? 'This script ran as an indicator, so there is no backtest report. Give it mode({ type: "backtest" }) and trade.* calls to get one.'
+      : runState === 'failed' ? 'The last run failed — the Console shows why. Fix it and press Run1 again.'
+      : 'No backtest report yet. Edit the code and press Run1 — strategy runs fill this pane; indicator runs produce no report.';
     return (
       <div className="qs-report-pane">
         <div className="qs-report-placeholder">
-          <p>
-            No backtest report yet. Edit the code and press Run1 — strategy runs fill this pane;
-            indicator runs produce no report.
-          </p>
+          <p>{message}</p>
           <button
             className="qs-btn-edit-code qs-btn-edit-code-lg"
             onClick={onEditCode}
@@ -216,6 +236,35 @@ export function ReportPane({ summary, onEditCode, hasCode = false, onLoadExample
 
               <span className="qs-bs-label">Swap</span>
               <span className="qs-bs-value">{fmt(summary.totalSwap)}</span>
+
+              {/* Effective Sim Broker settings (absent on reports saved before this existed) */}
+              {summary.broker && (
+                <>
+                  <span className="qs-bs-label">Spread</span>
+                  <span className="qs-bs-value">{fmt(summary.broker.spread)}</span>
+
+                  <span className="qs-bs-label">Slippage</span>
+                  <span className="qs-bs-value">{fmt(summary.broker.slippage)}</span>
+
+                  <span className="qs-bs-label">Candle Price</span>
+                  <span className="qs-bs-value" title="What the candle series represents: mid = straddled by bid/ask; bid = candles are bid prices (MT5 convention)">
+                    {summary.broker.candlePrice === 'bid' ? 'Bid' : 'Mid'}
+                  </span>
+
+                  <span className="qs-bs-label">Leverage</span>
+                  <span className="qs-bs-value">1:{fmt(summary.broker.leverage, 0)}</span>
+
+                  <span className="qs-bs-label">Fees</span>
+                  <span className="qs-bs-value">{feeText(summary.broker)}</span>
+
+                  {summary.broker.fillTimeframe && (
+                    <>
+                      <span className="qs-bs-label">Fill Timeframe</span>
+                      <span className="qs-bs-value">{summary.broker.fillTimeframe}</span>
+                    </>
+                  )}
+                </>
+              )}
             </div>
           </div>
         </div>

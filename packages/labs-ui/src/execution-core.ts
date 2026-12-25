@@ -16,6 +16,7 @@ import {
   parse,
   extractModeConfig,
   extractDataConfig,
+  extractSimEngineConfigFromBrokerDecl,
   qsNumber,
   qsBool,
   qsString,
@@ -76,11 +77,20 @@ export function resolveLabsMode(declaredMode: string | undefined): LabsMode {
 /**
  * Strip the declarations labs overrides so the interpreter cannot act on them.
  * candles() keeps a placeholder entry when the script declares none.
+ *
+ * broker() is kept when `keepBrokerDecls` is set: the interpreter then applies
+ * the settings the Sim Broker form does not cover (swaps, execution strategy,
+ * fill / margin model), while the form override still wins for its own fields.
+ * Dropping the declaration silently would run the script with a different cost
+ * model than the same script in the CLI.
  */
-export function sanitizeAstForLabs<T extends { brokerDecls?: unknown[]; dataLoadCalls?: unknown[]; candlesDecls?: unknown[] }>(ast: T): T {
+export function sanitizeAstForLabs<T extends { brokerDecls?: unknown[]; dataLoadCalls?: unknown[]; candlesDecls?: unknown[] }>(
+  ast: T,
+  opts: { keepBrokerDecls?: boolean } = {},
+): T {
   return {
     ...ast,
-    brokerDecls: [],
+    brokerDecls: opts.keepBrokerDecls ? ast.brokerDecls : [],
     dataLoadCalls: [],
     candlesDecls: ast.candlesDecls?.length
       ? ast.candlesDecls
@@ -236,6 +246,7 @@ export class LabsExecutionCore {
         timeframe: model.input.series?.timeframe ?? '',
         inputs,
         executionTimeMs: model.state.executionTimeMs,
+        brokerConfig: this.interpreter.getResolvedSimConfig() ?? undefined,
       });
     }
 
@@ -291,7 +302,7 @@ export class LabsExecutionCore {
 
     const dataCfg = ast.candlesDecls?.length ? extractDataConfig(ast.candlesDecls) : {};
     if (ast.brokerDecls?.length) {
-      this.appendLog('↷ broker() seeds the Sim Broker form — the form settings apply. Labs always runs on the simulated broker, never live.', 'info');
+      this.appendLog('↷ broker() seeds the Sim Broker form — the form settings apply; swaps and execution / fill / margin settings come from the script. Labs always runs on the simulated broker, never live.', 'info');
     }
     if (ast.dataLoadCalls?.length) {
       this.appendLog(`↷ data() not loaded — labs fetches no secondary feeds; references to them read as null.`, 'warn');
@@ -331,7 +342,20 @@ export class LabsExecutionCore {
       this.appendLog('↷ multiple candles() declarations — labs uses the first.', 'info');
     }
 
-    const labsAst = sanitizeAstForLabs(ast);
+    // Keep broker() so the settings the form does not cover still apply. A
+    // config that throws in extraction (removed keys) is stripped instead: the
+    // workbench already reported the seed error and the run proceeds on the form.
+    let keepBrokerDecls = false;
+    if (ast.brokerDecls?.length) {
+      try {
+        extractSimEngineConfigFromBrokerDecl(ast.brokerDecls[0]);
+        keepBrokerDecls = true;
+      } catch {
+        keepBrokerDecls = false;
+      }
+    }
+
+    const labsAst = sanitizeAstForLabs(ast, { keepBrokerDecls });
     this.cachedLabsAst = labsAst;
 
     // updateCode primes the cached code and clears the setup flag (cold cycle);
