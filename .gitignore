@@ -75,9 +75,6 @@ tmp/
 temp/
 .tmp/
 
-# Local sync scripts
-scripts/
-
 # QuantScript run artifacts
 .qs/
 
