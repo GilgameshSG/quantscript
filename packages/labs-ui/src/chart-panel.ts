@@ -225,9 +225,12 @@ export class ChartPanel {
       switch (event) {
         case 'candles': {
           const p = payload as { type: CandleChangeType; updates?: number; newCount?: number } | undefined;
-          // Full data replacement (fetch / symbol change): clear stale overlays
+          // Full data replacement (fetch / window / symbol change): clear stale
+          // overlays and start at the latest bar — an old pan offset could point
+          // past the new series and leave the user staring at an empty chart.
           if (p?.type === 'set') {
             this.resetOverlayState();
+            this.resetViewport();
           }
           const newCount = (m.input.series?.candles ?? []).length;
           const appended = newCount - this.prevCandleCount;

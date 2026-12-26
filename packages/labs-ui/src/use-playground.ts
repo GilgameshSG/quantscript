@@ -366,9 +366,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const publishSeries = useCallback((series: CandleSeries) => {
     candlesRef.current = series;
     mirrorRef.current?.setCandles(series);
-    // A new window/series starts at the latest bar, never at the old pan
-    // offset (which could point past the new series and leave an empty view).
-    chartPanelRef.current?.resetViewport();
     ensureWorker().post({ type: 'setCandles', series });
     const cs = series.candles;
     setLoadedWindow(cs.length > 0 ? { from: cs[0].time, to: cs[cs.length - 1].time } : null);
