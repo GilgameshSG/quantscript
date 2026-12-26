@@ -23,6 +23,45 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Preflight license check
+        run: |
+          node - <<'EOF'
+          const { readFileSync, existsSync, readdirSync } = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+
+          const rootLicense = readFileSync('LICENSE', 'utf8');
+          const rootNotice = existsSync('NOTICE') ? readFileSync('NOTICE', 'utf8') : null;
+          const want = JSON.parse(readFileSync('package.json', 'utf8')).license;
+
+          const dirs = readdirSync('packages', { withFileTypes: true })
+            .filter((d) => d.isDirectory() && existsSync(`packages/${d.name}/package.json`))
+            .map((d) => `packages/${d.name}`)
+            .filter((dir) => !JSON.parse(readFileSync(`${dir}/package.json`, 'utf8')).private)
+            .sort();
+
+          const fails = [];
+          for (const dir of dirs) {
+            const pkg = JSON.parse(readFileSync(`${dir}/package.json`, 'utf8'));
+            if (pkg.license !== want) fails.push(`${dir}: license is ${JSON.stringify(pkg.license)}, expected ${JSON.stringify(want)}`);
+            if (!existsSync(`${dir}/LICENSE`)) fails.push(`${dir}: missing LICENSE`);
+            else if (readFileSync(`${dir}/LICENSE`, 'utf8') !== rootLicense) fails.push(`${dir}/LICENSE differs from root LICENSE`);
+            if (rootNotice) {
+              if (!existsSync(`${dir}/NOTICE`)) fails.push(`${dir}: missing NOTICE`);
+              else if (readFileSync(`${dir}/NOTICE`, 'utf8') !== rootNotice) fails.push(`${dir}/NOTICE differs from root NOTICE`);
+            }
+            const raw = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '-w', dir], { encoding: 'utf8' }));
+            const packed = Array.isArray(raw) ? raw[0] : raw;
+            const files = packed.files.map((f) => f.path);
+            if (!files.includes('LICENSE')) fails.push(`${dir}: tarball does not include LICENSE`);
+            if (rootNotice && !files.includes('NOTICE')) fails.push(`${dir}: tarball does not include NOTICE`);
+          }
+
+          if (fails.length) {
+            console.error(`License preflight failed:\n  - ${fails.join('\n  - ')}`);
+            process.exit(1);
+          }
+          console.log(`License preflight OK: ${want} on ${dirs.length} packages (${dirs.join(', ')})`);
+          EOF
       - name: Publish packages in dependency order
         run: |
           for p in data journal analytics ta sim-broker lang; do

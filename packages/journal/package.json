@@ -13,7 +13,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
@@ -35,5 +36,5 @@
     "url": "git+https://github.com/GilgameshSG/quantscript.git",
     "directory": "packages/journal"
   },
-  "license": "MIT"
+  "license": "Apache-2.0"
 }
