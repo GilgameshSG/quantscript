@@ -264,6 +264,16 @@ export class LabsExecutionCore {
         brokerConfig: resolvedConfig ?? undefined,
         resolvedAxes,
       });
+      const { executionStrategy, ...settings } = resolvedConfig ?? {};
+      report.runParameters = {
+        strategy: metadata.name,
+        source: model.input.series?.source ?? '',
+        inputs: this.interpreter.getInputRegistry().getResolvedInputs(),
+        simulator: resolvedConfig ? JSON.parse(JSON.stringify({
+          ...settings,
+          executionStrategy: resolvedAxes ?? (typeof executionStrategy === 'string' ? executionStrategy : null),
+        })) : {},
+      };
     }
 
     const stopOutOverride = (resolvedConfig?.executionOverrides as Record<string, unknown> | undefined)?.stop_out_level;

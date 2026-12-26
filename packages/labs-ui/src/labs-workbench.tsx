@@ -161,7 +161,11 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     inputDefinitions, applyInputOverrides, setBrokerConfig, runErrorSignal, executionEndSignal, backtestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, reapplyFileWindow, chartLoading, chartBarCount, loadedWindow, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
+    runHistory, locateTradeCandle,
   } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, window: windowSel, code });
+  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
+  const selectedRun = runHistory.find(run => run.id === selectedRunId);
+  const visibleReport = selectedRun?.report ?? backtestSummary;
 
   const [logLevel, setLogLevel] = useState('debug');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -755,8 +759,22 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onEditCode={() => openEditor(editButtonRef.current)}
             editButtonRef={editButtonRef}
           />
+          {runHistory.length > 0 && (
+            <label className="qs-report-run-select">Backtest result
+              <select value={selectedRun?.id ?? ''} onChange={event => setSelectedRunId(Number(event.currentTarget.value) || null)}>
+                <option value="">Latest result</option>
+                {runHistory.map(run => <option key={run.id} value={run.id}>
+                  {run.id} · {run.report.runParameters?.strategy || run.report.symbol} · {run.finishedAt.slice(11, 19)} UTC
+                </option>)}
+              </select>
+              {selectedRun && <span>Saved run · {selectedRun.finishedAt}</span>}
+              {brokerPending && <span>Simulator changes apply on the next run.</span>}
+            </label>
+          )}
           <ReportPane
-            summary={backtestSummary}
+            key={selectedRun?.id ?? (backtestSummary ? runHistory[0]?.id : 'idle')}
+            summary={visibleReport}
+            onLocateTrade={visibleReport === backtestSummary && !running && !chartLoading ? locateTradeCandle : undefined}
             onEditCode={() => openEditor(editButtonRef.current)}
             hasCode={code.trim().length > 0}
             runState={reportRunState}

@@ -122,6 +122,7 @@ export class ChartPanel {
   private viewportOffset: number = 0;       // bars scrolled back from right edge (0 = live)
   private visibleBarCount: number = 0;      // 0 = use default (DEFAULT_VISIBLE_BARS); set by mouse wheel
   private prevCandleCount: number = 0;      // track candle count to detect appends
+  private tradeFocus: { time: number; label: string } | null = null;
   private isPanning: boolean = false;
   private panStartX: number = 0;
   private panStartOffset: number = 0;
@@ -241,6 +242,7 @@ export class ChartPanel {
           break;
         }
         case 'execution-start': {
+          this.tradeFocus = null;
           this.metadata = m.state.scriptMetadata;
           this.resetOverlayState();
           this.scheduleRedraw();
@@ -402,6 +404,7 @@ export class ChartPanel {
 
   /** Clear all chart data and show empty state. */
   clear(): void {
+    this.tradeFocus = null;
     this.metadata = null;
     this.candles = [];
     this.plotSeries.clear();
@@ -432,11 +435,22 @@ export class ChartPanel {
 
   /** Snap viewport back to the live (right) edge. */
   resetViewport(): void {
+    this.tradeFocus = null;
     this.viewportOffset = 0;
     this.visibleBarCount = DEFAULT_VISIBLE_BARS; // fixed default zoom level — only mouse wheel changes this
     this.prevCandleCount = 0; // reset candle count tracker
     this.canvas.style.cursor = 'crosshair';
     this.scheduleRedraw();
+  }
+
+  focusTradeCandle(time: number, label: string): boolean {
+    const index = this.candles.findIndex(candle => candle.time === time);
+    if (index < 0) return false;
+    const size = Math.min(this.candles.length, this.visibleBarCount || DEFAULT_VISIBLE_BARS);
+    const edge = Math.min(this.candles.length, Math.max(size, index + Math.ceil(size / 2)));
+    this.tradeFocus = { time, label };
+    this.setViewportState(this.candles.length - edge, size);
+    return true;
   }
 
   /** Whether the viewport is showing the live (rightmost) edge. */
@@ -611,6 +625,24 @@ export class ChartPanel {
 
     // 3. Draw main pane
     this.drawMainPane(ctx, layout.main, mainRange, dataStart, dataEnd, indexToX, candleWidth, candleStep);
+    if (this.tradeFocus) {
+      const index = bars.findIndex(candle => candle.time === this.tradeFocus?.time);
+      if (index >= dataStart && index < dataEnd) {
+        const x = indexToX(index);
+        ctx.save();
+        ctx.strokeStyle = '#e9bc68';
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x, layout.main.top);
+        ctx.lineTo(x, layout.main.bottom);
+        ctx.stroke();
+        ctx.fillStyle = '#e9bc68';
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = x > layout.main.right - 64 ? 'right' : 'left';
+        ctx.fillText(this.tradeFocus.label, x + (ctx.textAlign === 'right' ? -4 : 4), layout.main.top + 30);
+        ctx.restore();
+      }
+    }
 
     // 4. Draw oscillator pane if present
     if (layout.oscillator && oscRange) {
