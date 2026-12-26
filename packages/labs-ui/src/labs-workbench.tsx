@@ -55,7 +55,7 @@ import './labs.css';
 export interface LabsWorkbenchHandle {
   appendConsole: (line: string, level: string) => void;
   loadFile: (file: File) => Promise<void>;
-  run: (code: string) => Promise<void>;
+  run: (code: string, opts?: { selection?: Partial<ChartSelection>; window?: WindowSelection }) => Promise<void>;
 }
 
 export interface LabsWorkbenchProps {
@@ -233,7 +233,22 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       consoleLinesRef.current.push({ line, level, rank });
     },
     loadFile: (file: File) => loadFileToChart(file),
-    run: (src: string) => run1(src),
+    run: (src, opts) => {
+      if (opts?.window) {
+        const win = opts.window;
+        const preset: WindowPresetId =
+          win.kind === 'all' ? 'all'
+          : win.kind === 'bars' ? (`bars:${win.bars}` as WindowPresetId)
+          : 'custom';
+        // Keep the toolbar in sync with the window this explicit run loads and
+        // let the window effect skip the transition (run1 loads it itself).
+        prevWindowSigRef.current = windowSig(win);
+        restoreWindowSigRef.current = null;
+        setWindowPreset(preset);
+        setWindowSel(win);
+      }
+      return run1(src, opts);
+    },
   }), [consoleLinesRef, loadFileToChart, run1]);
 
   const {
