@@ -85,10 +85,10 @@ npm run dev:labs   # → http://localhost:5173/labs/ (the root redirects there)
 ```
 
 On a first visit Labs loads every `mybacktests/ohlc/XAUUSD_15m_*.parquet` file
-as the **Repo sample (XAUUSD 15m)** source, puts the EMA + RSI example in the
-editor and runs it — the workbench opens with a chart and a console instead of an
-empty pane. The **Bars** selector and drag-panning pick any window out of that
-history.
+as the **Repo sample (XAUUSD 15m)** source, puts a small trend-follow strategy
+in the editor and runs it — the workbench opens with a chart, a console and a
+backtest report instead of an empty pane. The **Window** control and drag-panning
+pick any period out of that history.
 
 For your own data, switch **Source** to **Local CSV/Parquet** and use **Load
 file…**; pick several files at once (e.g. monthly chunks) to merge them into one

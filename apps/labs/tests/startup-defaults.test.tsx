@@ -9,7 +9,7 @@ const view = vi.hoisted(() => ({
 }));
 vi.mock('@quantscript/labs-ui', () => ({
   EXAMPLE_SCRIPT: '// example',
-  EXAMPLE_SCRIPT_TITLE: 'ema-rsi.qs',
+  EXAMPLE_SCRIPT_TITLE: 'trend-follow.qs',
   LabsWorkbench(props: LabsWorkbenchProps) {
     view.props = props;
     return null;
@@ -24,7 +24,7 @@ afterEach(() => {
 it('opens with the example script and the repo sample source selected', () => {
   renderToStaticMarkup(<App />);
   expect(view.props.defaultCode).toBe('// example');
-  expect(view.props.defaultTitle).toBe('ema-rsi.qs');
+  expect(view.props.defaultTitle).toBe('trend-follow.qs');
   expect(view.props.defaultSelection).toEqual({
     datasource: 'repo-xauusd-15m',
     symbol: 'XAUUSD',
