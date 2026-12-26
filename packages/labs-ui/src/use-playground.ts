@@ -93,9 +93,9 @@ export interface LabsConfig {
   viewBars?: number;
   /** The toolbar's window selection (bar presets, "Entire file", date range). */
   window?: WindowSelection;
-  /** Called when a newly loaded file set has no candles in the active window,
-   *  so the host resets the toolbar to "Entire file". */
-  onWindowReset?: () => void;
+  /** Called when a newly loaded series has no candles in the active window,
+   *  so the host resets the toolbar to the window actually shown. */
+  onWindowReset?: (window: WindowSelection) => void;
   /** Current editor source. Only used to re-run a loaded script after the
    *  candles change, so new data never sits under an idle script. */
   code?: string;
@@ -366,6 +366,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const publishSeries = useCallback((series: CandleSeries) => {
     candlesRef.current = series;
     mirrorRef.current?.setCandles(series);
+    // A new window/series starts at the latest bar, never at the old pan
+    // offset (which could point past the new series and leave an empty view).
+    chartPanelRef.current?.resetViewport();
     ensureWorker().post({ type: 'setCandles', series });
     const cs = series.candles;
     setLoadedWindow(cs.length > 0 ? { from: cs[0].time, to: cs[cs.length - 1].time } : null);
@@ -510,25 +513,44 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         // is no longer wanted, so they must not reach the chart or the worker.
         if (mirrorRef.current !== mirror || seq !== loadSeqRef.current) return;
 
-        const applied = applyWindowToSeries(raw, sel.kind === 'range' ? sel : { kind: 'all' });
+        let effectiveSel: WindowSelection = sel;
+        let applied = applyWindowToSeries(raw, sel.kind === 'range' ? sel : { kind: 'all' });
+        // A range beyond the available data (e.g. "This month" before the
+        // current month has candles) falls back to the latest bars instead of
+        // erroring out — the range is a view request, not a hard constraint.
+        if (applied.series.candles.length === 0 && sel.kind === 'range') {
+          const fallback: WindowSelection = { kind: 'bars', bars: configRef.current.viewBars ?? DEFAULT_VIEW_BARS };
+          const retry = await source.load(buildCandleQuery(fallback, symbol, timeframe, nowSec, tfSecs));
+          if (mirrorRef.current !== mirror || seq !== loadSeqRef.current) return;
+          const retryApplied = applyWindowToSeries(retry, { kind: 'all' });
+          if (retryApplied.series.candles.length > 0) {
+            appendLog(
+              `⚠ Window ${utcSecToDateString(sel.from)} → ${utcSecToDateString(sel.to)} has no candles for ${symbol} (${timeframe}) — showing the last ${fallback.bars} bars instead.`,
+              'warn',
+            );
+            configRef.current.onWindowReset?.(fallback);
+            applied = retryApplied;
+            effectiveSel = fallback;
+          }
+        }
         if (applied.series.candles.length === 0) {
           appendLog(`✗ Chart: ${source.label} returned no candles for ${symbol} (${timeframe}) — chart left unchanged.`, 'error');
           restoreSelection();
           return;
         }
 
-        if (sel.kind === 'range' && plan) {
+        if (effectiveSel.kind === 'range' && plan) {
           const actual = { from: applied.actualFrom, to: applied.actualTo };
           if (plan.clamped || applied.trimmed) {
-            appendLog(windowWarning('cap', sel, actual), 'warn');
-          } else if (Math.max(applied.actualFrom - sel.from, sel.to - applied.actualTo) > COVERAGE_GAP_SECS) {
-            appendLog(windowWarning('coverage', sel, actual), 'warn');
+            appendLog(windowWarning('cap', effectiveSel, actual), 'warn');
+          } else if (Math.max(applied.actualFrom - effectiveSel.from, effectiveSel.to - applied.actualTo) > COVERAGE_GAP_SECS) {
+            appendLog(windowWarning('coverage', effectiveSel, actual), 'warn');
           }
         }
 
         publishSeries(applied.series);
         historyExhaustedKeyRef.current = null;
-        appendLog(sel.kind === 'range'
+        appendLog(effectiveSel.kind === 'range'
           ? `✓ Chart: ${applied.series.candles.length} bars of ${symbol} (${timeframe}) — ${utcSecToDateString(applied.actualFrom)} → ${utcSecToDateString(applied.actualTo)}.`
           : `✓ Chart: ${applied.series.candles.length} bars of ${symbol} (${timeframe}) from ${source.label}.`, 'info');
         if (!opts?.suppressAutoRun) autoRunRef.current();
@@ -618,7 +640,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         const requestedWindow = configRef.current.window ?? { kind: 'all' };
         const resolved = resolveFileLoadWindow(result, requestedWindow);
         if (resolved.reset && requestedWindow.kind === 'range') {
-          configRef.current.onWindowReset?.();
+          configRef.current.onWindowReset?.({ kind: 'all' });
           appendLog(
             `⚠ Window ${utcSecToDateString(requestedWindow.from)} → ${utcSecToDateString(requestedWindow.to)} has no candles in the loaded files — showing the entire file instead.`,
             'warn',

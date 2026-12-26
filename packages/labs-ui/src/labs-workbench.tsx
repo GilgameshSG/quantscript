@@ -143,14 +143,19 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // Persistence is gated on restore so the debounced save never writes
   // defaults over a saved session before it has been read.
   const restoreDoneRef = useRef(false);
-  // A file load whose data falls outside the active range resets the toolbar
-  // to "Entire file". The signature is updated with it so the window effect
-  // does not re-slice the already-published full series.
-  const handleWindowResetToAll = useCallback(() => {
-    prevWindowSigRef.current = windowSig({ kind: 'all' });
+  // A load whose data falls outside the active range resets the toolbar to the
+  // window actually shown (Entire file for file loads, default bars for query
+  // loads). The signature is updated with it so the window effect does not
+  // re-fetch the already-published series.
+  const handleWindowReset = useCallback((win: WindowSelection) => {
+    const preset: WindowPresetId =
+      win.kind === 'all' ? 'all'
+      : win.kind === 'bars' ? (`bars:${win.bars}` as WindowPresetId)
+      : 'custom';
+    prevWindowSigRef.current = windowSig(win);
     restoreWindowSigRef.current = null;
-    setWindowPreset('all');
-    setWindowSel({ kind: 'all' });
+    setWindowPreset(preset);
+    setWindowSel(win);
   }, []);
 
   // Host props the restore chain reads. Held in a ref so a host re-render (new
@@ -171,7 +176,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     loadFileToChart, reapplyFileWindow, chartLoading, chartBarCount, loadedWindow, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
     runHistory, locateTradeCandle,
-  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, window: windowSel, onWindowReset: handleWindowResetToAll, code });
+  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, window: windowSel, onWindowReset: handleWindowReset, code });
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const selectedRun = runHistory.find(run => run.id === selectedRunId);
   const visibleReport = selectedRun?.report ?? backtestSummary;
