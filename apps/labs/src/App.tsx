@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_VIEW_BARS,
   EXAMPLE_SCRIPT,
   EXAMPLE_SCRIPT_TITLE,
   LabsWorkbench,
@@ -141,8 +142,12 @@ export default function App() {
   const handleLoadExample = () => {
     setCode(EXAMPLE_SCRIPT);
     setTitle(EXAMPLE_SCRIPT_TITLE);
-    // Loading a script runs it — no "press Run" step.
-    void workbenchRef.current?.run(EXAMPLE_SCRIPT);
+    // Loading the example runs it on the bundled sample with the default
+    // window, even if a previous script left another source or window on the chart.
+    void workbenchRef.current?.run(EXAMPLE_SCRIPT, {
+      selection: { datasource: sampleSource.id, symbol: SAMPLE_SYMBOL, timeframe: SAMPLE_TIMEFRAME },
+      window: { kind: 'bars', bars: DEFAULT_VIEW_BARS },
+    });
   };
 
   const dataSources = useMemo<LabsDataSource[]>(() => [sampleSource, localFileSource], []);
