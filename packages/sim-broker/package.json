@@ -1,6 +1,6 @@
 {
   "name": "@quantscript/sim-broker",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "QuantScript simulated broker — SimEngine for backtesting and forwardtesting",
   "type": "module",
   "main": "./dist/index.js",
@@ -23,9 +23,9 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@quantscript/analytics": "^0.2.0",
-    "@quantscript/data": "^0.2.0",
-    "@quantscript/journal": "^0.2.0"
+    "@quantscript/analytics": "^0.2.1",
+    "@quantscript/data": "^0.2.1",
+    "@quantscript/journal": "^0.2.1"
   },
   "devDependencies": {
     "@types/node": "^25.9.3",

@@ -1,6 +1,6 @@
 {
   "name": "@quantscript/journal",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "QuantScript Run Journal — structured event logging for backtest and live runs",
   "type": "module",
   "main": "./dist/index.js",
@@ -23,7 +23,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@quantscript/data": "^0.2.0"
+    "@quantscript/data": "^0.2.1"
   },
   "devDependencies": {
     "@types/node": "^25.9.3",
