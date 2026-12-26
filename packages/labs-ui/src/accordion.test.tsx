@@ -19,16 +19,66 @@ function renderWorkbench(code = ''): string {
 }
 
 describe('workbench right-pane accordion', () => {
-  it('renders Parameters, Sim Broker and Console in order', () => {
+  it('renders Parameters, Sim Broker and Run History in order', () => {
     const html = renderWorkbench();
     // Scope to the accordion: the chart-header tooltip also mentions Sim Broker.
-    const accordion = html.slice(html.indexOf('qs-accordion'));
-    const params = accordion.indexOf('Parameters');
+    const accordion = html.slice(html.indexOf('qs-accordion'), html.indexOf('qs-console-overlay'));
+    const params = accordion.indexOf('Strategy Parameters');
     const broker = accordion.indexOf('Sim Broker');
-    const consoleIdx = accordion.indexOf('Console');
+    const historyIdx = accordion.indexOf('qs-accordion-run-history-section');
     expect(params).toBeGreaterThan(-1);
     expect(broker).toBeGreaterThan(params);
-    expect(consoleIdx).toBeGreaterThan(broker);
+    expect(historyIdx).toBeGreaterThan(broker);
+  });
+
+  it('replaced the Console accordion section with Run History', () => {
+    const html = renderWorkbench();
+    expect(html).not.toContain('qs-accordion-console-section');
+    expect(html).not.toContain('qs-accordion-console-body');
+    expect(html).toContain('qs-accordion-run-history-section');
+    expect(html).toContain('Run History');
+    expect(html).toContain('Latest result');
+    expect(html).toContain('Completed backtests appear here (last 10).');
+  });
+
+  it('moved the run results selector out of the report pane', () => {
+    expect(renderWorkbench()).not.toContain('qs-report-run-select');
+  });
+
+  it('renders a Console button next to Edit Code in the toolbar', () => {
+    const html = renderWorkbench();
+    const actions = html.slice(html.indexOf('qs-editor-header-actions'));
+    const edit = actions.indexOf('qs-btn-edit-code');
+    const consoleBtn = actions.indexOf('qs-btn-console');
+    expect(edit).toBeGreaterThan(-1);
+    expect(consoleBtn).toBeGreaterThan(edit);
+    expect(actions).toContain('Console');
+    // Zero counts: no error/warn badges anywhere.
+    expect(html).not.toContain('qs-badge-error');
+    expect(html).not.toContain('qs-badge-warn');
+  });
+
+  it('keeps the console popup mounted (hidden) with its filters and actions', () => {
+    const html = renderWorkbench();
+    const overlayStart = html.indexOf('qs-console-overlay');
+    expect(overlayStart).toBeGreaterThan(-1);
+    expect(html).not.toContain('qs-console-overlay-open');
+    const overlay = html.slice(overlayStart);
+    expect(overlay).toContain('role="dialog"');
+    expect(overlay).toContain('aria-label="Console"');
+    expect(overlay).toContain('qs-console-filter');
+    for (const level of ['debug', 'info', 'notice', 'warn', 'error']) {
+      expect(overlay).toContain(`value="${level}"`);
+    }
+    expect(overlay).toContain('qs-console-jsonl');
+    expect(overlay).toContain('Copy');
+    expect(overlay).toContain('Clear');
+    expect(overlay).toContain('qs-console-output');
+  });
+
+  it('renders the console overlay before the editor overlay so the editor stays on top', () => {
+    const html = renderWorkbench();
+    expect(html.indexOf('qs-console-overlay')).toBeLessThan(html.indexOf('qs-editor-overlay'));
   });
 
   it('shows the parameters hint before any run', () => {

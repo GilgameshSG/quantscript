@@ -37,6 +37,7 @@ import { InputsForm } from './input-panel';
 import { SimBrokerPanel } from './sim-broker-panel';
 import { AccordionSection } from './accordion-section';
 import { ReportPane, type ReportRunState } from './report-pane';
+import { RunHistoryList } from './run-history-list';
 import { extractDeclaredCandles } from './declared-candles';
 import {
   createDefaultBrokerForm,
@@ -196,9 +197,9 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     applyConsoleLevelFilter(consoleOutputRef.current, logLevel);
   }, [logLevel]);
 
-  // Right-pane accordion: Parameters / Sim Broker / Console. Sections collapse
-  // independently; content stays mounted so console polling and form state survive.
-  const [accordion, setAccordion] = useState({ parameters: true, simBroker: false, console: true });
+  // Right-pane accordion: Parameters / Sim Broker / Run History. Sections collapse
+  // independently; content stays mounted so form state and the run list survive.
+  const [accordion, setAccordion] = useState({ parameters: true, simBroker: false, runHistory: true });
   const [consoleCounts, setConsoleCounts] = useState({ warn: 0, error: 0 });
   // Sim Broker form. broker() seeds it while pristine; the first user edit (or
   // a session-restored form) makes it user-owned and it wins from then on.
@@ -231,6 +232,51 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     closeEditor();
     void run1(src);
   }, [closeEditor, run1]);
+
+  // Full-screen console overlay. Stays mounted while hidden so the imperative
+  // console renderer keeps polling and the error/warn badges stay live.
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const consoleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastConsoleOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const consoleScrollRef = useRef<{ top: number; atBottom: boolean } | null>(null);
+  const editorOpenRef = useRef(editorOpen);
+  useEffect(() => { editorOpenRef.current = editorOpen; }, [editorOpen]);
+  const openConsole = useCallback((opener?: HTMLButtonElement | null) => {
+    lastConsoleOpenerRef.current = opener ?? null;
+    setConsoleOpen(true);
+  }, []);
+  const closeConsole = useCallback(() => {
+    // display:none can zero scrollTop, so capture the position before hiding.
+    const output = consoleOutputRef.current;
+    if (output) {
+      consoleScrollRef.current = {
+        top: output.scrollTop,
+        atBottom: output.scrollHeight - output.scrollTop - output.clientHeight < 40,
+      };
+    }
+    setConsoleOpen(false);
+    (lastConsoleOpenerRef.current ?? consoleButtonRef.current)?.focus();
+  }, []);
+  useEffect(() => {
+    if (!consoleOpen) return;
+    const output = consoleOutputRef.current;
+    const saved = consoleScrollRef.current;
+    if (!output || !saved) return;
+    output.scrollTop = saved.atBottom ? output.scrollHeight : saved.top;
+  }, [consoleOpen]);
+  // Opening does not move focus (auto-open must not steal it), so Escape is
+  // caught at the document level. The editor overlay stops propagation first
+  // and also guards here, so editing keeps priority while both are open.
+  useEffect(() => {
+    if (!consoleOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || editorOpenRef.current) return;
+      e.stopPropagation();
+      closeConsole();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [consoleOpen, closeConsole]);
 
   useImperativeHandle(ref, () => ({
     appendConsole: (line: string, level: string) => {
@@ -333,7 +379,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       setAccordion({
         parameters: typeof acc.parameters === 'boolean' ? acc.parameters : true,
         simBroker: typeof acc.simBroker === 'boolean' ? acc.simBroker : false,
-        console: typeof acc.console === 'boolean' ? acc.console : true,
+        runHistory: typeof acc.runHistory === 'boolean' ? acc.runHistory : true,
       });
     }
     // Controlled callbacks: the host owns code/title, so restoring through them
@@ -487,12 +533,15 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     });
   }, [brokerSeed.error, consoleLinesRef]);
 
-  // A failed run auto-expands the Console section so errors are never hidden.
+  // A failed run auto-opens the Console popup so errors are never hidden. The
+  // editor overlay paints above it, so skip while the editor is open — the
+  // toolbar Console badge surfaces the failure there.
   const prevErrorSignalRef = useRef(runErrorSignal);
   useEffect(() => {
     if (runErrorSignal === prevErrorSignalRef.current) return;
     prevErrorSignalRef.current = runErrorSignal;
-    setAccordion(a => (a.console ? a : { ...a, console: true }));
+    if (editorOpenRef.current) return;
+    setConsoleOpen(true);
   }, [runErrorSignal]);
 
   // A completed run applied the latest broker settings: clear the pending hint.
@@ -632,7 +681,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     setBrokerConfig(formToOverride(form));
   }, [setBrokerConfig]);
 
-  const toggleSection = useCallback((key: 'parameters' | 'simBroker' | 'console') => {
+  const toggleSection = useCallback((key: 'parameters' | 'simBroker' | 'runHistory') => {
     setAccordion(a => ({ ...a, [key]: !a[key] }));
   }, []);
 
@@ -813,19 +862,10 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             currentFileRef={currentFileRef}
             onEditCode={() => openEditor(editButtonRef.current)}
             editButtonRef={editButtonRef}
+            onConsole={() => openConsole(consoleButtonRef.current)}
+            consoleButtonRef={consoleButtonRef}
+            consoleCounts={consoleCounts}
           />
-          {runHistory.length > 0 && (
-            <label className="qs-report-run-select">Backtest result
-              <select value={selectedRun?.id ?? ''} onChange={event => setSelectedRunId(Number(event.currentTarget.value) || null)}>
-                <option value="">Latest result</option>
-                {runHistory.map(run => <option key={run.id} value={run.id}>
-                  {run.id} · {run.report.runParameters?.strategy || run.report.symbol} · {run.finishedAt.slice(11, 19)} UTC
-                </option>)}
-              </select>
-              {selectedRun && <span>Saved run · {selectedRun.finishedAt}</span>}
-              {brokerPending && <span>Simulator changes apply on the next run.</span>}
-            </label>
-          )}
           <ReportPane
             key={selectedRun?.id ?? (backtestSummary ? runHistory[0]?.id : 'idle')}
             summary={visibleReport}
@@ -888,42 +928,84 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             </AccordionSection>
 
             <AccordionSection
-              title="Console"
-              open={accordion.console}
-              onToggle={() => toggleSection('console')}
-              className="qs-accordion-console-section"
-              bodyClassName="qs-accordion-console-body"
-              headerExtra={
-                <>
-                  {consoleCounts.error > 0 || consoleCounts.warn > 0 ? (
-                    <span className="qs-console-badges">
-                      {consoleCounts.error > 0 && (
-                        <span className="qs-badge qs-badge-error">{consoleCounts.error} error{consoleCounts.error === 1 ? '' : 's'}</span>
-                      )}
-                      {consoleCounts.warn > 0 && (
-                        <span className="qs-badge qs-badge-warn">{consoleCounts.warn} warn</span>
-                      )}
-                    </span>
-                  ) : null}
-                  <ConsoleControls
-                    level={logLevel}
-                    onLevelChange={setLogLevel}
-                    copied={consoleControls.copied}
-                    onCopy={consoleControls.handleCopy}
-                    onClear={consoleControls.handleClear}
-                    onJsonl={consoleControls.handleShowJsonl}
-                  />
-                </>
-              }
+              title="Run History"
+              open={accordion.runHistory}
+              onToggle={() => toggleSection('runHistory')}
+              className="qs-accordion-run-history-section"
+              bodyClassName="qs-accordion-run-history-body"
             >
-              <ConsolePanel
-                linesRef={consoleLinesRef}
-                outputRef={consoleOutputRef}
-                level={logLevel}
-                onCountsChange={handleConsoleCounts}
+              {brokerPending && (
+                <div className="qs-accordion-hint qs-run-history-pending" role="status">
+                  Simulator changes apply on the next run.
+                </div>
+              )}
+              <RunHistoryList
+                runs={runHistory}
+                selectedRunId={selectedRunId}
+                latestReport={backtestSummary}
+                onSelect={setSelectedRunId}
               />
             </AccordionSection>
           </div>
+        </div>
+      </div>
+
+      {/* Full-screen console overlay. Inserted before the editor overlay so the
+          editor paints above it at equal z-index; kept mounted (hidden via CSS)
+          so the imperative console renderer keeps polling. */}
+      <div
+        className={consoleOpen ? 'qs-console-overlay qs-console-overlay-open' : 'qs-console-overlay'}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Console"
+        onKeyDown={e => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            closeConsole();
+          }
+        }}
+      >
+        <div className="qs-editor-header">
+          <div className="qs-editor-header-left">
+            <span className="qs-editor-title">Console</span>
+            {consoleCounts.error > 0 || consoleCounts.warn > 0 ? (
+              <span className="qs-console-badges">
+                {consoleCounts.error > 0 && (
+                  <span className="qs-badge qs-badge-error">{consoleCounts.error} error{consoleCounts.error === 1 ? '' : 's'}</span>
+                )}
+                {consoleCounts.warn > 0 && (
+                  <span className="qs-badge qs-badge-warn">{consoleCounts.warn} warn</span>
+                )}
+              </span>
+            ) : null}
+          </div>
+          <div className="qs-editor-header-actions">
+            <ConsoleControls
+              level={logLevel}
+              onLevelChange={setLogLevel}
+              copied={consoleControls.copied}
+              onCopy={consoleControls.handleCopy}
+              onClear={consoleControls.handleClear}
+              onJsonl={consoleControls.handleShowJsonl}
+            />
+            <button
+              type="button"
+              className="qs-editor-close"
+              onClick={closeConsole}
+              title="Close console (Esc)"
+              aria-label="Close console"
+            >
+              &times;
+            </button>
+          </div>
+        </div>
+        <div className="qs-console-popup-body">
+          <ConsolePanel
+            linesRef={consoleLinesRef}
+            outputRef={consoleOutputRef}
+            level={logLevel}
+            onCountsChange={handleConsoleCounts}
+          />
         </div>
       </div>
 

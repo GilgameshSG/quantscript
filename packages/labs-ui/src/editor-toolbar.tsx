@@ -18,6 +18,9 @@ interface EditorToolbarProps {
   currentFileRef: React.MutableRefObject<CurrentFile | null>;
   onEditCode: () => void;
   editButtonRef?: RefObject<HTMLButtonElement | null>;
+  onConsole?: () => void;
+  consoleButtonRef?: RefObject<HTMLButtonElement | null>;
+  consoleCounts?: { warn: number; error: number };
 }
 
 /** The editor's navigation bar (filename, File menu, Run1, status) rendered on
@@ -26,6 +29,7 @@ interface EditorToolbarProps {
 export function EditorToolbar({
   code, onCodeChange, onTitleChange, initialTitle, onSaveToCloud, onScriptLoaded,
   onRun, running, onCancel, status, currentFileRef, onEditCode, editButtonRef,
+  onConsole, consoleButtonRef, consoleCounts,
 }: EditorToolbarProps) {
   const getCode = useCallback(() => code, [code]);
   const {
@@ -77,6 +81,17 @@ export function EditorToolbar({
         <button ref={editButtonRef} className="qs-btn-edit-code" onClick={onEditCode} title="Open the full-screen code editor">
           Edit Code
         </button>
+        {onConsole && (
+          <button ref={consoleButtonRef} className="qs-btn-console" onClick={onConsole} title="Open the full-screen console">
+            Console
+            {consoleCounts && consoleCounts.error > 0 && (
+              <span className="qs-badge qs-badge-error">{consoleCounts.error}</span>
+            )}
+            {consoleCounts && consoleCounts.warn > 0 && (
+              <span className="qs-badge qs-badge-warn">{consoleCounts.warn}</span>
+            )}
+          </button>
+        )}
         {running ? (
           <button className="qs-btn-cancel" onClick={onCancel} title="Cancel the running execution">
             <span className="qs-run-icon">&#9632;</span> Cancel

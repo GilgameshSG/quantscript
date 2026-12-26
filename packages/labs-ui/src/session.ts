@@ -23,7 +23,7 @@ export interface LabsSession {
    *  never blocks broker() seeding on the next load. */
   brokerConfig?: BrokerConfigFormState;
   /** Open/closed state of the right-pane accordion sections. */
-  accordion?: { parameters?: boolean; simBroker?: boolean; console?: boolean };
+  accordion?: { parameters?: boolean; simBroker?: boolean; runHistory?: boolean };
 }
 
 function sessionKey(persistKey: string): string {

@@ -125,7 +125,7 @@ export interface UsePlaygroundReturn {
   /** Store the Sim Broker form override; applies on the next execution of any kind. */
   setBrokerConfig: (cfg: Partial<StrategyConfig> | null) => void;
   /** Increments on every failed run (execution errors or run-failed); the
-   *  workbench auto-expands the console section when it changes. */
+   *  workbench auto-opens the console popup when it changes. */
   runErrorSignal: number;
   /** Increments on every completed execution; the workbench clears its
    *  pending "run again to apply" banner when it changes. */

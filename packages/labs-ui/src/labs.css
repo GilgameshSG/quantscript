@@ -529,7 +529,7 @@
   overflow: hidden;
 }
 
-/* Controls live in the accordion section header row (one row, no second bar). */
+/* Controls live in the console popup header row (one row, no second bar). */
 .qs-labs .qs-console-controls {
   display: flex;
   align-items: center;
@@ -883,7 +883,7 @@
   opacity: 0.85;
 }
 
-/* ── Right-pane accordion (Parameters / Sim Broker / Console) ───────── */
+/* ── Right-pane accordion (Parameters / Sim Broker / Run History) ───── */
 
 .qs-labs .qs-accordion {
   flex: 1;
@@ -902,8 +902,8 @@
   flex-shrink: 0;
 }
 
-/* The open console section fills the remaining pane height. */
-.qs-labs .qs-accordion-console-section.qs-accordion-open {
+/* The open run-history section fills the remaining pane height. */
+.qs-labs .qs-accordion-run-history-section.qs-accordion-open {
   flex: 1;
   flex-shrink: 1;
 }
@@ -958,17 +958,103 @@
   overflow-y: auto;
 }
 
-/* Collapsed content stays mounted (imperative console state survives). */
+/* Collapsed content stays mounted (form state and run list survive). */
 .qs-labs .qs-accordion-hidden {
   display: none;
 }
 
-.qs-labs .qs-accordion-console-body {
+.qs-labs .qs-accordion-run-history-body {
   flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+}
+
+.qs-labs .qs-run-history {
+  padding: 4px 0;
+}
+
+.qs-labs .qs-run-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  min-height: 120px;
+  gap: 2px;
+}
+
+.qs-labs .qs-run-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-left: 2px solid transparent;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-family: var(--qs-font-mono);
+  font-size: 11px;
+  color: var(--qs-text-secondary);
+  transition: background 0.1s, color 0.1s;
+}
+
+.qs-labs .qs-run-history-row:hover {
+  background: var(--qs-bg-tertiary);
+  color: var(--qs-text-primary);
+}
+
+.qs-labs .qs-run-history-row-selected {
+  border-left-color: var(--qs-accent);
+  background: var(--qs-bg-tertiary);
+  color: var(--qs-text-primary);
+}
+
+.qs-labs .qs-run-history-row:focus-visible {
+  outline: 2px solid var(--qs-accent);
+  outline-offset: -2px;
+}
+
+.qs-labs .qs-run-history-row-main {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qs-labs .qs-run-history-name {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qs-labs .qs-run-history-time {
+  flex-shrink: 0;
+  color: var(--qs-text-muted);
+}
+
+.qs-labs .qs-run-history-stats {
+  display: flex;
+  gap: 10px;
+  font-size: 10px;
+  color: var(--qs-text-muted);
+}
+
+.qs-labs .qs-run-history-pnl {
+  font-variant-numeric: tabular-nums;
+}
+
+.qs-labs .qs-run-history-gain {
+  color: var(--qs-green);
+}
+
+.qs-labs .qs-run-history-loss {
+  color: var(--qs-red);
+}
+
+.qs-labs .qs-run-history-pending {
+  color: #d29922;
+  padding: 6px 10px 2px;
 }
 
 .qs-labs .qs-accordion-hint {
@@ -1323,7 +1409,8 @@
   max-width: 340px;
 }
 
-.qs-labs .qs-btn-edit-code {
+.qs-labs .qs-btn-edit-code,
+.qs-labs .qs-btn-console {
   display: inline-block;
   text-decoration: none;
   background: none;
@@ -1338,9 +1425,14 @@
   transition: color 0.15s, border-color 0.15s;
 }
 
-.qs-labs .qs-btn-edit-code:hover {
+.qs-labs .qs-btn-edit-code:hover,
+.qs-labs .qs-btn-console:hover {
   color: var(--qs-accent);
   border-color: var(--qs-accent);
+}
+
+.qs-labs .qs-btn-console .qs-badge {
+  margin-left: 6px;
 }
 
 .qs-labs .qs-btn-edit-code-lg {
@@ -1390,8 +1482,6 @@
 .qs-labs .qs-closed-trades th { background: var(--qs-bg-secondary); }
 .qs-labs .qs-closed-trades :is(th, td):nth-child(n+5) { text-align: right; }
 .qs-labs .qs-trade-locate { color: var(--qs-accent); background: transparent; border: 0; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
-.qs-labs .qs-report-run-select { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem .75rem; font-size: 12px; color: var(--qs-text-secondary); }
-.qs-labs .qs-report-run-select select { background: var(--qs-bg-secondary); color: var(--qs-text-primary); font: inherit; max-width: 100%; }
 .qs-labs .qs-run-parameters { padding: 1rem; border-top: 1px solid var(--qs-border); }
 .qs-labs .qs-run-parameters summary { cursor: pointer; font-weight: 650; }
 .qs-labs .qs-run-parameters h4 { margin: .75rem 0 .25rem; font-size: 12px; font-weight: 650; }
@@ -1464,6 +1554,31 @@
 
 .qs-labs .qs-report-pane .qs-bs-section + .qs-bs-section {
   border-left: none;
+}
+
+/* ── Full-screen Console Overlay ───────────────────────────────────── */
+/* Same pattern as the editor overlay: stays mounted but hidden so the
+   imperative console renderer keeps polling and badges stay live. Rendered
+   before the editor overlay in DOM, so the editor paints above it. */
+
+.qs-labs .qs-console-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: none;
+  flex-direction: column;
+  background: var(--qs-bg-primary);
+}
+
+.qs-labs .qs-console-overlay-open {
+  display: flex;
+}
+
+.qs-labs .qs-console-popup-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* ── Full-screen Editor Overlay ────────────────────────────────────── */

@@ -46,10 +46,20 @@ describe('labs session persistence', () => {
         initial_capital: 50_000, spread: 0.35, slippage: 0, candle_price: 'bid',
         leverage: 50, fee_model: 'per-lot', per_lot_fee: 7,
       },
-      accordion: { parameters: true, simBroker: true, console: false },
+      accordion: { parameters: true, simBroker: true, runHistory: false },
     };
     saveLabsSession('test', session);
     expect(loadLabsSession('test')).toEqual(session);
+  });
+
+  it('ignores the legacy console accordion key on load', () => {
+    localStorage.setItem('qs-labs-session:test', JSON.stringify({
+      ...SESSION,
+      accordion: { parameters: true, simBroker: false, console: false },
+    }));
+    const loaded = loadLabsSession('test');
+    expect(loaded?.code).toBe(SESSION.code);
+    expect(loaded?.accordion?.runHistory).toBeUndefined();
   });
 
   it('round-trips a custom-range window selection', () => {
