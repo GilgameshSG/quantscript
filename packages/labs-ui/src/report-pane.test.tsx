@@ -42,9 +42,11 @@ describe('ReportPane empty state', () => {
     expect(html).not.toContain('<button');
   });
 
-  it('ships the old autoloaded EMA + RSI indicator as the example', () => {
-    expect(EXAMPLE_SCRIPT).toContain('mode({ mode_type: "indicator", script_name: "EMA + RSI" });');
-    expect(EXAMPLE_SCRIPT).toContain('chart.plot(ta.rsi(candle.close, rsiLen), "RSI"');
+  it('ships a trading strategy as the example', () => {
+    expect(EXAMPLE_SCRIPT).toContain('mode({ mode_type: "backtest", script_name: "Trend Follow" });');
+    expect(EXAMPLE_SCRIPT).toContain('trade.buy(');
+    expect(EXAMPLE_SCRIPT).toContain('trade.sell(');
+    expect(EXAMPLE_SCRIPT).toContain('chart.plot(');
   });
 
   it('declares the sample instrument on the example so labs loads matching candles', () => {
