@@ -47,7 +47,7 @@ import {
   validateBrokerForm,
   type BrokerConfigFormState,
 } from './broker-config';
-import type { LabsDataSource } from './data-source';
+import { pickQuerySource, type LabsDataSource } from './data-source';
 import './labs.css';
 
 /** Imperative handle so a host shell can append to the console (e.g. save
@@ -387,8 +387,9 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   }, [windowSel, isFileSource, reloadChart, reapplyFileWindow]);
 
   // candles() owns the instrument: whenever the declaration changes, the chart
-  // selection follows it. File sources are picker-driven — a mismatch between
-  // the declaration and the loaded file is refused at run time instead. A code
+  // selection follows it. A loaded local file that matches the declaration is
+  // kept; otherwise (an empty file source, or one holding another instrument)
+  // labs looks for a query source that can load the declared candles. A code
   // edit repaints the candles but never runs by itself; Run1 does.
   //
   // A source that cannot serve the declared instrument fails the follow and the
@@ -396,19 +397,44 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // pair is attempted once — retrying it on every snap-back would loop.
   const followedDeclRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!declaredCandles || isFileSource || chartLoading) return;
-    const patch: Partial<ChartSelection> = {};
-    if (declaredCandles.symbol != null && declaredCandles.symbol !== chartSelection.symbol) patch.symbol = declaredCandles.symbol;
-    if (declaredCandles.timeframe != null && declaredCandles.timeframe !== chartSelection.timeframe) patch.timeframe = declaredCandles.timeframe;
-    if (patch.symbol === undefined && patch.timeframe === undefined) {
+    if (!declaredCandles || chartLoading) return;
+    if (declaredCandles.symbol == null && declaredCandles.timeframe == null) {
       followedDeclRef.current = null;
       return;
     }
-    const sig = `${declaredCandles.symbol ?? ''}|${declaredCandles.timeframe ?? ''}|${chartSelection.datasource}`;
+    const current = chartSelection;
+    const symbol = declaredCandles.symbol ?? current.symbol;
+    const timeframe = declaredCandles.timeframe ?? current.timeframe;
+    // Already charted on the declared instrument (a loaded local file counts
+    // when its symbol / timeframe match): nothing to follow.
+    if (chartBarCount > 0 && current.symbol === symbol && current.timeframe === timeframe) {
+      followedDeclRef.current = null;
+      return;
+    }
+    // File sources cannot be queried; a declaration moves the chart onto a
+    // query source that can load it instead of leaving the empty/mismatched
+    // file source in place.
+    const activeSource = dataSources.find(d => d.id === current.datasource);
+    const target = activeSource?.kind === 'query'
+      ? activeSource
+      : pickQuerySource(dataSources, current.datasource);
+    if (!target) {
+      followedDeclRef.current = null;
+      return;
+    }
+    const patch: Partial<ChartSelection> = {};
+    if (target.id !== current.datasource) patch.datasource = target.id;
+    if (declaredCandles.symbol != null && declaredCandles.symbol !== current.symbol) patch.symbol = declaredCandles.symbol;
+    if (declaredCandles.timeframe != null && declaredCandles.timeframe !== current.timeframe) patch.timeframe = declaredCandles.timeframe;
+    if (patch.symbol === undefined && patch.timeframe === undefined && patch.datasource === undefined) {
+      followedDeclRef.current = null;
+      return;
+    }
+    const sig = `${symbol}|${timeframe}|${target.id}`;
     if (followedDeclRef.current === sig) return;
     followedDeclRef.current = sig;
     void reloadChart({ selection: patch, suppressAutoRun: true });
-  }, [declaredCandles, isFileSource, chartLoading, chartSelection.symbol, chartSelection.timeframe, chartSelection.datasource, reloadChart]);
+  }, [declaredCandles, chartLoading, chartBarCount, chartSelection, dataSources, reloadChart]);
 
   // broker() seeds the Sim Broker form while it is pristine. The signature
   // check means ordinary keystrokes never re-seed; editing broker() itself

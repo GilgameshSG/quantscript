@@ -51,3 +51,18 @@ export interface LabsDataSource {
    */
   loadFiles?: (files: File[]) => Promise<CandleSeries>;
 }
+
+/**
+ * Pick the query source that should load a script's candles() declaration. The
+ * active source wins when it is a query source; otherwise the first query
+ * source is used — file sources are picker-driven and cannot be fetched, so a
+ * declaration moves the chart off them when no matching file is loaded.
+ * Returns null when the host exposes no query sources.
+ */
+export function pickQuerySource(
+  dataSources: readonly LabsDataSource[],
+  activeId: string | undefined,
+): LabsDataSource | null {
+  const querySources = dataSources.filter(d => d.kind === 'query');
+  return querySources.find(d => d.id === activeId) ?? querySources[0] ?? null;
+}

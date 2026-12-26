@@ -46,6 +46,10 @@ describe('ReportPane empty state', () => {
     expect(EXAMPLE_SCRIPT).toContain('mode({ mode_type: "indicator", script_name: "EMA + RSI" });');
     expect(EXAMPLE_SCRIPT).toContain('chart.plot(ta.rsi(candle.close, rsiLen), "RSI"');
   });
+
+  it('declares the sample instrument on the example so labs loads matching candles', () => {
+    expect(EXAMPLE_SCRIPT).toContain('candles({ symbol: "XAUUSD", resolution: "15m"');
+  });
 });
 
 function makeSummary(broker?: LabsReportModel['broker']): LabsReportModel {

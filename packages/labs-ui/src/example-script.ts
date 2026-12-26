@@ -6,6 +6,8 @@ export const EXAMPLE_SCRIPT = `// EMA + RSI — a first indicator to run against
 // Load your own CSV/parquet with "Load file…", edit, and press Run1.
 mode({ mode_type: "indicator", script_name: "EMA + RSI" });
 
+candles({ symbol: "XAUUSD", resolution: "15m", adapter: "parquet" });
+
 const fastLen = input.int(20, "Fast EMA", 2, 200);
 const slowLen = input.int(50, "Slow EMA", 2, 500);
 const rsiLen  = input.int(14, "RSI Length", 2, 100);

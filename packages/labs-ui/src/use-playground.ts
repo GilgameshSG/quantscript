@@ -31,7 +31,7 @@ import type { LabsReportModel, StrategyConfig } from '@quantscript/sim-broker';
 import { ChartPanel } from './chart-panel';
 import { parseTimeframeToSeconds } from '@quantscript/lang';
 import type { JournalOutput, InputDefinition, Candle, CandleSeries } from '@quantscript/lang';
-import type { LabsDataSource } from './data-source';
+import { pickQuerySource, type LabsDataSource } from './data-source';
 import {
   applyWindowToSeries, buildCandleQuery, planRangeLoad, windowWarning,
   utcSecToDateString, COVERAGE_GAP_SECS, resolveFileLoadWindow,
@@ -721,9 +721,24 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     const source = configRef.current.dataSources.find(d => d.id === chartSelectionRef.current.datasource);
     const isFileSource = source?.kind === 'file';
 
+    const declaredSelection = declared != null && (declared.symbol != null || declared.timeframe != null)
+      ? {
+          symbol: declared.symbol ?? chartSelectionRef.current.symbol,
+          timeframe: declared.timeframe ?? chartSelectionRef.current.timeframe,
+        }
+      : undefined;
+
+    // A candles() declaration can pull the run off a file source (or unknown
+    // source) onto a query source that can load the declared instrument.
+    const cover = (empty || mismatch) && declaredSelection
+      ? pickQuerySource(configRef.current.dataSources, chartSelectionRef.current.datasource)
+      : null;
+    const switchSource = cover != null && cover.id !== chartSelectionRef.current.datasource ? cover : null;
+    const canReload = !isFileSource || switchSource != null;
+
     // A file source has nothing to reload: say so once and stop instead of
     // announcing a reload and then failing inside the worker.
-    if (empty && isFileSource) {
+    if (empty && isFileSource && !canReload) {
       appendLog('✗ No candles loaded — use "Load file…" to pick a CSV/parquet file, then run again.', 'error');
       setStatus('error');
       runningRef.current = false;
@@ -731,21 +746,24 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       setRunErrorSignal(n => n + 1);
       return;
     }
-    // A mismatch on a file source can't be reloaded either — the worker refuses
-    // with the one message that matters.
-    if ((empty || mismatch) && !isFileSource) {
-      const declaredSelection = declared != null && (declared.symbol != null || declared.timeframe != null)
-        ? {
-            symbol: declared.symbol ?? chartSelectionRef.current.symbol,
-            timeframe: declared.timeframe ?? chartSelectionRef.current.timeframe,
-          }
-        : undefined;
-      appendLog(empty
-        ? '→ No candles loaded — loading the current chart selection first.'
-        : '→ Chart candles differ from candles() — reloading the declared symbol / timeframe.', 'info');
+    // A mismatch on a file source can't be reloaded unless a covering query
+    // source exists — otherwise the worker refuses with the one message that
+    // matters.
+    if ((empty || mismatch) && canReload) {
+      const selection = switchSource
+        ? { datasource: switchSource.id, ...declaredSelection! }
+        : (declaredSelection ?? opts?.selection);
+      appendLog(
+        empty
+          ? (switchSource
+              ? `→ No candles loaded — loading ${declaredSelection!.symbol} (${declaredSelection!.timeframe}) from ${switchSource.label} for candles().`
+              : '→ No candles loaded — loading the current chart selection first.')
+          : `→ Chart candles differ from candles() — reloading ${declaredSelection ? `${declaredSelection.symbol} (${declaredSelection.timeframe})` : 'the declared symbol / timeframe'}${switchSource ? ` from ${switchSource.label}` : ''}.`,
+        'info',
+      );
       selfLoadRef.current = true;
       try {
-        await reloadChart({ selection: declaredSelection ?? opts?.selection, bars: opts?.bars, window: opts?.window });
+        await reloadChart({ selection, bars: opts?.bars, window: opts?.window });
       } finally {
         selfLoadRef.current = false;
       }
