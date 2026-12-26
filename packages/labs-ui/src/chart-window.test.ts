@@ -15,6 +15,7 @@ import {
   planRangeLoad,
   buildCandleQuery,
   applyWindowToSeries,
+  resolveFileLoadWindow,
   windowWarning,
   windowSig,
   restoreWindow,
@@ -224,6 +225,28 @@ describe('applyWindowToSeries', () => {
   it('preserves series identity when nothing changes', () => {
     const series = makeSeries(candles);
     expect(applyWindowToSeries(series, { kind: 'all' }).series).toBe(series);
+  });
+});
+
+describe('resolveFileLoadWindow', () => {
+  const candles = makeBars(20, 1_700_000_000);
+  const series = makeSeries(candles);
+  const lastTime = candles[candles.length - 1].time;
+
+  it('keeps a range window that overlaps the loaded files', () => {
+    const requested = { kind: 'range' as const, from: candles[5].time, to: candles[9].time };
+    expect(resolveFileLoadWindow(series, requested)).toEqual({ sel: requested, reset: false });
+  });
+
+  it('falls back to the entire file when the range has no candles in it', () => {
+    const requested = { kind: 'range' as const, from: lastTime + 3600, to: lastTime + 86400 };
+    expect(resolveFileLoadWindow(series, requested)).toEqual({ sel: { kind: 'all' }, reset: true });
+  });
+
+  it('leaves non-range windows untouched', () => {
+    expect(resolveFileLoadWindow(series, { kind: 'all' })).toEqual({ sel: { kind: 'all' }, reset: false });
+    expect(resolveFileLoadWindow(series, { kind: 'bars', bars: 500 }))
+      .toEqual({ sel: { kind: 'bars', bars: 500 }, reset: false });
   });
 });
 

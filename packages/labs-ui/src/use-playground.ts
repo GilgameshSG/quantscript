@@ -34,7 +34,7 @@ import type { JournalOutput, InputDefinition, Candle, CandleSeries } from '@quan
 import type { LabsDataSource } from './data-source';
 import {
   applyWindowToSeries, buildCandleQuery, planRangeLoad, windowWarning,
-  utcSecToDateString, COVERAGE_GAP_SECS,
+  utcSecToDateString, COVERAGE_GAP_SECS, resolveFileLoadWindow,
 } from './chart-window';
 import type { WindowSelection } from './chart-window';
 import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
@@ -93,6 +93,9 @@ export interface LabsConfig {
   viewBars?: number;
   /** The toolbar's window selection (bar presets, "Entire file", date range). */
   window?: WindowSelection;
+  /** Called when a newly loaded file set has no candles in the active window,
+   *  so the host resets the toolbar to "Entire file". */
+  onWindowReset?: () => void;
   /** Current editor source. Only used to re-run a loaded script after the
    *  candles change, so new data never sits under an idle script. */
   code?: string;
@@ -612,7 +615,16 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         }
 
         fileFullSeriesRef.current = result;
-        const published = sliceFileSeries(result, configRef.current.window ?? { kind: 'all' });
+        const requestedWindow = configRef.current.window ?? { kind: 'all' };
+        const resolved = resolveFileLoadWindow(result, requestedWindow);
+        if (resolved.reset && requestedWindow.kind === 'range') {
+          configRef.current.onWindowReset?.();
+          appendLog(
+            `⚠ Window ${utcSecToDateString(requestedWindow.from)} → ${utcSecToDateString(requestedWindow.to)} has no candles in the loaded files — showing the entire file instead.`,
+            'warn',
+          );
+        }
+        const published = sliceFileSeries(result, resolved.sel);
         if (!published) return;
 
         publishSeries(published);
@@ -693,6 +705,11 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     consoleLinesRef.current = [];
     setBacktestSummary(null);
     setJournalReady(false);
+
+    // A candle load in flight (e.g. local files still parsing) lands the data
+    // this run is for — wait for it before deciding the chart is empty.
+    const inflight = loadPromiseRef.current;
+    if (inflight) await inflight;
 
     const declared = extractDeclaredCandles(code);
     const series = candlesRef.current;

@@ -143,6 +143,15 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // Persistence is gated on restore so the debounced save never writes
   // defaults over a saved session before it has been read.
   const restoreDoneRef = useRef(false);
+  // A file load whose data falls outside the active range resets the toolbar
+  // to "Entire file". The signature is updated with it so the window effect
+  // does not re-slice the already-published full series.
+  const handleWindowResetToAll = useCallback(() => {
+    prevWindowSigRef.current = windowSig({ kind: 'all' });
+    restoreWindowSigRef.current = null;
+    setWindowPreset('all');
+    setWindowSel({ kind: 'all' });
+  }, []);
 
   // Host props the restore chain reads. Held in a ref so a host re-render (new
   // identities for dataSources / defaultSelection / callbacks) cannot re-run
@@ -162,7 +171,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     loadFileToChart, reapplyFileWindow, chartLoading, chartBarCount, loadedWindow, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
     runHistory, locateTradeCandle,
-  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, window: windowSel, code });
+  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, window: windowSel, onWindowReset: handleWindowResetToAll, code });
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const selectedRun = runHistory.find(run => run.id === selectedRunId);
   const visibleReport = selectedRun?.report ?? backtestSummary;

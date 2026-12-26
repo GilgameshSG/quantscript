@@ -230,6 +230,20 @@ export function applyWindowToSeries(series: CandleSeries, sel: WindowSelection, 
   };
 }
 
+/** Resolve the window for a freshly loaded file series. Only range windows
+ *  slice a file series (bars-mode is whole-file behavior on a file source).
+ *  When the requested range has no candles in the new files, fall back to the
+ *  entire file instead of leaving the chart empty. */
+export function resolveFileLoadWindow(
+  series: CandleSeries,
+  requested: WindowSelection,
+): { sel: WindowSelection; reset: boolean } {
+  if (requested.kind !== 'range') return { sel: requested, reset: false };
+  const applied = applyWindowToSeries(series, requested);
+  if (applied.series.candles.length > 0) return { sel: requested, reset: false };
+  return { sel: { kind: 'all' }, reset: true };
+}
+
 export function windowWarning(
   kind: 'cap' | 'coverage',
   requested: { from: number; to: number },
