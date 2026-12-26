@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ReportPane, type ReportRunState } from './report-pane';
 import { EXAMPLE_SCRIPT } from './example-script';
+import { buildReportSeries } from './report-charts';
+import { selectClosedTrades } from './closed-trades-table';
 import type { LabsReportModel } from '@quantscript/sim-broker';
 
 describe('ReportPane empty state', () => {
@@ -152,3 +154,54 @@ describe('ReportPane empty-state copy', () => {
   });
 });
 
+describe('report overview and charts', () => {
+  it('filters closed trades and sorts by exit or realized P&L without mutating the report', () => {
+    const trades: NonNullable<LabsReportModel['closedTrades']> = [
+      { ticket: 1, entryId: 'one', direction: 'buy', entryPrice: 100, exitPrice: 110,
+        qty: 2, closeQty: 1, entryBar: 0, exitBar: 4, entryTime: 1700000000, exitTime: 1700000400,
+        pnl: 9, grossPnl: 10, commission: 1, status: 'closed', seqId: 1 },
+      { ticket: 2, entryId: 'two', direction: 'sell', entryPrice: 100, exitPrice: 105,
+        qty: 1, entryBar: 1, exitBar: 8, pnl: -5, grossPnl: -5, commission: 0, status: 'closed', seqId: 2 },
+    ];
+    expect(selectClosedTrades(trades, 'all', 'latest').map(t => t.ticket)).toEqual([2, 1]);
+    expect(selectClosedTrades(trades, 'all', 'earliest').map(t => t.ticket)).toEqual([1, 2]);
+    expect(selectClosedTrades(trades, 'all', 'highest-pnl').map(t => t.ticket)).toEqual([1, 2]);
+    expect(selectClosedTrades(trades, 'all', 'lowest-pnl').map(t => t.ticket)).toEqual([2, 1]);
+    expect(selectClosedTrades(trades, 'buy', 'latest').map(t => t.ticket)).toEqual([1]);
+    expect(selectClosedTrades(trades, 'sell', 'latest').map(t => t.ticket)).toEqual([2]);
+    expect(trades.map(t => t.ticket)).toEqual([1, 2]);
+    const html = renderSummary({ ...makeSummary(), closedTrades: trades });
+    expect(html).toContain('2 of 2');
+    expect(html).toContain('Closed quantity');
+    expect(html).toContain('+9.00');
+    expect(html).toContain('-5.00');
+    expect(html).toContain('Bar 8');
+  });
+
+  it('tracks peak-to-trough drawdown independently for floating and realized equity', () => {
+    const curve = [
+      { time: 1700000000, equity: 99, netProfit: 0 },
+      { time: 1700000100, equity: 110, netProfit: 4 },
+      { time: 1700000300, equity: 95, netProfit: 3 },
+      { time: 1700000400, equity: 103, netProfit: 3 },
+    ];
+    const points = buildReportSeries(curve, 100);
+    expect(points.map(point => point.floatingDrawdown)).toEqual([-1, 0, -15, -7]);
+    expect(points.map(point => point.realizedDrawdown)).toEqual([0, 0, -1, -1]);
+    const html = renderSummary({ ...makeSummary(), equityCurve: curve, endOfDataAutoCloseCount: 1 });
+    expect(html).toContain('First sample');
+    expect(html).toContain('Highest equity');
+    expect(html).toContain('Lowest equity');
+    expect(html).toContain('The simulator closed 1 position');
+  });
+
+  it('keeps the equity chart available when no trades close', () => {
+    const html = renderSummary({
+      ...makeSummary(), totalTrades: 0, closedTrades: [],
+      equityCurve: [{ time: 1700000000, equity: 100000, netProfit: 0 }],
+    });
+    expect(html).toContain('No closed trades.');
+    expect(html).toContain('Backtest equity and drawdown');
+    expect(html).toContain('Annualised ratios need at least one closed trade.');
+  });
+});

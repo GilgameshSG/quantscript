@@ -131,6 +131,8 @@ export interface UsePlaygroundReturn {
   brokerAxes: BrokerAxesPayload | null;
   /** Backtest report from the latest strategy run, shown in the report pane (null before the first strategy run / for indicator runs). */
   backtestSummary: LabsReportModel | null;
+  runHistory: { id: number; finishedAt: string; report: LabsReportModel }[];
+  locateTradeCandle: (time: number, label: string, symbol: string) => boolean;
   /** The chart's instrument selection. Also the source of truth for a run's data fetch. */
   chartSelection: ChartSelection;
   /** Metadata of the last loaded file series (file sources only; null otherwise). */
@@ -187,6 +189,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // Backtest report shown in the persistent report pane; null until a strategy
   // run completes (indicator runs produce no report).
   const [backtestSummary, setBacktestSummary] = useState<LabsReportModel | null>(null);
+  const [runHistory, setRunHistory] = useState<UsePlaygroundReturn['runHistory']>([]);
   // Chart instrument selection. The ref is what run1 reads, so a fetch
   // always uses the selection shown in the chart header even if it changed
   // between render and the await inside a run.
@@ -299,7 +302,15 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setJournalReady(ev.journalEventCount > 0);
         // Refresh the report pane on every completed strategy run, including
         // history-page re-executions, so it tracks the loaded window.
-        if (ev.report) setBacktestSummary(ev.report);
+        if (ev.report && ev.errorCount === 0) {
+          const report = ev.report;
+          const finishedAt = new Date().toISOString();
+          setBacktestSummary(report);
+          setRunHistory(previous => [
+            { id: (previous[0]?.id ?? 0) + 1, finishedAt, report },
+            ...previous.slice(0, 9),
+          ]);
+        }
         if (ev.errorCount === 0) {
           const ms = ev.executionTimeMs < 10 ? ev.executionTimeMs.toFixed(1) : Math.round(ev.executionTimeMs);
           setStatus(`Done ${ev.framesExecuted}/${ev.totalFrames} in ${ms}ms`);
@@ -924,6 +935,13 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     }
   }, []);
 
+  const locateTradeCandle = useCallback((time: number, label: string, symbol: string) => {
+    if (runningRef.current || (symbol && candlesRef.current?.instrument.symbol !== symbol)) return false;
+    const found = chartPanelRef.current?.focusTradeCandle(time, label) ?? false;
+    if (found) chartContainerRef.current?.scrollIntoView({ block: 'nearest' });
+    return found;
+  }, []);
+
   return {
     chartContainerRef,
     consoleLinesRef,
@@ -939,6 +957,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     executionEndSignal,
     brokerAxes,
     backtestSummary,
+    runHistory,
+    locateTradeCandle,
     chartSelection,
     fileSeriesMeta,
     loadFileToChart,

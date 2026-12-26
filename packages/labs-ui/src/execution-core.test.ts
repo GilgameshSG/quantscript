@@ -183,6 +183,15 @@ describe('LabsExecutionCore.run', () => {
     expect(payload.trades.length).toBeGreaterThan(0);
     expect(payload.trades[0].tradeId).toBeTruthy();
     expect(lines.some(l => l.line.includes('missing required field'))).toBe(false);
+    const report = payload.report!;
+    expect(report.equityCurve).toHaveLength(20);
+    expect(report.equityCurve?.[0].time).toBe(1700000000);
+    expect(report.equityCurve?.at(-1)?.equity).toBe(report.finalEquity);
+    expect(report.closedTrades).toHaveLength(report.totalTrades);
+    expect(report.closedTrades?.[0]).toMatchObject({
+      direction: 'buy', entryTime: 1700000000 + 6 * 3600, exitTime: 1700000000 + 19 * 3600,
+    });
+    expect(report.endOfDataAutoCloseCount).toBe(1);
   });
 });
 
@@ -298,6 +307,22 @@ describe('candles() declaration rules', () => {
 });
 
 describe('Sim Broker config override', () => {
+  it('captures effective inputs and simulator settings independently for each run', async () => {
+    const { core } = makeCore();
+    await core.setCandles(makeSeries(generateBars(20)));
+    core.setBrokerConfigOverride({ initialCapital: 50_000 });
+    await core.run(`${STRATEGY}\nlet size = input.int(2, "Size", 1, 10);`);
+    const first = structuredClone(core.buildEndPayload('run1').report!);
+    const id = core.buildEndPayload('run1').inputDefinitions[0].id;
+    core.setBrokerConfigOverride({ initialCapital: 60_000 });
+    await core.applyOverrides({ [id]: 4 });
+    const next = core.buildEndPayload('inputs').report!;
+    expect(first.runParameters).toMatchObject({ source: 'test', inputs: { Size: 2 }, simulator: { initialCapital: 50_000 } });
+    expect(next.runParameters).toMatchObject({ source: 'test', inputs: { Size: 4 }, simulator: { initialCapital: 60_000 } });
+    expect(next.startTime).toBe(first.startTime);
+    expect(next.endTime).toBe(first.endTime);
+  });
+
   it('applies the override on Run1 and reports the effective capital', async () => {
     const { core } = makeCore();
     await core.setCandles(makeSeries(generateBars(20)));

@@ -2,9 +2,12 @@
 
 import type { LabsReportModel } from '@quantscript/sim-broker';
 import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@quantscript/analytics/annualisation';
+import { ReportCharts } from './report-charts';
+import { ClosedTradesTable } from './closed-trades-table';
 
 interface ReportPaneProps {
   summary: LabsReportModel | null;
+  onLocateTrade?: (time: number, label: string, symbol: string) => boolean;
   onEditCode: () => void;
   /** True when the editor has source; false/omitted shows the load prompt. */
   hasCode?: boolean;
@@ -92,7 +95,7 @@ function swapText(b: NonNullable<LabsReportModel['broker']>): string {
   return `${modelLabel(b.swapMode)} · L ${long} / S ${short}`;
 }
 
-export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref }: ReportPaneProps) {
+export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref }: ReportPaneProps) {
   if (!summary) {
     if (!hasCode) {
       return (
@@ -140,8 +143,11 @@ export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'n
     );
   }
 
-  const inputEntries = Object.entries(summary.inputs);
+  const inputEntries = Object.entries(summary.runParameters?.inputs ?? summary.inputs);
   const profitClass = pctClass(summary.netProfit);
+  const closedCount = summary.closedTrades?.length ?? summary.totalTrades;
+  const autoClosed = summary.endOfDataAutoCloseCount ?? 0;
+  const currency = summary.broker?.currency ?? '';
   const ddClass = summary.maxDrawdownOpenPercent > 20 ? 'qs-bs-negative' : summary.maxDrawdownOpenPercent > 10 ? 'qs-bs-warn' : '';
   const window = windowForRisk(
     summary,
@@ -183,28 +189,62 @@ export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'n
           <div className="qs-bs-hero-card">
             <div className="qs-bs-hero-label">Net Profit</div>
             <div className={`qs-bs-hero-value ${profitClass}`}>
-              {fmt(summary.netProfit)}
+              {fmt(summary.netProfit)} {currency}
               <span className="qs-bs-hero-pct">({fmt(summary.netProfitPercent)}%)</span>
             </div>
           </div>
           <div className="qs-bs-hero-card">
             <div className="qs-bs-hero-label">Max Drawdown</div>
             <div className={`qs-bs-hero-value ${ddClass}`}>
-              {fmt(summary.maxDrawdownOpen)}
+              {fmt(summary.maxDrawdownOpen)} {currency}
               <span className="qs-bs-hero-pct">({fmt(summary.maxDrawdownOpenPercent)}%)</span>
             </div>
+            <div className="qs-bs-subtitle">Including floating P&amp;L</div>
+            <div className="qs-bs-subtitle">Realized only: {fmt(summary.maxDrawdownClosed)} {currency} ({fmt(summary.maxDrawdownClosedPercent)}%)</div>
+          </div>
+          <div className="qs-bs-hero-card">
+            <div className="qs-bs-hero-label">Closed Trades</div>
+            <div className="qs-bs-hero-value">{closedCount}</div>
           </div>
           <div className="qs-bs-hero-card">
             <div className="qs-bs-hero-label">Win Rate</div>
-            <div className="qs-bs-hero-value">{fmt(summary.winRate, 1)}%</div>
+            <div className="qs-bs-hero-value">{closedCount ? `${fmt(summary.winRate, 1)}%` : '—'}</div>
+            {closedCount > 0 && <div className="qs-bs-subtitle">{summary.winningTrades} of {closedCount} closed</div>}
           </div>
           <div className="qs-bs-hero-card">
-            <div className="qs-bs-hero-label">Sharpe Ratio</div>
-            <div className="qs-bs-hero-value" title={sharpeTitle}>
-              {sharpeText}
+            <div className="qs-bs-hero-label">Profit Factor</div>
+            <div className="qs-bs-hero-value" title={!isFinite(summary.profitFactor) ? 'No gross loss' : undefined}>
+              {closedCount ? fmt(summary.profitFactor) : '—'}
             </div>
           </div>
         </div>
+
+        {closedCount === 0 && <p className="qs-bs-note">No closed trades. Win rate and profit factor are unavailable.</p>}
+        {autoClosed > 0 && <p className="qs-bs-note">The simulator closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
+        {summary.equityCurve && <ReportCharts
+          curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
+        <ClosedTradesTable trades={summary.closedTrades} currency={currency} symbol={summary.symbol} onLocate={onLocateTrade} />
+
+        {summary.runParameters && (
+          <details className="qs-run-parameters">
+            <summary>Run parameters</summary>
+            <dl>
+              <dt>Strategy</dt><dd>{summary.runParameters.strategy || '—'}</dd>
+              <dt>Data source</dt><dd>{summary.runParameters.source || '—'}</dd>
+              <dt>Symbol and timeframe</dt><dd>{summary.symbol} · {summary.timeframe}</dd>
+              <dt>Actual range (UTC)</dt><dd>{summary.startTime || '—'} → {summary.endTime || '—'}</dd>
+              <dt>Bars</dt><dd>{summary.barCount}</dd>
+            </dl>
+            <h4>Strategy inputs</h4>
+            {inputEntries.length ? <dl>{inputEntries.map(([name, value]) => (
+              <div key={name}><dt>{name}</dt><dd>{value == null ? '—' : String(value)}</dd></div>
+            ))}</dl> : <p>No strategy inputs.</p>}
+            <h4>Effective simulator settings</h4>
+            <dl>{Object.entries(summary.runParameters.simulator).map(([name, value]) => (
+              <div key={name}><dt>{name}</dt><dd>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd></div>
+            ))}</dl>
+          </details>
+        )}
 
         {/* Two-column body */}
         <div className="qs-bs-body">
@@ -261,7 +301,7 @@ export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'n
               <span className="qs-bs-value">{fmt(summary.maxDrawdownClosed)} ({fmt(summary.maxDrawdownClosedPercent)}%)</span>
 
               <span className="qs-bs-label">Sharpe Ratio</span>
-              <span className="qs-bs-value">{sharpeText}</span>
+              <span className="qs-bs-value" title={sharpeTitle}>{sharpeText}</span>
 
               <span className="qs-bs-label">Sortino Ratio</span>
               <span className="qs-bs-value">{sortinoText}</span>
@@ -359,7 +399,7 @@ export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'n
         ) : window.status === 'insufficient' ? (
           <div className="qs-bs-note">
             Sharpe, Sortino and Calmar are annualised — they are omitted until the backtest covers at least 30 calendar days.
-            At the 500-bar Labs window, pick 4h or higher so the run spans 30+ days.
+            Increase the date range to make these metrics available.
           </div>
         ) : window.status === 'extrapolated' ? (
           <div className="qs-bs-note">
@@ -368,7 +408,7 @@ export function ReportPane({ summary, onEditCode, hasCode = false, runState = 'n
         ) : null}
 
         {/* Inputs (if any) */}
-        {inputEntries.length > 0 && (
+        {!summary.runParameters && inputEntries.length > 0 && (
           <div className="qs-bs-inputs">
             <div className="qs-bs-section-title">Inputs</div>
             <div className="qs-bs-input-chips">

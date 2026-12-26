@@ -5,7 +5,7 @@
 
 import type { Candle } from '@quantscript/data';
 import type { AnnualisationStatus } from '@quantscript/analytics';
-import type { StrategyConfig, TradingResult } from './types.ts';
+import type { EquitySnapshot, StrategyConfig, Trade, TradingResult } from './types.ts';
 
 /** Snapshot of the sim broker settings the run actually executed with. */
 export interface LabsReportBroker {
@@ -90,6 +90,15 @@ function describeBroker(cfg: StrategyConfig, resolvedAxes?: LabsResolvedAxes): L
 
 /** Structured backtest summary rendered by the labs Backtest Summary dialog. */
 export interface LabsReportModel {
+  equityCurve?: Pick<EquitySnapshot, 'time' | 'equity' | 'netProfit'>[];
+  closedTrades?: (Trade & { entryTime?: number; exitTime?: number })[];
+  endOfDataAutoCloseCount?: number;
+  runParameters?: {
+    strategy: string;
+    source: string;
+    inputs: Record<string, number | boolean | string | null>;
+    simulator: Record<string, unknown>;
+  };
   symbol: string;
   timeframe: string;
   barCount: number;
@@ -151,7 +160,15 @@ export function buildLabsReport(
   ctx: LabsReportContext = {},
 ): LabsReportModel {
   const m = trading.metrics;
+  const timeByBar = new Map(trading.equityCurve.map(({ barIndex, time }) => [barIndex, time]));
   return {
+    equityCurve: trading.equityCurve.map(({ time, equity, netProfit }) => ({ time, equity, netProfit })),
+    closedTrades: trading.closedTrades.map(trade => ({
+      ...trade,
+      entryTime: timeByBar.get(trade.entryBar),
+      exitTime: trade.exitBar === undefined ? undefined : timeByBar.get(trade.exitBar),
+    })),
+    endOfDataAutoCloseCount: trading.endOfDataAutoCloseCount,
     symbol: ctx.symbol ?? '',
     timeframe: ctx.timeframe ?? '',
     barCount: candles.length,
