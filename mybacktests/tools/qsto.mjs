@@ -1984,15 +1984,16 @@ if (typeof TIMEFRAME !== 'string' || TIMEFRAME === '') {
 // resolves against this script's folder, like it does in the .qs — not the CWD.
 function __dataPath(p) { return isAbsolute(p) ? p : join(__scriptDir, p); }
 // ── Which parquet store the OHLC comes from ──────────────────────────────────
-// Two stores exist. mybacktests/ohlc-dt is the demotrader broker feed — the tape a
+// Two stores may exist. mybacktests/ohlc-dt is the demotrader broker feed — the tape a
 // live deployment actually trades, including its ~1h daily maintenance break. It
-// holds only XAUUSD 5m and BTCUSD 5m. mybacktests/ohlc is the TwelveData store: a
-// longer history (XAUUSD back to 2020, plus 15m/1h and VIXY) on a continuous tape.
+// holds only XAUUSD 5m and BTCUSD 5m. mybacktests/ohlc is the longer-history store
+// (XAUUSD back to 2020, plus 15m/1h and VIXY) on a continuous tape; the OSS repo
+// ships it from the DemoTrader feed.
 // Preference: explicit --data-dir, then candles() file, then ohlc-dt when it covers
 // this symbol/timeframe/window, else ohlc. The winner is printed and recorded in
-// run.manifest, because which store ran is part of a result's provenance — the two
-// feeds disagree by about an hour of bars per day, which is enough to move a
-// grid's intrabar touch behavior.
+// run.manifest, because which store ran is part of a result's provenance — the
+// stores can disagree on session boundaries and bar counts, which is enough to
+// move a grid's intrabar touch behavior.
 function __monthsBetween(fromYm, toYm) {
   const out = [];
   let y = parseInt(fromYm.slice(0, 4), 10), m = parseInt(fromYm.slice(5, 7), 10);
