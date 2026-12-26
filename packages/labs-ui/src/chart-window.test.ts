@@ -48,6 +48,7 @@ describe('preset catalogs', () => {
     const ids = QUERY_WINDOW_PRESETS.map(p => p.id);
     expect(ids).toContain('bars:250');
     expect(ids).toContain('bars:10000');
+    expect(ids).toContain('range:mtd');
     expect(ids).toContain('range:1m');
     expect(ids).toContain('range:3m');
     expect(ids).toContain('range:6m');
@@ -56,6 +57,7 @@ describe('preset catalogs', () => {
     expect(ids).toContain('custom');
     expect(ids).not.toContain('all');
     expect(QUERY_WINDOW_PRESETS.find(p => p.id === 'range:ytd')?.label).toBe('This year');
+    expect(QUERY_WINDOW_PRESETS.find(p => p.id === 'range:mtd')?.label).toBe('This month');
   });
 
   it('offers Entire file and no bar presets for file sources', () => {
@@ -114,6 +116,16 @@ describe('presetToRange (calendar periods)', () => {
 
   it('covers Jan 1 → today for This year (YTD)', () => {
     expect(range('range:ytd')).toEqual(['2026-01-01', '2026-12-26']);
+  });
+
+  it('covers the 1st of this month → today for This month (MTD)', () => {
+    expect(range('range:mtd')).toEqual(['2026-12-01', '2026-12-26']);
+  });
+
+  it('makes MTD a single day on the 1st of the month', () => {
+    const first = Date.parse('2026-12-01T09:00:00Z') / 1000;
+    const r = presetToRange('range:mtd', first);
+    expect([utcSecToDateString(r.from), utcSecToDateString(r.to)]).toEqual(['2026-12-01', '2026-12-01']);
   });
 
   it('makes YTD a single day on Jan 1', () => {
@@ -304,6 +316,12 @@ describe('restoreWindow', () => {
     const r = restoreWindow({ preset: 'range:1m', from: 1, to: 2 }, undefined, barsOptions, 'query', NOW, 250);
     expect(r.sel).toEqual({ kind: 'range', ...presetToRange('range:1m', NOW) });
     expect(r.preset).toBe('range:1m');
+  });
+
+  it('restores This month as a rolling range', () => {
+    const r = restoreWindow({ preset: 'range:mtd' }, undefined, barsOptions, 'query', NOW, 250);
+    expect(r.sel).toEqual({ kind: 'range', ...presetToRange('range:mtd', NOW) });
+    expect(r.preset).toBe('range:mtd');
   });
 
   it('restores a custom range frozen at its stored bounds', () => {

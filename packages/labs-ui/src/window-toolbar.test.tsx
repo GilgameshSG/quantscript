@@ -43,6 +43,7 @@ describe('chart window control', () => {
   it('offers bar presets, calendar periods and Custom range on query sources', () => {
     const html = renderWorkbench(querySource);
     expect(html).toContain('>Last 500 bars<');
+    expect(html).toContain('>This month<');
     expect(html).toContain('>Last month<');
     expect(html).toContain('>Last 3 months<');
     expect(html).toContain('>Last 6 months<');

@@ -21,6 +21,7 @@ export type WindowSelection = BarsWindow | AllWindow | RangeWindow;
 export type WindowPresetId =
   | `bars:${number}`
   | 'all'
+  | 'range:mtd'
   | 'range:1m'
   | 'range:3m'
   | 'range:6m'
@@ -28,7 +29,7 @@ export type WindowPresetId =
   | 'range:1y'
   | 'custom';
 
-export type TimePresetId = 'range:1m' | 'range:3m' | 'range:6m' | 'range:ytd' | 'range:1y';
+export type TimePresetId = 'range:mtd' | 'range:1m' | 'range:3m' | 'range:6m' | 'range:ytd' | 'range:1y';
 
 export interface WindowPreset {
   id: WindowPresetId;
@@ -63,6 +64,7 @@ export const COVERAGE_GAP_SECS = 3 * 86400;
 export const VIEW_BARS_OPTIONS = [250, 500, 1000, 2500, 5000, 10000] as const;
 
 const TIME_PRESET_LABELS: Record<TimePresetId, string> = {
+  'range:mtd': 'This month',
   'range:1m': 'Last month',
   'range:3m': 'Last 3 months',
   'range:6m': 'Last 6 months',
@@ -126,9 +128,10 @@ export function addMonthsClamped(dateStr: string, n: number): string {
 // ── Presets → absolute ranges (calendar-period semantics) ───────────────
 //
 // All presets cover complete calendar periods ending before the current one,
-// except 'range:ytd' (Jan 1 → today). "Last month" = the previous calendar
-// month; "Last 3/6 months" = the previous 3/6 complete calendar months;
-// "Last year" = the previous calendar year.
+// except 'range:mtd' (1st of this month → today) and 'range:ytd' (Jan 1 →
+// today). "Last month" = the previous calendar month; "Last 3/6 months" = the
+// previous 3/6 complete calendar months; "Last year" = the previous calendar
+// year.
 
 export function presetToRange(preset: TimePresetId, nowSec: number): { from: number; to: number } {
   const today = utcSecToDateString(nowSec);
@@ -140,6 +143,10 @@ export function presetToRange(preset: TimePresetId, nowSec: number): { from: num
   let startStr: string;
   let endStr: string;
   switch (preset) {
+    case 'range:mtd':
+      startStr = curMonthStart;
+      endStr = today;
+      break;
     case 'range:1m':
       startStr = addMonthsClamped(curMonthStart, -1);
       endStr = prevMonthEnd;
@@ -303,7 +310,7 @@ export function restoreWindow(
         note: { line: '⚠ Session: "Entire file" window is not available for this source — using the default window.', level: 'info' },
       };
     }
-    if ((['range:1m', 'range:3m', 'range:6m', 'range:ytd', 'range:1y'] as string[]).includes(preset)) {
+    if ((['range:mtd', 'range:1m', 'range:3m', 'range:6m', 'range:ytd', 'range:1y'] as string[]).includes(preset)) {
       const range = presetToRange(preset as TimePresetId, nowSec);
       return { sel: { kind: 'range', ...range }, preset: preset as TimePresetId };
     }
