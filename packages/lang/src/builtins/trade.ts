@@ -772,6 +772,26 @@ function emitOrderPlaced(auditSinkRef: { current: AuditSinkFn | null } | undefin
   });
 }
 
+/** Shape a canonical QSOrder as the wire BrokerOrder the enrichment event
+ * reads, for brokers whose status response omits the optional raw payload. */
+function canonicalOrderForEnrichment(o: QSOrder): BrokerOrder {
+  return {
+    id: o.brokerOrderId ?? o.id,
+    symbol: o.symbol,
+    side: o.side,
+    type: o.type,
+    qty: o.qty,
+    filledQty: o.filledQty,
+    limitPrice: o.price ?? undefined,
+    stopPrice: o.stopPrice ?? undefined,
+    avgFillPrice: o.avgFillPrice ?? undefined,
+    status: o.status as unknown as BrokerOrder['status'],
+    timeInForce: o.timeInForce as unknown as BrokerOrder['timeInForce'],
+    createdAt: o.createdAt,
+    updatedAt: o.updatedAt,
+  };
+}
+
 /**
  * Post-placement verification probe. A 200 from order placement does NOT
  * guarantee the order is valid — the broker may internally reject it (SL/TP
@@ -806,8 +826,10 @@ async function probeOrderPlacement(
     const statusResult = await broker.getOrderStatus(opts.orderId);
     const qsOrder = statusResult?.order ?? null;
     // Recover the wire objects — QSOrder.rawBrokerPayload IS the original
-    // BrokerOrder, so enrichment emits byte-identical wire payloads.
+    // BrokerOrder, so enrichment emits byte-identical wire payloads. When the
+    // optional copy is absent, fall back to the canonical order (#167).
     const wireOrder = (qsOrder?.rawBrokerPayload ?? null) as BrokerOrder | null;
+    const enrichmentOrder = wireOrder ?? (qsOrder ? canonicalOrderForEnrichment(qsOrder) : null);
     // Brokers that settle in their own vocabulary name the rejection on the wire
     // ('rejected'); a canonical gateway has already normalized it to
     // 'rejected_by_broker' and leaves the wire spelling absent. Matching only
@@ -846,15 +868,15 @@ async function probeOrderPlacement(
     // that fill asynchronously (Bruno) surface status/positionId only here; if
     // nothing has landed yet the event is skipped and the persisted order
     // keeps its placement-time values.
-    if (wireOrder) {
+    if (enrichmentOrder) {
       emitOrderStatusEnrichment(
         auditSinkRef,
         {
-          order: wireOrder,
+          order: enrichmentOrder,
           position: statusResult!.position?.rawBrokerPayload ?? undefined,
           deals: statusResult!.deals?.map(d => d.rawBrokerPayload ?? d) ?? undefined,
         },
-        wireOrder,
+        enrichmentOrder,
         opts.clientOrderId,
         opts.fallbackPositionId,
       );

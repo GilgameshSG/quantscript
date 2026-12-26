@@ -1149,6 +1149,54 @@ describe('Trade Builtins', () => {
     }
   });
 
+  describe('order-status enrichment survives a null order payload (#167)', () => {
+    const obj = (entries: [string, QSValue][]): QSValue => ({ kind: 'object', fields: new Map(entries) });
+    const str = (value: string): QSValue => ({ kind: 'string', value });
+    const num = (value: number): QSValue => ({ kind: 'number', value });
+
+    const cases = [
+      { label: 'buy full fill, order payload null', side: 'buy' as const, rawOrder: 'null' as const, rawDeal: { positionId: 'P' } as any, status: 'filled', filledQty: 2, remainingQty: 0 },
+      { label: 'sell full fill, order payload null', side: 'sell' as const, rawOrder: 'null' as const, rawDeal: { positionId: 'P' } as any, status: 'filled', filledQty: 2, remainingQty: 0 },
+      { label: 'buy partial fill, order payload null', side: 'buy' as const, rawOrder: 'null' as const, rawDeal: { positionId: 'P' } as any, status: 'partially_filled', filledQty: 1, remainingQty: 1 },
+      { label: 'buy full fill, order payload absent, deal payload null', side: 'buy' as const, rawOrder: 'absent' as const, rawDeal: null as any, status: 'filled', filledQty: 2, remainingQty: 0 },
+    ];
+
+    for (const c of cases) {
+      it(`${c.label} still emits one trade.order_status at 101.25 / position P`, async () => {
+        const filledOrder: any = {
+          id: 'A', brokerOrderId: 'A', symbol: 'XAUUSD', side: c.side, type: 'market', status: c.status,
+          qty: 2, filledQty: c.filledQty, remainingQty: c.remainingQty, avgFillPrice: 101.25,
+        };
+        if (c.rawOrder === 'null') filledOrder.rawBrokerPayload = null;
+        mockBroker.createOrder = async (req: any) => ({
+          success: true, orderId: 'A', symbol: req.symbol, side: req.side,
+          type: req.type, qty: req.qty, status: 'acknowledged',
+        });
+        mockBroker.getOrderStatus = async () => ({
+          order: filledOrder,
+          deals: [{ positionId: 'P', rawBrokerPayload: c.rawDeal }],
+        });
+
+        const events: any[] = [];
+        const warnings: string[] = [];
+        const builtin = builtins({
+          auditSinkRef: { current: (e: any) => events.push(e) },
+          logFn: (m: string) => { if (m.includes('status check failed')) warnings.push(m); },
+        }).find(b => b.name === c.side)!;
+        await builtin.handler([obj([['symbol', str('XAUUSD')], ['qty', num(2)]])], {} as any);
+
+        const updates = events.filter(e => e.kind === 'trade.order_status');
+        expect(updates.length).toBe(1);
+        expect(updates[0].brokerOrderId).toBe('A');
+        expect(updates[0].status).toBe(c.status);
+        expect(updates[0].filledQty).toBe(c.filledQty);
+        expect(updates[0].avgFillPrice).toBe(101.25);
+        expect(updates[0].positionId).toBe('P');
+        expect(warnings).toEqual([]);
+      });
+    }
+  });
+
   describe('indicator-mode stubs', () => {
     it('includes the new builtins so indicator mode never throws on them', async () => {
       const { getTradeIndicatorStubs } = await import('../src/builtins/trade.ts');
