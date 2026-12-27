@@ -124,9 +124,6 @@ export interface UsePlaygroundReturn {
   applyInputOverrides: (overrides: InputOverrides) => void;
   /** Store the Sim Broker form override; applies on the next execution of any kind. */
   setBrokerConfig: (cfg: Partial<StrategyConfig> | null) => void;
-  /** Increments on every failed run (execution errors or run-failed); the
-   *  workbench auto-opens the console popup when it changes. */
-  runErrorSignal: number;
   /** Increments on every completed execution; the workbench clears its
    *  pending "run again to apply" banner when it changes. */
   executionEndSignal: number;
@@ -212,8 +209,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // Execution lifecycle surfaced to the toolbar (Run↔Cancel) and console.
   const [running, setRunning] = useState(false);
   const [journalReady, setJournalReady] = useState(false);
-  // Failure counter for the console section's auto-expand.
-  const [runErrorSignal, setRunErrorSignal] = useState(0);
   // Completion counter + last effective axes, so the form can clear pending edits.
   const [executionEndSignal, setExecutionEndSignal] = useState(0);
   const [brokerAxes, setBrokerAxes] = useState<BrokerAxesPayload | null>(null);
@@ -319,7 +314,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
           setStatus(`Done ${ev.framesExecuted}/${ev.totalFrames} in ${ms}ms`);
         } else {
           setStatus(`${ev.errorCount} error(s)`);
-          setRunErrorSignal(n => n + 1);
         }
         runningRef.current = false;
         setRunning(false);
@@ -331,7 +325,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setStatus(ev.status);
         runningRef.current = false;
         setRunning(false);
-        setRunErrorSignal(n => n + 1);
         flushPendingAutoRun();
         break;
     }
@@ -773,7 +766,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setStatus('error');
         runningRef.current = false;
         setRunning(false);
-        setRunErrorSignal(n => n + 1);
         return;
       }
       // A mismatch on a file source can't be reloaded unless a covering query
@@ -1019,7 +1011,6 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     inputDefinitions,
     applyInputOverrides,
     setBrokerConfig,
-    runErrorSignal,
     executionEndSignal,
     brokerAxes,
     backtestSummary,

@@ -173,7 +173,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
 
   const {
     chartContainerRef, consoleLinesRef, run1, clearConsole, resetRunState, status, getJournal,
-    inputDefinitions, applyInputOverrides, setBrokerConfig, runErrorSignal, executionEndSignal, backtestSummary, chartSelection, fileSeriesMeta,
+    inputDefinitions, applyInputOverrides, setBrokerConfig, executionEndSignal, backtestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, reapplyFileWindow, chartLoading, chartBarCount, loadedWindow, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
     runHistory, locateTradeCandle,
@@ -264,9 +264,9 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     if (!output || !saved) return;
     output.scrollTop = saved.atBottom ? output.scrollHeight : saved.top;
   }, [consoleOpen]);
-  // Opening does not move focus (auto-open must not steal it), so Escape is
-  // caught at the document level. The editor overlay stops propagation first
-  // and also guards here, so editing keeps priority while both are open.
+  // Opening does not move focus, so Escape is caught at the document level.
+  // The editor overlay stops propagation first and also guards here, so
+  // editing keeps priority while both are open.
   useEffect(() => {
     if (!consoleOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -532,17 +532,6 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
       rank: LEVEL_RANK.warn,
     });
   }, [brokerSeed.error, consoleLinesRef]);
-
-  // A failed run auto-opens the Console popup so errors are never hidden. The
-  // editor overlay paints above it, so skip while the editor is open — the
-  // toolbar Console badge surfaces the failure there.
-  const prevErrorSignalRef = useRef(runErrorSignal);
-  useEffect(() => {
-    if (runErrorSignal === prevErrorSignalRef.current) return;
-    prevErrorSignalRef.current = runErrorSignal;
-    if (editorOpenRef.current) return;
-    setConsoleOpen(true);
-  }, [runErrorSignal]);
 
   // A completed run applied the latest broker settings: clear the pending hint.
   const prevExecutionEndRef = useRef(executionEndSignal);
