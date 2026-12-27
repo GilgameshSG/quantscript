@@ -25,7 +25,11 @@ import type {
   QSAccountView, QSSymbolInfoView, QSTradeResult, BrokerCapabilities,
 } from './canonical/canonical-types.ts';
 import { validateQSOrderRequest } from './canonical/canonical-types.ts';
-import { resolveQSOrderSize } from './canonical/resolve-size.ts';
+import {
+  validateCanonicalOrder,
+  finalizeCanonicalOrderPrep,
+} from './canonical/prepare-order.ts';
+import type { SizeResolutionContext } from './canonical/resolve-size.ts';
 import type {
   CanonicalBroker, QSCancelOrderParams, QSModifyOrderParams,
   QSModifyPositionParams, QSClosePositionParams,
@@ -161,6 +165,12 @@ export class SimBroker implements CanonicalBroker {
   private fillsEventCursor = 0;
   private fillIds: Set<string> = new Set();
 
+  // Client-assigned order IDs, keyed by the engine order id this broker minted.
+  // The engine's positional order() API does not carry clientOrderId, so the
+  // canonical QSOrder.clientOrderId is tracked here and surfaced by orderToQS.
+  // Cleared on reset/import alongside the fills cache.
+  private clientOrderIds = new Map<string, string>();
+
   /** Cached trade namespace object (created once, returned on every access). */
   private _trade: TradeNamespace;
 
@@ -205,6 +215,7 @@ export class SimBroker implements CanonicalBroker {
       this.fillsCache = [];
       this.fillsEventCursor = 0;
       this.fillIds.clear();
+      this.clientOrderIds.clear();
       // The forming bar belongs to the run that was replaced; quotes must fall
       // back to the restored lastBar until the next beginBar().
       this.formingBar = null;
@@ -216,6 +227,7 @@ export class SimBroker implements CanonicalBroker {
       this.fillsCache = [];
       this.fillsEventCursor = 0;
       this.fillIds.clear();
+      this.clientOrderIds.clear();
     });
 
     // Pre-bind the trade namespace
@@ -384,14 +396,11 @@ export class SimBroker implements CanonicalBroker {
     const symbol = params.symbol || this.defaultSymbol;
     const req: QSOrderRequest = { ...params, symbol, side, type };
 
-    // Validate the caller's request BEFORE size resolution: resolution clears
-    // req.size after writing req.qty, so validating only the resolved request
-    // let non-positive sizes/clamped fields and qty+size together slip through.
-    const rawValidation = validateQSOrderRequest(req);
-    if (!rawValidation.valid) {
-      const msg = `Canonical validation failed: ${rawValidation.errors.join('; ')}`;
-      this.engine.recordRejectedOrder(msg);
-      return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
+    // Shared canonical raw validation (before size resolution / symbol guard).
+    const rawError = validateCanonicalOrder(req);
+    if (rawError) {
+      this.engine.recordRejectedOrder(rawError.message);
+      return { success: false, error: rawError };
     }
 
     // SimBroker is single-symbol: every fill is priced from the one candle feed
@@ -405,31 +414,26 @@ export class SimBroker implements CanonicalBroker {
       return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
     }
 
-    // Resolve structured size (units/lots/cash/equity_percent) → qty.
+    // Sim-specific size-resolution context: catalog defaults + engine state.
+    let sizeContext: SizeResolutionContext | undefined;
     if (req.size) {
       const defaults = getSymbolDefaults(symbol);
       const lastBar = this.formingBar ?? this.engine.getLastBar();
-      const resolution = resolveQSOrderSize(req, {
+      sizeContext = {
         contractSize: defaults.contractSize,
         lotStep: defaults.lotStep,
         minLot: defaults.minLot,
         maxLot: defaults.maxLot,
         price: this.getQuotes().last || req.price || 0,
         equity: lastBar ? this.engine.getEquity(lastBar) : this.engine.getInitialCapital(),
-      });
-      if (!resolution.resolved) {
-        this.engine.recordRejectedOrder(resolution.error!);
-        return { success: false, error: { code: 'VALIDATION_ERROR', message: resolution.error! } };
-      }
-      req.size = undefined; // Clear so validation sees only qty
+      };
     }
 
-    // Canonical request validation (same rules as the live pipeline).
-    const validation = validateQSOrderRequest(req);
-    if (!validation.valid) {
-      const msg = `Canonical validation failed: ${validation.errors.join('; ')}`;
-      this.engine.recordRejectedOrder(msg);
-      return { success: false, error: { code: 'VALIDATION_ERROR', message: msg } };
+    // Shared canonical size resolution + re-validation.
+    const sizeError = finalizeCanonicalOrderPrep(req, sizeContext);
+    if (sizeError) {
+      this.engine.recordRejectedOrder(sizeError.message);
+      return { success: false, error: sizeError };
     }
 
     // Directional bracket validation, mirroring MT5: an inverted stop is
@@ -455,6 +459,7 @@ export class SimBroker implements CanonicalBroker {
     }
 
     const id = String(this.nextOrderId++);
+    if (req.clientOrderId) this.clientOrderIds.set(id, req.clientOrderId);
     const limit = type === 'limit' || type === 'stop_limit' ? req.price : undefined;
     const stop = type === 'stop' || type === 'stop_limit' ? req.stopPrice : undefined;
 
@@ -609,6 +614,9 @@ export class SimBroker implements CanonicalBroker {
     this.engine.cancel(existing.id);
 
     const id = String(this.nextOrderId++);
+    // Cancel-and-replace keeps the same order intent, so carry the client ID over.
+    const carriedClientOrderId = this.clientOrderIds.get(existing.id);
+    if (carriedClientOrderId) this.clientOrderIds.set(id, carriedClientOrderId);
     this.engine.order(
       id, existing.direction, qty, 'fixed',
       limit, stop,
@@ -804,7 +812,7 @@ export class SimBroker implements CanonicalBroker {
     const now = this.currentBarTime();
     return {
       id: order.id,
-      clientOrderId: '',
+      clientOrderId: this.clientOrderIds.get(order.id) ?? '',
       brokerOrderId: order.id,
       symbol: order.symbol ?? this.defaultSymbol,
       side: order.direction,
@@ -866,13 +874,15 @@ export class SimBroker implements CanonicalBroker {
         side,
         qty: e.qty,
         price: e.price,
-        fee: 0, // Commission tracked at trade level in engine
-        feeCurrency: null,
+        fee: e.commission ?? 0,
+        feeCurrency: (e.commission ?? 0) !== 0 ? (this.engine.config.currency ?? null) : null,
         liquidityRole: 'unknown',
         timestamp: e.time,
         deploymentId: null,
         strategyId: null,
         comment: null,
+        entryType: e.kind === 'entry_filled' ? 'IN' : 'OUT',
+        pnl: e.pnl,
         rawBrokerPayload: null,
       });
     }

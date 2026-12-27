@@ -348,6 +348,8 @@ export interface TradeEvent {
   price: number;
   qty: number;
   pnl?: number;
+  /** Commission charged for this individual fill (entry or exit side). */
+  commission?: number;
   message: string;
 }
 

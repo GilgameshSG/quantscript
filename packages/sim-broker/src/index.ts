@@ -15,6 +15,11 @@ export { AbstractTradeEngine } from './abstract-trade-engine.ts';
 export {
   validateQSOrderRequest,
 } from './canonical/canonical-types.ts';
+export {
+  validateCanonicalOrder,
+  finalizeCanonicalOrderPrep,
+} from './canonical/prepare-order.ts';
+export type { OrderPrepError } from './canonical/prepare-order.ts';
 export type {
   QSOrderStatus,
   QSSizeSpec,

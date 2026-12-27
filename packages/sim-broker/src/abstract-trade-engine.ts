@@ -288,8 +288,8 @@ export abstract class AbstractTradeEngine {
 
   // ── Shared Helpers (protected, for subclass use) ────────────────────────────────
 
-  protected emitEvent(kind: TradeEvent['kind'], barIndex: number, tradeId: string, direction: Direction, price: number, qty: number, message: string, pnl?: number): void {
-    this.tradeEvents.push({ kind, barIndex, time: this.lastBar?.time ?? 0, tradeId, direction, price, qty, pnl, message });
+  protected emitEvent(kind: TradeEvent['kind'], barIndex: number, tradeId: string, direction: Direction, price: number, qty: number, message: string, pnl?: number, commission?: number): void {
+    this.tradeEvents.push({ kind, barIndex, time: this.lastBar?.time ?? 0, tradeId, direction, price, qty, pnl, commission, message });
   }
 
   protected log(message: string): void {
