@@ -6,27 +6,17 @@
 // session-only memory store when IndexedDB is unavailable or full.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ExecutionEndPayload, RunReason } from './execution-protocol';
-import {
-  applyWrite,
-  attachArtifacts,
-  decideExecutionWrite,
-  decideFailureWrite,
-  type HistoryWrite,
-  type RunWriteContext,
-} from './run-history-policy';
-import type { RunArtifacts, RunRecord, RunRecordStatus } from './run-record';
+import { applyWrite, buildSavedRun, type RunCapture } from './run-history-policy';
+import type { RunArtifacts, RunRecord } from './run-record';
 import { createMemoryRunHistoryStore, RunHistoryQuotaError, type RunHistoryStore } from './run-history-store';
 import { createIdbRunHistoryStore } from './run-history-idb';
-
-export type RecordContext = Omit<RunWriteContext, 'scope' | 'nextSeq' | 'finishedAt' | 'activeRecord'>;
 
 export interface UseRunHistoryReturn {
   runs: RunRecord[];
   hydrated: boolean;
   degraded: boolean;
-  recordExecution: (ev: ExecutionEndPayload, ctx: RecordContext) => void;
-  recordFailure: (ev: { reason: RunReason; status: string }, ctx: RecordContext) => void;
+  /** Persist a captured completed run (explicit Save Run). */
+  saveRun: (capture: RunCapture) => void;
   deleteRun: (id: string) => Promise<void>;
   clearAll: () => Promise<void>;
   /** Lazily read a run's heavy artifacts from the separate artifacts store. */
@@ -127,43 +117,12 @@ export function useRunHistory(opts: { persistKey?: string }): UseRunHistoryRetur
     return max + 1;
   }, []);
 
-  const buildContext = useCallback((ctx: RecordContext): RunWriteContext => ({
-    ...ctx,
-    scope: scopeRef.current,
-    nextSeq: nextSeq(),
-    finishedAt: new Date().toISOString(),
-    activeRecord: runsRef.current[0] ?? null,
-  }), [nextSeq]);
-
-  const finalizeWrite = useCallback((write: HistoryWrite, artifacts: RunArtifacts | null) => {
-    if (write.mode === 'skip') return;
-    if (write.mode === 'append') {
-      commit(applyWrite(runsRef.current, write, []));
-      enqueuePut(write.record);
-      enqueueArtifacts(write.record.id, artifacts);
-      return;
-    }
-    const base = runsRef.current.find(r => r.id === write.id);
-    if (!base) return;
-    const merged = withBytes({ ...base, ...write.patch });
-    const finalWrite: HistoryWrite = { mode: 'update', id: write.id, patch: { ...write.patch, bytes: merged.bytes } };
-    commit(applyWrite(runsRef.current, finalWrite, []));
-    enqueuePut(merged);
-    enqueueArtifacts(write.id, artifacts);
-  }, [commit, enqueuePut, enqueueArtifacts]);
-
-  const recordExecution = useCallback((ev: ExecutionEndPayload, ctx: RecordContext) => {
-    const decided = decideExecutionWrite(ev, buildContext(ctx));
-    const status: RunRecordStatus = ev.errorCount > 0 ? 'error' : 'ok';
-    const { write, artifacts } = attachArtifacts(decided, ev.report, ctx.consoleLines ?? [], status);
-    finalizeWrite(write, artifacts);
-  }, [buildContext, finalizeWrite]);
-
-  const recordFailure = useCallback((ev: { reason: RunReason; status: string }, ctx: RecordContext) => {
-    const decided = decideFailureWrite(ev, buildContext(ctx));
-    const { write, artifacts } = attachArtifacts(decided, null, ctx.consoleLines ?? [], 'failed');
-    finalizeWrite(write, artifacts);
-  }, [buildContext, finalizeWrite]);
+  const saveRun = useCallback((capture: RunCapture) => {
+    const { record, artifacts } = buildSavedRun(capture, { scope: scopeRef.current, seq: nextSeq() });
+    commit(applyWrite(runsRef.current, { mode: 'append', record }, []));
+    enqueuePut(record);
+    enqueueArtifacts(record.id, artifacts);
+  }, [commit, enqueuePut, enqueueArtifacts, nextSeq]);
 
   const deleteRun = useCallback(async (id: string) => {
     commit(runsRef.current.filter(r => r.id !== id));
@@ -259,7 +218,7 @@ export function useRunHistory(opts: { persistKey?: string }): UseRunHistoryRetur
   }, [persistKey, commit, degrade]);
 
   return {
-    runs, hydrated, degraded, recordExecution, recordFailure, deleteRun, clearAll,
+    runs, hydrated, degraded, saveRun, deleteRun, clearAll,
     loadArtifacts, renameRun, setRunNote,
   };
 }

@@ -45,7 +45,6 @@ export function EditorToolbar({
   return (
     <div className="qs-editor-header qs-editor-toolbar">
       <div className="qs-editor-header-left">
-        <span className="qs-editor-title">{editorTitle}</span>
         <div className="qs-file-menu-wrap">
           <button
             className="qs-file-menu-btn"
@@ -76,6 +75,7 @@ export function EditorToolbar({
             </div>
           )}
         </div>
+        <span className="qs-editor-title">{editorTitle}</span>
       </div>
       <div className="qs-editor-header-actions">
         <button ref={editButtonRef} className="qs-btn-edit-code" onClick={onEditCode} title="Open the full-screen code editor">

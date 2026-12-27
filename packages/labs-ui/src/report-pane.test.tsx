@@ -367,3 +367,76 @@ describe('ReportPane historical artifacts, tail and notes', () => {
     expect(readOnly).not.toContain('aria-label="Run note"');
   });
 });
+
+describe('ReportPane Save Run', () => {
+  it('offers Save Run on a live ok result when ready', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        saveState="ready"
+        onSaveRun={() => {}}
+      />,
+    );
+    expect(html).toContain('qs-report-save-row');
+    expect(html).toContain('>Save Run<');
+    expect(html).not.toContain('disabled=""');
+  });
+
+  it('shows Saved and disables the button after saving', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        saveState="saved"
+        onSaveRun={() => {}}
+      />,
+    );
+    expect(html).toContain('>Saved<');
+    expect(html).not.toContain('>Save Run<');
+    expect(html).toContain('disabled=""');
+  });
+
+  it('hides Save Run when nothing is savable or no handler is given', () => {
+    const none = renderToStaticMarkup(
+      <ReportPane summary={makeSummary()} onEditCode={() => {}} hasCode saveState="none" onSaveRun={() => {}} />,
+    );
+    expect(none).not.toContain('Save Run');
+    const noHandler = renderToStaticMarkup(
+      <ReportPane summary={makeSummary()} onEditCode={() => {}} hasCode saveState="ready" />,
+    );
+    expect(noHandler).not.toContain('Save Run');
+  });
+
+  it('never shows Save Run on a historical run', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="ok"
+        saveState="ready"
+        onSaveRun={() => {}}
+      />,
+    );
+    expect(html).not.toContain('Save Run');
+  });
+
+  it('offers Save Run on a live failed result', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={null}
+        onEditCode={() => {}}
+        hasCode
+        runState="failed"
+        saveState="ready"
+        onSaveRun={() => {}}
+      />,
+    );
+    expect(html).toContain('The last run failed');
+    expect(html).toContain('Save Run');
+  });
+});

@@ -152,7 +152,6 @@ export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onScriptLoad
     <div className="qs-editor-pane">
       <div className="qs-editor-header">
         <div className="qs-editor-header-left">
-          <span className="qs-editor-title">{editorTitle}</span>
           <div className="qs-file-menu-wrap">
             <button
               className="qs-file-menu-btn"
@@ -183,6 +182,7 @@ export function EditorPanel({ code, onChange, onRun, onSaveToCloud, onScriptLoad
               </div>
             )}
           </div>
+          <span className="qs-editor-title">{editorTitle}</span>
         </div>
         <div className="qs-editor-header-actions">
           {running ? (

@@ -1146,6 +1146,12 @@
   color: var(--qs-text-secondary);
 }
 
+.qs-labs .qs-report-save-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-bottom: 6px;
+}
+
 .qs-labs .qs-run-history-rename {
   flex: 1 1 auto;
   min-width: 0;

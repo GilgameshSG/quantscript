@@ -40,8 +40,9 @@ import type { WindowSelection } from './chart-window';
 import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
 import { FrameModelMirror } from './frame-model-mirror';
 import { extractDeclaredCandles } from './declared-candles';
-import type { InputOverrides, LabsWorkerEvent, BrokerAxesPayload } from './execution-protocol';
+import type { InputOverrides, LabsWorkerEvent, BrokerAxesPayload, RunReason } from './execution-protocol';
 import { useRunHistory } from './use-run-history';
+import type { RunCapture } from './run-history-policy';
 import type { RunArtifacts, RunRecord } from './run-record';
 import type { BrokerConfigFormState } from './broker-config';
 
@@ -148,6 +149,10 @@ export interface UsePlaygroundReturn {
   historyDegraded: boolean;
   deleteRun: (id: string) => Promise<void>;
   clearRunHistory: () => Promise<void>;
+  /** Persist the latest completed run into history (explicit Save Run). */
+  saveRun: () => void;
+  /** 'none' when nothing is savable, 'ready' before saving, 'saved' after. */
+  runSaveState: 'none' | 'ready' | 'saved';
   /** Lazily read a historical run's equity curve / trades / console tail. */
   loadRunArtifacts: (runId: string) => Promise<RunArtifacts | null>;
   renameRun: (id: string, name?: string) => void;
@@ -260,6 +265,11 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const runGenerationRef = useRef(0);
   const hasCachedAstRef = useRef(false);
   const runningRef = useRef(false);
+  // Snapshot of the last completed run, held in memory until the user clicks
+  // Save Run. Captured at completion so later edits cannot change what is saved.
+  const runCaptureRef = useRef<RunCapture | null>(null);
+  const runSavedRef = useRef(false);
+  const [runSaveState, setRunSaveState] = useState<'none' | 'ready' | 'saved'>('none');
 
   // True while run1's own candle reload is in flight: the post-load auto re-run
   // must not fire on top of the run that started the load.
@@ -305,6 +315,59 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     autoRunRef.current();
   }, []);
 
+  const clearRunCapture = useCallback(() => {
+    runCaptureRef.current = null;
+    runSavedRef.current = false;
+    setRunSaveState('none');
+  }, []);
+
+  const captureRun = useCallback((capture: RunCapture) => {
+    runCaptureRef.current = capture;
+    runSavedRef.current = false;
+    setRunSaveState('ready');
+  }, []);
+
+  const makeCapture = useCallback((opts: {
+    reason: RunReason;
+    status: 'ok' | 'error' | 'failed';
+    report: LabsReportModel | null;
+    errorCount: number;
+    executionTimeMs: number;
+    failureReason?: string;
+  }): RunCapture => {
+    const now = new Date().toISOString();
+    const posted = pendingRunRef.current;
+    const meta = configRef.current.runMeta;
+    return {
+      reason: opts.reason,
+      code: posted?.code ?? runCodeRef.current ?? '',
+      startedAt: posted?.startedAt ?? now,
+      finishedAt: now,
+      selection: { ...chartSelectionRef.current },
+      requestedWindow: {
+        preset: configRef.current.windowPreset ?? 'custom',
+        selection: configRef.current.window ?? { kind: 'bars', bars: configRef.current.viewBars ?? DEFAULT_VIEW_BARS },
+      },
+      inputs: { ...overridesRef.current },
+      series: candlesRef.current,
+      meta: meta ? { ...meta } : undefined,
+      report: opts.report,
+      status: opts.status,
+      errorCount: opts.errorCount,
+      executionTimeMs: opts.executionTimeMs,
+      failureReason: opts.failureReason,
+      consoleLines: consoleLinesRef.current.map(({ line, level }) => ({ line, level })),
+    };
+  }, []);
+
+  const saveRun = useCallback(() => {
+    const capture = runCaptureRef.current;
+    if (!capture || runSavedRef.current) return;
+    runSavedRef.current = true;
+    history.saveRun(capture);
+    setRunSaveState('saved');
+  }, [history.saveRun]);
+
   // ── Worker Message Handling ───────────────────────────────────────────────
   const handleWorkerEvent = useCallback((ev: LabsWorkerEvent) => {
     const mirror = mirrorRef.current;
@@ -330,19 +393,17 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         if (ev.report && ev.errorCount === 0) {
           setBacktestSummary(ev.report);
         }
-        history.recordExecution(ev, {
-          posted: pendingRunRef.current,
-          code: runCodeRef.current,
-          selection: chartSelectionRef.current,
-          requestedWindow: {
-            preset: configRef.current.windowPreset ?? 'custom',
-            selection: configRef.current.window ?? { kind: 'bars', bars: configRef.current.viewBars ?? DEFAULT_VIEW_BARS },
-          },
-          inputs: overridesRef.current,
-          series: candlesRef.current,
-          meta: configRef.current.runMeta,
-          consoleLines: consoleLinesRef.current,
-        });
+        if (ev.report || ev.errorCount > 0) {
+          captureRun(makeCapture({
+            reason: ev.reason,
+            status: ev.errorCount > 0 ? 'error' : 'ok',
+            report: ev.report,
+            errorCount: ev.errorCount,
+            executionTimeMs: ev.executionTimeMs,
+          }));
+        } else {
+          clearRunCapture(); // indicator run — nothing to save
+        }
         pendingRunRef.current = null;
         if (ev.errorCount === 0) {
           const ms = ev.executionTimeMs < 10 ? ev.executionTimeMs.toFixed(1) : Math.round(ev.executionTimeMs);
@@ -358,26 +419,21 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       case 'run-failed':
         hasCachedAstRef.current = ev.hasCachedAst;
         setStatus(ev.status);
-        history.recordFailure(ev, {
-          posted: pendingRunRef.current,
-          code: runCodeRef.current,
-          selection: chartSelectionRef.current,
-          requestedWindow: {
-            preset: configRef.current.windowPreset ?? 'custom',
-            selection: configRef.current.window ?? { kind: 'bars', bars: configRef.current.viewBars ?? DEFAULT_VIEW_BARS },
-          },
-          inputs: overridesRef.current,
-          series: candlesRef.current,
-          meta: configRef.current.runMeta,
-          consoleLines: consoleLinesRef.current,
-        });
+        captureRun(makeCapture({
+          reason: ev.reason,
+          status: 'failed',
+          report: null,
+          errorCount: 0,
+          executionTimeMs: 0,
+          failureReason: ev.status,
+        }));
         pendingRunRef.current = null;
         runningRef.current = false;
         setRunning(false);
         flushPendingAutoRun();
         break;
     }
-  }, [appendLog, flushPendingAutoRun, history.recordExecution, history.recordFailure]);
+  }, [appendLog, flushPendingAutoRun, captureRun, clearRunCapture, makeCapture]);
 
   // Reuse the live client or create one and re-seed it from the authoritative
   // refs (covers first mount, post-cancel respawn, and session priming).
@@ -767,6 +823,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     consoleLinesRef.current = [];
     setBacktestSummary(null);
     setJournalReady(false);
+    clearRunCapture();
 
     // A candle load in flight (e.g. local files still parsing) lands the data
     // this run is for — wait for it before deciding the chart is empty.
@@ -850,7 +907,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     runPostedRef.current = true;
     pendingRunRef.current = { code, startedAt: new Date().toISOString(), generation: ++runGenerationRef.current };
     ensureWorker().post({ type: 'run', code });
-  }, [appendLog, reloadChart, ensureWorker]);
+  }, [appendLog, reloadChart, ensureWorker, clearRunCapture]);
 
   // A loaded script never sits idle on freshly loaded candles: re-run unless
   // this load was run1's own (it runs right after). A run that has not been
@@ -887,11 +944,12 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     consoleLinesRef.current = [];
     setBacktestSummary(null);
     setJournalReady(false);
+    clearRunCapture();
 
     overridesRef.current = { ...overridesRef.current, ...overrides };
     pendingRunRef.current = { code: runCodeRef.current ?? '', startedAt: new Date().toISOString(), generation: ++runGenerationRef.current };
     ensureWorker().post({ type: 'applyOverrides', overrides });
-  }, [ensureWorker]);
+  }, [ensureWorker, clearRunCapture]);
 
   // Store the Sim Broker form override. No immediate execution: the value
   // applies on the next run of any kind (Run1, inputs, history). The ref keeps
@@ -957,6 +1015,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
       // The worker re-executes iff a cached AST exists; mirror that in the UI.
       if (hasCachedAstRef.current) {
+        clearRunCapture();
         runningRef.current = true;
         setRunning(true);
       }
@@ -965,7 +1024,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     }
     // Null by design: the chart rebuilds from the FrameModel 'prepend' event.
     return null;
-  }, [appendLog, ensureWorker]);
+  }, [appendLog, ensureWorker, clearRunCapture]);
 
   // Wire the chart's pan-left history seam to the loader. The setter takes a
   // non-nullable function, so teardown installs a no-op rather than null.
@@ -1001,6 +1060,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     runPostedRef.current = false;
     pendingRunRef.current = null;
     autoRunPendingRef.current = false;
+    clearRunCapture();
     // The cached AST died with the terminated worker: a respawn has none, so a
     // history page must not wait for a re-execution that never comes (#145).
     hasCachedAstRef.current = false;
@@ -1013,7 +1073,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       mirror.clear();
       if (candlesRef.current) mirror.setCandles(candlesRef.current);
     }
-  }, [appendLog]);
+  }, [appendLog, clearRunCapture]);
 
   // Clear console
   const clearConsole = useCallback(() => {
@@ -1035,6 +1095,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     runCodeRef.current = null;
     pendingRunRef.current = null;
     autoRunPendingRef.current = false;
+    clearRunCapture();
     setRunning(false);
     setBacktestSummary(null);
     setInputDefinitions([]);
@@ -1046,7 +1107,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       mirror.clear();
       if (candlesRef.current) mirror.setCandles(candlesRef.current);
     }
-  }, []);
+  }, [clearRunCapture]);
 
   const locateTradeCandle = useCallback((time: number, label: string, symbol: string) => {
     if (runningRef.current || (symbol && candlesRef.current?.instrument.symbol !== symbol)) return false;
@@ -1074,6 +1135,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     historyDegraded: history.degraded,
     deleteRun: history.deleteRun,
     clearRunHistory: history.clearAll,
+    saveRun,
+    runSaveState,
     loadRunArtifacts: history.loadArtifacts,
     renameRun: history.renameRun,
     setRunNote: history.setRunNote,

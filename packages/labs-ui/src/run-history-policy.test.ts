@@ -1,199 +1,145 @@
 import { describe, expect, it } from 'vitest';
-import type { ExecutionEndPayload } from './execution-protocol';
+import type { CandleSeries } from '@quantscript/lang';
 import type { LabsReportModel } from '@quantscript/sim-broker';
-import { buildRunRecord, type RunRecord } from './run-record';
-import {
-  applyWrite,
-  attachArtifacts,
-  decideExecutionWrite,
-  decideFailureWrite,
-  type RunWriteContext,
-} from './run-history-policy';
+import { applyWrite, buildSavedRun, type RunCapture } from './run-history-policy';
 
-function makeReport(): LabsReportModel {
+function makeReport(overrides: Partial<LabsReportModel> = {}): LabsReportModel {
   return {
-    symbol: 'T', timeframe: '1h', barCount: 3, executionTimeMs: 5,
-    startTime: '', endTime: '', initialCapital: 100000, finalEquity: 101000,
+    symbol: 'XAUUSD', timeframe: '15m', barCount: 3, executionTimeMs: 5,
+    startTime: '2026-01-01T00:00:00.000Z', endTime: '2026-01-01T00:45:00.000Z',
+    initialCapital: 100000, finalEquity: 101000,
     netProfit: 1000, netProfitPercent: 1, grossProfit: 5000, grossLoss: -4000,
-    profitFactor: 1.25, totalTrades: 10, winningTrades: 6, losingTrades: 4, winRate: 60,
-    avgWin: 100, avgLoss: -50, largestWin: 300, largestLoss: -200, maxDrawdownOpen: 500,
+    profitFactor: 1.25, totalTrades: 1, winningTrades: 1, losingTrades: 0, winRate: 100,
+    avgWin: 1000, avgLoss: 0, largestWin: 1000, largestLoss: 0, maxDrawdownOpen: 500,
     maxDrawdownOpenPercent: 0.5, maxDrawdownClosed: 400, maxDrawdownClosedPercent: 0.4,
     sharpeRatio: 1.5, sortinoRatio: 2, calmarRatio: 3, annualisationStatus: 'full',
-    annualisationDays: 150, expectancy: 100, minimumBalance: 99500, totalCommission: 20,
+    annualisationDays: 150, expectancy: 1000, minimumBalance: 99500, totalCommission: 20,
     totalSwap: -5, inputs: {},
-    runParameters: { strategy: 'S', source: '', inputs: {}, simulator: {} },
-  };
-}
-
-function makeEv(overrides: Partial<ExecutionEndPayload> = {}): ExecutionEndPayload {
-  return {
-    reason: 'run1', metadata: null, chart: {} as never, trades: [], inputDefinitions: [],
-    errorCount: 0, framesExecuted: 3, totalFrames: 3, executionTimeMs: 5,
-    report: makeReport(), hasCachedAst: true, journalEventCount: 0,
+    runParameters: { strategy: 'Trend Follow', source: 'demo', inputs: {}, simulator: {} },
+    equityCurve: [{ time: 1700000000, equity: 100000, netProfit: 0 }, { time: 1700000900, equity: 101000, netProfit: 1000 }],
+    closedTrades: [{
+      ticket: 1, entryId: 'e1', direction: 'buy', entryPrice: 100, exitPrice: 110,
+      qty: 1, closeQty: 1, entryBar: 0, exitBar: 1, entryTime: 1700000000, exitTime: 1700000900,
+      pnl: 1000, grossPnl: 1000, commission: 0, status: 'closed', seqId: 1,
+    }],
     ...overrides,
   };
 }
 
-function makeActive(code = 'x'): RunRecord {
-  return buildRunRecord({
-    id: 'active', scope: 's', seq: 1, reason: 'run1',
-    startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:00:01.000Z',
-    code, selection: { symbol: 'T', timeframe: '1h', datasource: 'feed' },
-    requestedWindow: { preset: 'bars:500', selection: { kind: 'bars', bars: 500 } },
-    inputs: {}, series: null, report: makeReport(), errorCount: 0, executionTimeMs: 5, status: 'ok',
-  });
+function makeSeries(): CandleSeries {
+  return {
+    instrument: { symbol: 'XAUUSD', displayName: 'Gold', assetClass: 'metal' },
+    timeframe: '15m', source: 'demo', fetchTime: 1700000000,
+    candles: [
+      { time: 1700000000, open: 100, high: 110, low: 99, close: 105, volume: 1 },
+      { time: 1700000900, open: 105, high: 112, low: 104, close: 110, volume: 1 },
+    ],
+  };
 }
 
-function makeCtx(overrides: Partial<RunWriteContext> = {}): RunWriteContext {
+function makeCapture(overrides: Partial<RunCapture> = {}): RunCapture {
   return {
-    scope: 's',
-    posted: { code: 'x', startedAt: '2026-01-01T00:00:00.000Z', generation: 1 },
-    code: 'x',
-    selection: { symbol: 'T', timeframe: '1h', datasource: 'feed' },
+    reason: 'run1',
+    code: 'mode({ mode_type: "backtest" })',
+    startedAt: '2026-01-01T00:00:00.000Z',
+    finishedAt: '2026-01-01T00:00:05.000Z',
+    selection: { symbol: 'XAUUSD', timeframe: '15m', datasource: 'feed' },
     requestedWindow: { preset: 'bars:500', selection: { kind: 'bars', bars: 500 } },
-    inputs: {}, series: null, activeRecord: null, nextSeq: 2,
-    finishedAt: '2026-01-01T00:00:02.000Z',
+    inputs: { fast: 10 },
+    series: makeSeries(),
+    meta: undefined,
+    report: makeReport(),
+    status: 'ok',
+    errorCount: 0,
+    executionTimeMs: 5,
+    failureReason: undefined,
+    consoleLines: [],
     ...overrides,
   };
 }
 
-describe('decideExecutionWrite', () => {
-  it('skips indicator runs (no report, no errors)', () => {
-    expect(decideExecutionWrite(makeEv({ report: null }), makeCtx()).mode).toBe('skip');
+describe('buildSavedRun', () => {
+  it('builds an ok record with a metrics-only summary and lazy artifacts', () => {
+    const { record, artifacts } = buildSavedRun(makeCapture(), { scope: 's', seq: 3 });
+    expect(record.seq).toBe(3);
+    expect(record.scope).toBe('s');
+    expect(record.status).toBe('ok');
+    expect(record.reason).toBe('run1');
+    expect(record.summary).not.toBeNull();
+    expect((record.summary as LabsReportModel).equityCurve).toBeUndefined();
+    expect((record.summary as LabsReportModel).closedTrades).toBeUndefined();
+    expect(record.hasArtifacts).toBe(true);
+    expect(record.bytes).toBe(JSON.stringify(record).length);
+    expect(artifacts).not.toBeNull();
+    expect(artifacts!.runId).toBe(record.id);
+    expect(artifacts!.equityCurve).toHaveLength(2);
+    expect(artifacts!.closedTrades).toHaveLength(1);
+    expect(artifacts!.consoleTail).toBeUndefined();
   });
 
-  it('appends a new ok record for run1', () => {
-    const w = decideExecutionWrite(makeEv({ reason: 'run1' }), makeCtx());
-    expect(w.mode).toBe('append');
-    if (w.mode === 'append') {
-      expect(w.record.status).toBe('ok');
-      expect(w.record.reason).toBe('run1');
-      expect(w.record.summary).not.toBeNull();
-    }
+  it('carries capture metadata into the manifest', () => {
+    const { record } = buildSavedRun(makeCapture({
+      meta: { title: 'My Strategy', scriptId: 'sc-1', brokerForm: { spread: '0.5' } as never },
+      inputs: { fast: 10, slow: 20 },
+      reason: 'inputs',
+    }), { scope: 's', seq: 1 });
+    expect(record.manifest.title).toBe('My Strategy');
+    expect(record.manifest.scriptId).toBe('sc-1');
+    expect(record.manifest.brokerForm).toEqual({ spread: '0.5' });
+    expect(record.manifest.inputs).toEqual({ fast: 10, slow: 20 });
+    expect(record.manifest.selection.symbol).toBe('XAUUSD');
+    expect(record.manifest.requestedWindow.preset).toBe('bars:500');
+    expect(record.reason).toBe('inputs');
   });
 
-  it('appends an error record when errorCount > 0 but a report exists', () => {
-    const w = decideExecutionWrite(makeEv({ errorCount: 2 }), makeCtx());
-    expect(w.mode).toBe('append');
-    if (w.mode === 'append') expect(w.record.status).toBe('error');
+  it('captures a failed run with its console tail and no summary', () => {
+    const { record, artifacts } = buildSavedRun(makeCapture({
+      status: 'failed', report: null, errorCount: 0, executionTimeMs: 0,
+      failureReason: 'parse error',
+      consoleLines: [{ line: 'boom', level: 'error' }, { line: 'at line 1', level: 'info' }],
+    }), { scope: 's', seq: 4 });
+    expect(record.status).toBe('failed');
+    expect(record.summary).toBeNull();
+    expect(record.failureReason).toBe('parse error');
+    expect(record.hasArtifacts).toBe(true);
+    expect(artifacts!.consoleTail).toEqual([
+      { line: 'boom', level: 'error' },
+      { line: 'at line 1', level: 'info' },
+    ]);
+    expect(artifacts!.equityCurve).toBeUndefined();
   });
 
-  it('appends for inputs re-execution', () => {
-    const w = decideExecutionWrite(makeEv({ reason: 'inputs' }), makeCtx());
-    expect(w.mode).toBe('append');
+  it('includes both the report and console tail for an error run', () => {
+    const { record, artifacts } = buildSavedRun(makeCapture({
+      status: 'error', errorCount: 2,
+      consoleLines: [{ line: 'warn line', level: 'warn' }],
+    }), { scope: 's', seq: 5 });
+    expect(record.status).toBe('error');
+    expect(record.errorCount).toBe(2);
+    expect(artifacts!.equityCurve).toHaveLength(2);
+    expect(artifacts!.consoleTail).toEqual([{ line: 'warn line', level: 'warn' }]);
   });
 
-  it('skips run1 when nothing was posted', () => {
-    expect(decideExecutionWrite(makeEv(), makeCtx({ posted: null })).mode).toBe('skip');
-  });
-
-  it('updates the active run in place for a matching history re-execution', () => {
-    const active = makeActive('x');
-    const w = decideExecutionWrite(makeEv({ reason: 'history' }), makeCtx({ posted: null, code: 'x', activeRecord: active }));
-    expect(w.mode).toBe('update');
-    if (w.mode === 'update') expect(w.id).toBe('active');
-  });
-
-  it('skips a history completion when a newer run is pending', () => {
-    const active = makeActive('x');
-    const w = decideExecutionWrite(makeEv({ reason: 'history' }), makeCtx({ posted: { code: 'y', startedAt: '', generation: 2 }, code: 'x', activeRecord: active }));
-    expect(w.mode).toBe('skip');
-  });
-
-  it('skips a history completion when the code hash differs', () => {
-    const active = makeActive('x');
-    const w = decideExecutionWrite(makeEv({ reason: 'history' }), makeCtx({ posted: null, code: 'different', activeRecord: active }));
-    expect(w.mode).toBe('skip');
-  });
-
-  it('skips a history completion with no active record', () => {
-    const w = decideExecutionWrite(makeEv({ reason: 'history' }), makeCtx({ posted: null, activeRecord: null }));
-    expect(w.mode).toBe('skip');
-  });
-});
-
-describe('decideFailureWrite', () => {
-  it('appends a failed record with null summary for run1', () => {
-    const w = decideFailureWrite({ reason: 'run1', status: 'parse error' }, makeCtx());
-    expect(w.mode).toBe('append');
-    if (w.mode === 'append') {
-      expect(w.record.status).toBe('failed');
-      expect(w.record.summary).toBeNull();
-      expect(w.record.failureReason).toBe('parse error');
-    }
-  });
-
-  it('updates the active run to failed for a history failure', () => {
-    const active = makeActive('x');
-    const w = decideFailureWrite({ reason: 'history', status: 'boom' }, makeCtx({ posted: null, code: 'x', activeRecord: active }));
-    expect(w.mode).toBe('update');
-    if (w.mode === 'update') expect(w.patch.status).toBe('failed');
-  });
-
-  it('skips when nothing was posted', () => {
-    expect(decideFailureWrite({ reason: 'run1', status: 'x' }, makeCtx({ posted: null })).mode).toBe('skip');
+  it('leaves hasArtifacts false when there is nothing to store', () => {
+    const { record, artifacts } = buildSavedRun(makeCapture({
+      status: 'failed', report: null, failureReason: 'boom', consoleLines: [],
+    }), { scope: 's', seq: 6 });
+    expect(artifacts).toBeNull();
+    expect(record.hasArtifacts).toBe(false);
   });
 });
 
 describe('applyWrite', () => {
   it('prepends an append and filters evicted ids', () => {
-    const a = makeActive('x');
-    const rec = { ...a, id: 'new', seq: 2, finishedAt: '2026-01-02T00:00:00.000Z' };
-    const next = applyWrite([a], { mode: 'append', record: rec }, ['active']);
-    expect(next.map(r => r.id)).toEqual(['new']);
+    const first = buildSavedRun(makeCapture(), { scope: 's', seq: 1 }).record;
+    const second = buildSavedRun(makeCapture({ finishedAt: '2026-01-02T00:00:00.000Z' }), { scope: 's', seq: 2 }).record;
+    const next = applyWrite([first], { mode: 'append', record: second }, [first.id]);
+    expect(next.map(r => r.id)).toEqual([second.id]);
   });
 
   it('replaces an updated record by id', () => {
-    const a = makeActive('x');
-    const next = applyWrite([a], { mode: 'update', id: 'active', patch: { status: 'failed' } }, []);
+    const first = buildSavedRun(makeCapture(), { scope: 's', seq: 1 }).record;
+    const next = applyWrite([first], { mode: 'update', id: first.id, patch: { status: 'failed' } }, []);
     expect(next[0].status).toBe('failed');
-  });
-});
-
-describe('attachArtifacts', () => {
-  const reportWithArtifacts = (): LabsReportModel => ({
-    ...makeReport(),
-    equityCurve: [{ time: 1, equity: 100000, netProfit: 0 }],
-    closedTrades: [],
-  });
-
-  it('flips hasArtifacts, recomputes bytes and returns artifacts for an append', () => {
-    const w0 = decideExecutionWrite(makeEv(), makeCtx());
-    const { write, artifacts } = attachArtifacts(w0, reportWithArtifacts(), [], 'ok');
-    expect(artifacts).not.toBeNull();
-    expect(write.mode).toBe('append');
-    if (write.mode === 'append') {
-      expect(write.record.hasArtifacts).toBe(true);
-      expect(write.record.bytes).toBe(JSON.stringify(write.record).length);
-    }
-  });
-
-  it('patches hasArtifacts for an update', () => {
-    const active = makeActive('x');
-    const w0 = decideExecutionWrite(makeEv({ reason: 'history' }), makeCtx({ posted: null, code: 'x', activeRecord: active }));
-    const { write, artifacts } = attachArtifacts(w0, reportWithArtifacts(), [], 'ok');
-    expect(artifacts).not.toBeNull();
-    expect(write.mode).toBe('update');
-    if (write.mode === 'update') expect(write.patch.hasArtifacts).toBe(true);
-  });
-
-  it('leaves the write untouched when there is nothing to store', () => {
-    const w0 = decideExecutionWrite(makeEv(), makeCtx());
-    const { write, artifacts } = attachArtifacts(w0, makeReport(), [], 'ok');
-    expect(artifacts).toBeNull();
-    if (write.mode === 'append') expect(write.record.hasArtifacts).toBe(false);
-  });
-
-  it('captures a console tail for a failed append', () => {
-    const w0 = decideFailureWrite({ reason: 'run1', status: 'parse error' }, makeCtx());
-    const { write, artifacts } = attachArtifacts(w0, null, [{ line: 'boom', level: 'error' }], 'failed');
-    expect(artifacts!.consoleTail).toEqual([{ line: 'boom', level: 'error' }]);
-    if (write.mode === 'append') expect(write.record.hasArtifacts).toBe(true);
-  });
-
-  it('returns skip untouched', () => {
-    const res = attachArtifacts({ mode: 'skip' }, makeReport(), [], 'ok');
-    expect(res.write.mode).toBe('skip');
-    expect(res.artifacts).toBeNull();
   });
 });

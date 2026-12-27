@@ -32,6 +32,9 @@ interface ReportPaneProps {
   /** User note attached to the selected historical run. */
   note?: string;
   onNoteSave?: (note: string) => void;
+  /** Save Run state for the live (latest) result; absent for historical runs. */
+  saveState?: 'none' | 'ready' | 'saved';
+  onSaveRun?: () => void;
 }
 
 /** State of the latest execution, as far as the report pane cares. */
@@ -151,7 +154,20 @@ function ConsoleTail({ tail }: { tail: { line: string; level: string }[] }) {
   );
 }
 
-export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref, manifest, historicalStatus, failureReason, onRestoreRun, restoreDisabled, artifactsState, consoleTail, note, onNoteSave }: ReportPaneProps) {
+function SaveRunButton({ saveState, onSaveRun }: { saveState: 'ready' | 'saved'; onSaveRun: () => void }) {
+  return (
+    <button
+      type="button"
+      className="qs-accordion-action"
+      onClick={onSaveRun}
+      disabled={saveState === 'saved'}
+    >
+      {saveState === 'saved' ? 'Saved' : 'Save Run'}
+    </button>
+  );
+}
+
+export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref, manifest, historicalStatus, failureReason, onRestoreRun, restoreDisabled, artifactsState, consoleTail, note, onNoteSave, saveState, onSaveRun }: ReportPaneProps) {
   if (!summary) {
     if (manifest) {
       return (
@@ -211,6 +227,11 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
           >
             Edit Code
           </button>
+          {onSaveRun && (saveState === 'ready' || saveState === 'saved') && (
+            <div className="qs-report-save-row">
+              <SaveRunButton saveState={saveState} onSaveRun={onSaveRun} />
+            </div>
+          )}
         </div>
       </div>
     );
@@ -243,6 +264,11 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
   return (
     <div className="qs-report-pane">
       <div className="qs-report-scroll">
+        {!manifest && onSaveRun && (saveState === 'ready' || saveState === 'saved') && (
+          <div className="qs-report-save-row">
+            <SaveRunButton saveState={saveState} onSaveRun={onSaveRun} />
+          </div>
+        )}
         {manifest && (
           <div className="qs-run-history-banner">
             <span className="qs-run-history-banner-label">
