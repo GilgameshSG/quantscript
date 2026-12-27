@@ -2,11 +2,11 @@
 // Ready-to-use strategy combinations for common broker/asset class scenarios.
 // These can be used directly or serve as templates for custom strategies.
 
-import type { ExecutionStrategy } from './types.ts';
+import type { ExecutionStrategy, PresetCapabilities } from './types.ts';
 import { NettingPosition, HedgingPosition, IsolatedMarginPosition } from './position-strategies.ts';
 import { BarTouchFill, BarCloseFill, MarkPriceFill } from './fill-strategies.ts';
 import { BarWakeFill } from './bar-wake-fill.ts';
-import { NoFee } from './fee-strategies.ts';
+import { NoFee, MakerTakerFee } from './fee-strategies.ts';
 import { NoMargin, SimpleMargin, RegTMargin, FundingRateMargin } from './margin-strategies.ts';
 
 // ── Bar Match Netting ─────────────────────────────────────────────────────────────
@@ -88,12 +88,29 @@ export const BarWakeHedging: ExecutionStrategy = {
 // ── Crypto Spot ───────────────────────────────────────────────────────────────────
 
 /**
- * Crypto spot strategy: bar-touch fill with netting, no margin.
+ * Capability facts for crypto spot. No shorting (spot holdings only), Binance
+ * spot as the target venue (Tier 2: server-side OCO brackets, assembled not
+ * attached — the tier distinction is a gateway concern). reduceOnly/postOnly
+ * are false until the sim enforces them (futures phase 2).
+ */
+export const CRYPTO_SPOT_CAPABILITIES: PresetCapabilities = Object.freeze({
+  shorting: false,
+  bracketOrders: true,
+  attachedStopLoss: true,
+  attachedTakeProfit: true,
+  reduceOnly: false,
+  postOnly: false,
+  fractionalQty: true,
+  partialFills: false,
+});
+
+/**
+ * Crypto spot strategy: bar-touch fill with netting, no margin, maker-taker fees.
  * 
  * Characteristics:
  * - One position per asset (netting)
  * - Orders fill if price touches within bar OHLC
- * - No fee by default (opt in via fee_model, e.g. maker-taker)
+ * - Maker-taker fees by default (0.1% / 0.1%, Binance spot regular tier)
  * - No margin (cash only, no leverage)
  * - No liquidation
  * 
@@ -107,11 +124,27 @@ export const CryptoSpotStrategy: ExecutionStrategy = {
   name: 'crypto-spot',
   position: new NettingPosition(),
   fill: new BarTouchFill(),
-  fee: new NoFee(), // Fees are opt-in via fee_model config
+  fee: new MakerTakerFee({ maker: 0.001, taker: 0.001 }),
   margin: new NoMargin(),
+  capabilities: CRYPTO_SPOT_CAPABILITIES,
 };
 
 // ── Crypto Futures ────────────────────────────────────────────────────────────────
+
+/**
+ * Capability facts for crypto futures (Binance USD-M as the target venue).
+ * reduceOnly/postOnly stay false until the sim enforces them (futures phase 2).
+ */
+export const CRYPTO_FUTURES_CAPABILITIES: PresetCapabilities = Object.freeze({
+  shorting: true,
+  bracketOrders: true,
+  attachedStopLoss: true,
+  attachedTakeProfit: true,
+  reduceOnly: false,
+  postOnly: false,
+  fractionalQty: true,
+  partialFills: false,
+});
 
 /**
  * Crypto futures strategy: mark-price fill with isolated margin.
@@ -119,7 +152,7 @@ export const CryptoSpotStrategy: ExecutionStrategy = {
  * Characteristics:
  * - Isolated margin per position
  * - Orders fill at mark price (bar close approximation)
- * - No fee by default (opt in via fee_model, e.g. maker-taker)
+ * - Maker-taker fees by default (0.02% / 0.05%, Binance USD-M regular tier)
  * - Funding rate payments between longs/shorts
  * - Mark-price liquidation
  * 
@@ -134,11 +167,24 @@ export const CryptoFuturesStrategy: ExecutionStrategy = {
   name: 'crypto-futures',
   position: new IsolatedMarginPosition(),
   fill: new MarkPriceFill(),
-  fee: new NoFee(), // Fees are opt-in via fee_model config
+  fee: new MakerTakerFee({ maker: 0.0002, taker: 0.0005 }),
   margin: new FundingRateMargin(),
+  capabilities: CRYPTO_FUTURES_CAPABILITIES,
 };
 
 // ── US Equities ───────────────────────────────────────────────────────────────────
+
+/** Capability facts for US equities: whole-share quantities only. */
+export const US_EQUITIES_CAPABILITIES: PresetCapabilities = Object.freeze({
+  shorting: true,
+  bracketOrders: true,
+  attachedStopLoss: true,
+  attachedTakeProfit: true,
+  reduceOnly: false,
+  postOnly: false,
+  fractionalQty: false,
+  partialFills: false,
+});
 
 /**
  * US equities strategy: bar-touch fill with Reg T margin.
@@ -161,6 +207,7 @@ export const USEquitiesStrategy: ExecutionStrategy = {
   fill: new BarTouchFill(),
   fee: new NoFee(), // Fees are opt-in via fee_model config
   margin: new RegTMargin(),
+  capabilities: US_EQUITIES_CAPABILITIES,
 };
 
 // ── Strategy Registry ─────────────────────────────────────────────────────────────

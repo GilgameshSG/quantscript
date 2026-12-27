@@ -344,3 +344,70 @@ describe('resolveQSOrderSize — min/max clamping', () => {
     expect(req.qty).toBeCloseTo(500 * 100, 6);
   });
 });
+
+// ── Exchange minimum notional (Binance NOTIONAL filter) ───────────────────────
+
+describe('resolveQSOrderSize — minNotional', () => {
+  /** BTCUSDT-shaped: contractSize 1, lotStep/minLot 0.00001, minNotional 5 USDT */
+  const BTCUSDT: SizeResolutionContext = {
+    contractSize: 1,
+    lotStep: 0.00001,
+    minLot: 0.00001,
+    maxLot: 9000,
+    minNotional: 5,
+    price: 90_000,
+    equity: 100_000,
+  };
+
+  it('rejects a size-resolved order below the exchange minimum notional', () => {
+    const req = makeReq({ symbol: 'BTCUSDT', size: { cash: 1 } });
+    const result = resolveQSOrderSize(req, BTCUSDT);
+    expect(result.resolved).toBe(false);
+    expect(result.error).toContain('below exchange minimum 5');
+    expect(result.error).toContain('BTCUSDT');
+  });
+
+  it('accepts a size-resolved order at or above the minimum notional', () => {
+    const req = makeReq({ symbol: 'BTCUSDT', size: { cash: 10 } });
+    const result = resolveQSOrderSize(req, BTCUSDT);
+    expect(result.resolved).toBe(true);
+    expect(req.qty! * BTCUSDT.price).toBeGreaterThanOrEqual(5);
+  });
+
+  it('rejects after the minLot clamp-up when the clamped order is still below the minimum', () => {
+    const req = makeReq({ symbol: 'BTCUSDT', size: { units: 0.000001 } });
+    const result = resolveQSOrderSize(req, BTCUSDT);
+    expect(result.resolved).toBe(false);
+    expect(result.error).toContain('below exchange minimum');
+  });
+
+  it('accepts when the minLot clamp-up satisfies the minimum notional', () => {
+    // minLot notional here is 0.001 * 90,000 = 90 ≥ 5
+    const ctx: SizeResolutionContext = { ...BTCUSDT, lotStep: 0.001, minLot: 0.001 };
+    const req = makeReq({ symbol: 'BTCUSDT', size: { units: 0.0001 } });
+    const result = resolveQSOrderSize(req, ctx);
+    expect(result.resolved).toBe(true);
+    expect(req.qty).toBeCloseTo(0.001, 12);
+  });
+
+  it('does not check when minNotional is 0 or absent', () => {
+    const req1 = makeReq({ symbol: 'BTCUSDT', size: { cash: 1 } });
+    expect(resolveQSOrderSize(req1, { ...BTCUSDT, minNotional: 0 }).resolved).toBe(true);
+    const req2 = makeReq({ symbol: 'BTCUSDT', size: { cash: 1 } });
+    expect(resolveQSOrderSize(req2, { ...BTCUSDT, minNotional: undefined }).resolved).toBe(true);
+  });
+
+  it('skips the check when no price is available', () => {
+    const req = makeReq({ symbol: 'BTCUSDT', size: { units: 0.05 } });
+    const result = resolveQSOrderSize(req, { ...BTCUSDT, price: 0 });
+    expect(result.resolved).toBe(true);
+  });
+
+  it('passes an order exactly at the minimum notional', () => {
+    const ctx: SizeResolutionContext = { ...BTCUSDT, lotStep: 0.01, minLot: 0.01, price: 100, minNotional: 5 };
+    const req = makeReq({ symbol: 'BTCUSDT', size: { units: 0.05 } });
+    const result = resolveQSOrderSize(req, ctx);
+    expect(result.resolved).toBe(true);
+    expect(req.qty).toBeCloseTo(0.05, 12);
+  });
+});

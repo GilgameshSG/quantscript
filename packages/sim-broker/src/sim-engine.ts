@@ -52,6 +52,7 @@ function completeStrategy(base: ExecutionStrategy, overlay?: Partial<ExecutionSt
     fill: overlay.fill ?? base.fill,
     fee: overlay.fee ?? base.fee,
     margin: overlay.margin ?? base.margin,
+    capabilities: overlay.capabilities ?? base.capabilities,
   };
 }
 

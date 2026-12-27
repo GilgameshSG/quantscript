@@ -292,7 +292,7 @@ export const CANDLES_DECL_KEYS = [
 /** Keys accepted inside one candles({ instruments: { SYM: { ... } } }) definition. */
 export const SYMBOL_DEF_KEYS = [
   'based_on', 'asset_class', 'is_cfd', 'description', 'point', 'digits', 'contract_size', 'tick_value',
-  'lot_step', 'min_lot', 'max_lot', 'default_spread',
+  'lot_step', 'min_lot', 'max_lot', 'default_spread', 'min_notional',
   'currency_base', 'currency_quote', 'currency_profit', 'currency_margin',
   'aliases',
 ] as const;

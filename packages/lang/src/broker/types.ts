@@ -103,6 +103,8 @@ export interface BrokerInstrumentInfo {
   maxLot: number;
   /** Lot quantity step increment. */
   lotStep: number;
+  /** Minimum order notional in quote currency (exchange filter). Absent/0 = no minimum. */
+  minNotional?: number;
   /** Contract multiplier (units per lot). */
   contractSize: number;
   /** Margin rate as a fraction (e.g. 0.01 = 1% margin). */

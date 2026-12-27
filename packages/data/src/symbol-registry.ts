@@ -22,6 +22,7 @@ export interface SymbolDefaults {
   lotStep: number;          // minimum lot increment
   minLot: number;           // minimum allowed lot size
   maxLot: number;           // maximum allowed lot size
+  minNotional?: number;     // minimum order notional in quote currency (0 = no minimum)
   currencyBase: string;     // base currency (e.g. "BTC" for BTCUSD)
   currencyProfit: string;   // profit currency (e.g. "USD" for BTCUSD)
   currencyMargin: string;   // margin currency (e.g. "USD" for BTCUSD)
@@ -50,6 +51,7 @@ export function getSymbolDefaults(symbol: string): SymbolDefaults {
     lotStep: resolved.mechanics.lotStep,
     minLot: resolved.mechanics.minLot,
     maxLot: resolved.mechanics.maxLot,
+    minNotional: resolved.mechanics.minNotional,
     currencyBase: resolved.identity.currencyBase,
     currencyProfit: resolved.identity.currencyProfit,
     currencyMargin: resolved.identity.currencyMargin,
@@ -73,6 +75,7 @@ export function registerSymbol(symbol: string, defaults: SymbolDefaults): void {
       lotStep: defaults.lotStep,
       minLot: defaults.minLot,
       maxLot: defaults.maxLot,
+      minNotional: defaults.minNotional ?? 0,
       defaultSpread: defaults.defaultSpread,
     },
     identity: {

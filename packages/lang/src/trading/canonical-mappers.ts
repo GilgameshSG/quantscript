@@ -241,6 +241,7 @@ function brokerInstrumentVenueRecord(info: BrokerInstrumentInfo): VenueSymbolRec
     lotStep: info.lotStep,
     minLot: info.minLot,
     maxLot: info.maxLot,
+    minNotional: info.minNotional,
     currencyProfit: info.currency,
     sessions: info.sessions,
   };
@@ -301,7 +302,7 @@ export function brokerInstrumentToQSSymbolInfo(info: BrokerInstrumentInfo): QSSy
     stepSize: info.lotStep * info.contractSize,  // Convert lot-space to base units
     minQty: info.minLot * info.contractSize,      // Convert lot-space to base units
     maxQty: info.maxLot * info.contractSize,      // Convert lot-space to base units
-    minNotional: 0, // Not tracked in BrokerInstrumentInfo
+    minNotional: resolved.mechanics.minNotional,
     contractSize: info.contractSize,
     lotSize: info.lotSize,
     pointValue: info.point,
@@ -431,7 +432,7 @@ export function qsSymbolInfoViewToQSSymbolInfo(view: QSSymbolInfoView): QSSymbol
     stepSize: view.lotStep * view.contractSize,
     minQty: view.minLot * view.contractSize,
     maxQty: view.maxLot * view.contractSize,
-    minNotional: 0,
+    minNotional: view.minNotional ?? 0,
     contractSize: view.contractSize,
     lotSize: view.lotSize,
     pointValue: view.point,
@@ -480,6 +481,7 @@ export function qsSymbolInfoToQSSymbolInfoView(info: QSSymbolInfo): QSSymbolInfo
     last: 0,
     assetClass: info.assetClass,
     sessionStatus: info.sessionStatus === 'closed' ? 'closed' : 'open',
+    ...(info.minNotional > 0 ? { minNotional: info.minNotional } : {}),
   };
 }
 

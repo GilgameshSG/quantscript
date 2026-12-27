@@ -6,6 +6,7 @@
 // - MarginStrategy: leverage, liquidation, funding (none, simple, reg-t, funding-rate)
 
 import type { Candle } from '@quantscript/data';
+import type { BrokerCapabilities } from '../canonical/canonical-types.ts';
 import type { Direction, Order, ExitOrder, Trade, StrategyConfig } from '../types.ts';
 
 // ── Position Strategy ─────────────────────────────────────────────────────────────
@@ -197,6 +198,34 @@ export interface MarginStrategy {
 // ── Composite Execution Strategy ──────────────────────────────────────────────────
 
 /**
+ * Venue capability facts attached to an execution profile. Only the flags a
+ * profile wants to pin; everything else falls back to the sim defaults.
+ *
+ * The vocabulary excludes axis-derived flags (leverage, isolatedMargin,
+ * crossMargin, hedging, netting — always recomputed from the effective axes)
+ * and sim-universal flags (paperMode, historicalFills, …), so a descriptor can
+ * never contradict the axes actually in effect. The descriptor is a venue fact:
+ * axis overrides (fee_model, margin_model, …) change simulation mechanics, not
+ * the advertised venue capabilities.
+ */
+export type PresetCapabilities = Partial<Pick<BrokerCapabilities,
+  | 'marketOrders'
+  | 'limitOrders'
+  | 'stopOrders'
+  | 'stopLimitOrders'
+  | 'bracketOrders'
+  | 'attachedStopLoss'
+  | 'attachedTakeProfit'
+  | 'reduceOnly'
+  | 'postOnly'
+  | 'clientOrderIds'
+  | 'orderModification'
+  | 'partialFills'
+  | 'fractionalQty'
+  | 'shorting'
+>>;
+
+/**
  * Composite execution strategy combining all 4 axes.
  * Pre-composed strategies are available in presets.ts.
  */
@@ -206,6 +235,8 @@ export interface ExecutionStrategy {
   readonly fill: FillStrategy;
   readonly fee: FeeStrategy;
   readonly margin: MarginStrategy;
+  /** Venue capability facts pinned by this profile (see PresetCapabilities). */
+  readonly capabilities?: PresetCapabilities;
 }
 
 // ── Strategy Name Type (for config) ───────────────────────────────────────────────

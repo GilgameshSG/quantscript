@@ -53,12 +53,27 @@ describe('PerLotFee', () => {
   });
 });
 
-describe('built-in presets are fee-neutral by default', () => {
-  it('every preset fee axis returns 0 without a fee_model override', () => {
+describe('built-in preset fee defaults', () => {
+  const CRYPTO_PRESETS = ['crypto-spot', 'crypto-futures'];
+
+  it('non-crypto presets are fee-neutral by default', () => {
     for (const [name, preset] of Object.entries(BUILTIN_STRATEGIES)) {
+      if (CRYPTO_PRESETS.includes(name)) continue;
       expect(preset.fee.model, name).toBe('none');
       expect(preset.fee.calculateFee('BTCUSD', 50_000, 10, false, DEFAULT_STRATEGY_CONFIG), name).toBe(0);
     }
+  });
+
+  it('crypto presets default to maker-taker fees', () => {
+    const spot = BUILTIN_STRATEGIES['crypto-spot'];
+    expect(spot.fee.model).toBe('maker-taker');
+    expect(spot.fee.calculateFee('BTCUSDT', 50_000, 1, true, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(50, 10);
+    expect(spot.fee.calculateFee('BTCUSDT', 50_000, 1, false, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(50, 10);
+
+    const futures = BUILTIN_STRATEGIES['crypto-futures'];
+    expect(futures.fee.model).toBe('maker-taker');
+    expect(futures.fee.calculateFee('BTCUSDT', 50_000, 1, true, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(10, 10);
+    expect(futures.fee.calculateFee('BTCUSDT', 50_000, 1, false, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(25, 10);
   });
 });
 
@@ -162,5 +177,69 @@ describe('SimEngine two-sided fee charging', () => {
     expect(closed[0].commission).toBeCloseTo(3, 10);
     expect(closed[0].pnl).toBeCloseTo((closed[0].grossPnl ?? 0) - 3, 10);
     expect(result.metrics.totalCommission).toBeCloseTo(3, 10);
+  });
+});
+
+// ── Crypto profile fee defaults ──────────────────────────────────────────────────
+
+describe('crypto-spot default maker-taker fees', () => {
+  it('charges 0.1% taker on a market entry and 0.1% on the exit', () => {
+    const engine = new SimEngine({
+      ...DEFAULT_STRATEGY_CONFIG,
+      initialCapital: 10_000,
+      executionStrategy: 'crypto-spot',
+      currency: 'USDT',
+    });
+    engine.setExecutionMode('backtest');
+    engine.beginBar(makeBar(), 0);
+    engine.order('entry', 'buy', 10, 'fixed'); // 10 units @ 100 = 1,000 notional
+    engine.beginBar(makeBar(), 1); // market entry @ 100 → taker 0.1% = $1.00
+    engine.beginBar(makeBar({ open: 110, high: 110, low: 110, close: 110 }), 2);
+
+    const result = engine.finalize();
+    // finalize() marks the open position out at 110: entry fee $1.00 + exit fee $1.10.
+    expect(result.metrics.totalCommission).toBeCloseTo(1 + 1.1, 6);
+  });
+
+  it('round turn charges both legs: netProfit = gross − fees', () => {
+    const engine = new SimEngine({
+      ...DEFAULT_STRATEGY_CONFIG,
+      initialCapital: 10_000,
+      executionStrategy: 'crypto-spot',
+      currency: 'USDT',
+    });
+    engine.setExecutionMode('backtest');
+    engine.beginBar(makeBar(), 0);
+    // 10 units @ 100, bracket TP at 110 fires on bar 2
+    engine.order('entry', 'buy', 10, 'fixed', undefined, undefined, undefined, undefined, undefined, 110);
+    engine.beginBar(makeBar(), 1);
+    engine.beginBar(makeBar({ open: 100, high: 112, low: 100, close: 111 }), 2);
+
+    const result = engine.finalize();
+    const closed = result.closedTrades;
+    expect(closed).toHaveLength(1);
+    const entryFee = 100 * 10 * 0.001; // $1.00
+    const exitFee = 110 * 10 * 0.001;  // $1.10
+    expect(closed[0].commission).toBeCloseTo(entryFee + exitFee, 6);
+    expect(closed[0].pnl).toBeCloseTo((closed[0].grossPnl ?? 0) - (entryFee + exitFee), 6);
+    expect(result.metrics.totalCommission).toBeCloseTo(entryFee + exitFee, 6);
+  });
+
+  it('cash guard counts the fee against available cash', () => {
+    const engine = new SimEngine({
+      ...DEFAULT_STRATEGY_CONFIG,
+      initialCapital: 1_000,
+      executionStrategy: 'crypto-spot',
+      currency: 'USDT',
+    });
+    engine.setExecutionMode('backtest');
+    engine.beginBar(makeBar(), 0);
+    engine.order('entry', 'buy', 10, 'fixed'); // notional 1,000 + $1 fee > cash 1,000
+    engine.beginBar(makeBar(), 1);
+
+    const result = engine.finalize();
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.activity.rejected.total).toBe(1);
+    expect(result.activity.rejected.topReason).toBe('insufficient cash');
   });
 });

@@ -395,12 +395,19 @@ describe('Pre-composed Strategies', () => {
       expect(CryptoSpotStrategy.position.model).toBe('netting');
     });
 
-    it('charges no fee by default (fees are opt-in via fee_model)', () => {
-      expect(CryptoSpotStrategy.fee.model).toBe('none');
+    it('defaults to maker-taker fees (0.1% / 0.1%)', () => {
+      expect(CryptoSpotStrategy.fee.model).toBe('maker-taker');
+      expect(CryptoSpotStrategy.fee.calculateFee('BTCUSDT', 50_000, 1, true, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(50, 8);
+      expect(CryptoSpotStrategy.fee.calculateFee('BTCUSDT', 50_000, 1, false, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(50, 8);
     });
 
     it('uses no margin', () => {
       expect(CryptoSpotStrategy.margin.model).toBe('none');
+    });
+
+    it('reports spot capabilities (no shorting)', () => {
+      expect(CryptoSpotStrategy.capabilities?.shorting).toBe(false);
+      expect(CryptoSpotStrategy.capabilities?.bracketOrders).toBe(true);
     });
   });
 
@@ -419,6 +426,12 @@ describe('Pre-composed Strategies', () => {
 
     it('uses funding-rate margin', () => {
       expect(CryptoFuturesStrategy.margin.model).toBe('funding-rate');
+    });
+
+    it('defaults to maker-taker fees (0.02% / 0.05%)', () => {
+      expect(CryptoFuturesStrategy.fee.model).toBe('maker-taker');
+      expect(CryptoFuturesStrategy.fee.calculateFee('BTCUSDT', 50_000, 1, true, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(10, 8);
+      expect(CryptoFuturesStrategy.fee.calculateFee('BTCUSDT', 50_000, 1, false, DEFAULT_STRATEGY_CONFIG)).toBeCloseTo(25, 8);
     });
   });
 

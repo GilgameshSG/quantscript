@@ -20,5 +20,4 @@ const GENERIC = {
 
 registerSymbols({
   TEST: GENERIC,
-  BTCUSDT: GENERIC,
 });

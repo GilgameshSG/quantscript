@@ -93,6 +93,7 @@ function parentDefinitionFields(parent: ResolvedSymbol): Record<string, unknown>
     lot_step: parent.mechanics.lotStep,
     min_lot: parent.mechanics.minLot,
     max_lot: parent.mechanics.maxLot,
+    min_notional: parent.mechanics.minNotional,
     default_spread: parent.mechanics.defaultSpread,
     currency_base: parent.identity.currencyBase,
     currency_quote: parent.identity.currencyQuote,
@@ -164,6 +165,7 @@ export function validateSymbolDefinition(
   const maxLot = readPositiveNumber(symbol, def, 'max_lot')!;
   const tickValue = readPositiveNumber(symbol, def, 'tick_value');
   const defaultSpread = readNonNegativeNumber(symbol, def, 'default_spread');
+  const minNotional = readNonNegativeNumber(symbol, def, 'min_notional');
 
   const digits = def.digits;
   if (typeof digits !== 'number' || !Number.isInteger(digits) || digits < 0 || digits > 8) {
@@ -234,6 +236,7 @@ export function validateSymbolDefinition(
     maxLot,
     ...(tickValue !== undefined ? { tickValue } : {}),
     ...(defaultSpread !== undefined ? { defaultSpread } : {}),
+    ...(minNotional !== undefined ? { minNotional } : {}),
   };
 
   const identity: SymbolDefinitionInput['identity'] = {

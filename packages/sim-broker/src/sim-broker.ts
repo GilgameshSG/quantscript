@@ -424,6 +424,7 @@ export class SimBroker implements CanonicalBroker {
         lotStep: defaults.lotStep,
         minLot: defaults.minLot,
         maxLot: defaults.maxLot,
+        minNotional: defaults.minNotional,
         price: this.getQuotes().last || req.price || 0,
         equity: lastBar ? this.engine.getEquity(lastBar) : this.engine.getInitialCapital(),
       };
@@ -892,23 +893,29 @@ export class SimBroker implements CanonicalBroker {
 
   private getAccount(): QSAccountView {
     const bar = this.formingBar ?? this.engine.getLastBar();
+    const cashOnly = this.engine.strategy.margin.model === 'none';
     const leverage = this.engine.config.leverage;
     const initialCapital = this.engine.getInitialCapital();
     const realizedPnl = this.engine.getNetProfit();
     const balance = initialCapital + realizedPnl;
 
-    // Used margin: sum of (position notional / leverage)
+    // Used margin: sum of (position notional / leverage). A cash-only account
+    // posts no margin — holdings are paid for in full out of cash.
     let usedMargin = 0;
-    for (const t of this.engine.getOpenTrades()) {
-      const notional = t.entryPrice * t.qty;
-      usedMargin += leverage > 0 ? notional / leverage : notional;
+    if (!cashOnly) {
+      for (const t of this.engine.getOpenTrades()) {
+        const notional = t.entryPrice * t.qty;
+        usedMargin += leverage > 0 ? notional / leverage : notional;
+      }
     }
 
     // Equity via the engine's spread-adjusted mark-to-market (getEquity =
     // cash + floating PnL marked at the exit-side price).
     const equity = bar ? this.engine.getEquity(bar) : balance;
     const openPnl = equity - balance;
-    const freeMargin = Math.max(0, equity - usedMargin);
+    // Cash-only: only free cash is spendable — holdings must be sold first.
+    const cash = cashOnly ? this.engine.getCash() : balance;
+    const freeMargin = Math.max(0, cashOnly ? cash : equity - usedMargin);
 
     return {
       id: this.accountId,
@@ -916,13 +923,13 @@ export class SimBroker implements CanonicalBroker {
       currency: this.engine.config.currency,
       balance,
       equity,
-      cash: balance, // Aligned with .qs semantics: cash reports balance
+      cash,
       buyingPower: freeMargin,
       marginUsed: usedMargin,
       marginAvailable: freeMargin,
       openPnl,
       closedPnl: realizedPnl,
-      leverage,
+      leverage: cashOnly ? 1 : leverage,
       positions: this.engine.getOpenTrades().length,
       marginLevel: usedMargin > 0 ? equity / usedMargin : 0,
     };
@@ -943,6 +950,7 @@ export class SimBroker implements CanonicalBroker {
       lotSize: defaults.contractSize,
       minLot: defaults.minLot,
       maxLot: defaults.maxLot,
+      minNotional: defaults.minNotional,
       lotStep: defaults.lotStep,
       contractSize: defaults.contractSize,
       marginRate: leverage > 0 ? 1 / leverage : 1,
@@ -966,7 +974,7 @@ export class SimBroker implements CanonicalBroker {
     const positionModel = strategy.position.model;
     const marginModel = strategy.margin.model;
 
-    return {
+    const capabilities: BrokerCapabilities = {
       // Order types
       marketOrders: true,
       limitOrders: true,
@@ -1006,6 +1014,8 @@ export class SimBroker implements CanonicalBroker {
       // Account types
       paperMode: true,
     };
+    // Profile-pinned venue facts (PresetCapabilities excludes derived keys).
+    return { ...capabilities, ...strategy.capabilities };
   }
 
   // ── Forming Candle ──────────────────────────────────────────────────────────────

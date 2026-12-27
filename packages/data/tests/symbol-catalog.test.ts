@@ -21,23 +21,44 @@ import {
   type CanonicalSymbolSessions,
 } from '../src/index.ts';
 
-/** The pre-catalog registry values, pinned field-by-field. */
+/** The catalog rows, pinned field-by-field. */
 const PINNED_DEFAULTS: Record<string, {
   point: number; digits: number; contractSize: number; tickValue: number;
-  lotStep: number; minLot: number; maxLot: number;
+  lotStep: number; minLot: number; maxLot: number; minNotional: number;
   currencyBase: string; currencyProfit: string; currencyMargin: string; defaultSpread: number;
 }> = {
-  BTCUSD: { point: 0.01, digits: 2, contractSize: 1, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 10_000, currencyBase: 'BTC', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 2500 },
-  ETHUSD: { point: 0.01, digits: 2, contractSize: 10, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 50_000, currencyBase: 'ETH', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 285 },
-  SOLUSD: { point: 0.001, digits: 3, contractSize: 100, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 200_000, currencyBase: 'SOL', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 350 },
-  XRPUSD: { point: 0.0001, digits: 4, contractSize: 10_000, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 200_000, currencyBase: 'XRP', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 55 },
-  BNBUSD: { point: 0.01, digits: 2, contractSize: 100, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 50_000, currencyBase: 'BNB', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 150 },
-  DOGEUSD: { point: 0.00001, digits: 5, contractSize: 100_000, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 200_000, currencyBase: 'DOGE', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 140 },
-  EURUSD: { point: 0.00001, digits: 5, contractSize: 100_000, tickValue: 10, lotStep: 0.01, minLot: 0.01, maxLot: 100, currencyBase: 'EUR', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 10 },
-  GBPUSD: { point: 0.00001, digits: 5, contractSize: 100_000, tickValue: 10, lotStep: 0.01, minLot: 0.01, maxLot: 100, currencyBase: 'GBP', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 15 },
-  XAUUSD: { point: 0.01, digits: 2, contractSize: 100, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 100, currencyBase: 'XAU', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 30 },
-  AAPL: { point: 0.01, digits: 2, contractSize: 1, tickValue: 1, lotStep: 1, minLot: 1, maxLot: 100_000, currencyBase: 'USD', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 1 },
-  SPY: { point: 0.01, digits: 2, contractSize: 1, tickValue: 1, lotStep: 1, minLot: 1, maxLot: 100_000, currencyBase: 'USD', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 1 },
+  BTCUSD: { point: 0.01, digits: 2, contractSize: 1, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 10_000, minNotional: 0, currencyBase: 'BTC', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 2500 },
+  ETHUSD: { point: 0.01, digits: 2, contractSize: 10, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 50_000, minNotional: 0, currencyBase: 'ETH', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 285 },
+  SOLUSD: { point: 0.001, digits: 3, contractSize: 100, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 200_000, minNotional: 0, currencyBase: 'SOL', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 350 },
+  XRPUSD: { point: 0.0001, digits: 4, contractSize: 10_000, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 200_000, minNotional: 0, currencyBase: 'XRP', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 55 },
+  BNBUSD: { point: 0.01, digits: 2, contractSize: 100, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 50_000, minNotional: 0, currencyBase: 'BNB', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 150 },
+  DOGEUSD: { point: 0.00001, digits: 5, contractSize: 100_000, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 200_000, minNotional: 0, currencyBase: 'DOGE', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 140 },
+  EURUSD: { point: 0.00001, digits: 5, contractSize: 100_000, tickValue: 10, lotStep: 0.01, minLot: 0.01, maxLot: 100, minNotional: 0, currencyBase: 'EUR', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 10 },
+  GBPUSD: { point: 0.00001, digits: 5, contractSize: 100_000, tickValue: 10, lotStep: 0.01, minLot: 0.01, maxLot: 100, minNotional: 0, currencyBase: 'GBP', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 15 },
+  XAUUSD: { point: 0.01, digits: 2, contractSize: 100, tickValue: 1, lotStep: 0.01, minLot: 0.01, maxLot: 100, minNotional: 0, currencyBase: 'XAU', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 30 },
+  AAPL: { point: 0.01, digits: 2, contractSize: 1, tickValue: 1, lotStep: 1, minLot: 1, maxLot: 100_000, minNotional: 0, currencyBase: 'USD', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 1 },
+  SPY: { point: 0.01, digits: 2, contractSize: 1, tickValue: 1, lotStep: 1, minLot: 1, maxLot: 100_000, minNotional: 0, currencyBase: 'USD', currencyProfit: 'USD', currencyMargin: 'USD', defaultSpread: 1 },
+  // Binance spot USDT pairs — top-20 by 24h quoteVolume, pulled 2026-12-27.
+  BTCUSDT: { point: 0.01, digits: 2, contractSize: 1, tickValue: 0.01, lotStep: 0.00001, minLot: 0.00001, maxLot: 9000, minNotional: 5, currencyBase: 'BTC', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  ETHUSDT: { point: 0.01, digits: 2, contractSize: 1, tickValue: 0.01, lotStep: 0.0001, minLot: 0.0001, maxLot: 9000, minNotional: 5, currencyBase: 'ETH', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  SOLUSDT: { point: 0.01, digits: 2, contractSize: 1, tickValue: 0.01, lotStep: 0.001, minLot: 0.001, maxLot: 90000, minNotional: 5, currencyBase: 'SOL', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  ZECUSDT: { point: 0.1, digits: 1, contractSize: 1, tickValue: 0.1, lotStep: 0.001, minLot: 0.001, maxLot: 90000, minNotional: 5, currencyBase: 'ZEC', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  XRPUSDT: { point: 0.0001, digits: 4, contractSize: 1, tickValue: 0.0001, lotStep: 0.1, minLot: 0.1, maxLot: 9222449, minNotional: 5, currencyBase: 'XRP', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  BNBUSDT: { point: 0.1, digits: 1, contractSize: 1, tickValue: 0.1, lotStep: 0.001, minLot: 0.001, maxLot: 900000, minNotional: 5, currencyBase: 'BNB', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  TAOUSDT: { point: 0.1, digits: 1, contractSize: 1, tickValue: 0.1, lotStep: 0.0001, minLot: 0.0001, maxLot: 922327, minNotional: 5, currencyBase: 'TAO', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  NEARUSDT: { point: 0.001, digits: 3, contractSize: 1, tickValue: 0.001, lotStep: 0.1, minLot: 0.1, maxLot: 900000, minNotional: 5, currencyBase: 'NEAR', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  STRKUSDT: { point: 0.00001, digits: 5, contractSize: 1, tickValue: 0.00001, lotStep: 0.01, minLot: 0.01, maxLot: 92141578, minNotional: 5, currencyBase: 'STRK', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  UNIUSDT: { point: 0.001, digits: 3, contractSize: 1, tickValue: 0.001, lotStep: 0.01, minLot: 0.01, maxLot: 90000, minNotional: 5, currencyBase: 'UNI', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  ENAUSDT: { point: 0.0001, digits: 4, contractSize: 1, tickValue: 0.0001, lotStep: 0.01, minLot: 0.01, maxLot: 92141578, minNotional: 5, currencyBase: 'ENA', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  UUSDT: { point: 0.00001, digits: 5, contractSize: 1, tickValue: 0.00001, lotStep: 1, minLot: 1, maxLot: 10000000, minNotional: 5, currencyBase: 'U', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  DOGEUSDT: { point: 0.00001, digits: 5, contractSize: 1, tickValue: 0.00001, lotStep: 1, minLot: 1, maxLot: 9000000, minNotional: 1, currencyBase: 'DOGE', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  PUMPUSDT: { point: 0.000001, digits: 6, contractSize: 1, tickValue: 0.000001, lotStep: 1, minLot: 1, maxLot: 913205152, minNotional: 5, currencyBase: 'PUMP', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  SAHARAUSDT: { point: 0.00001, digits: 5, contractSize: 1, tickValue: 0.00001, lotStep: 1, minLot: 1, maxLot: 913205152, minNotional: 5, currencyBase: 'SAHARA', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  LTCUSDT: { point: 0.01, digits: 2, contractSize: 1, tickValue: 0.01, lotStep: 0.001, minLot: 0.001, maxLot: 90000, minNotional: 5, currencyBase: 'LTC', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  BIGTIMEUSDT: { point: 0.00001, digits: 5, contractSize: 1, tickValue: 0.00001, lotStep: 1, minLot: 1, maxLot: 8384883677, minNotional: 5, currencyBase: 'BIGTIME', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 2 },
+  HYPEUSDT: { point: 0.01, digits: 2, contractSize: 1, tickValue: 0.01, lotStep: 0.001, minLot: 0.001, maxLot: 9222449, minNotional: 5, currencyBase: 'HYPE', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  PEPEUSDT: { point: 0.00000001, digits: 8, contractSize: 1, tickValue: 0.00000001, lotStep: 1, minLot: 1, maxLot: 92233720368, minNotional: 1, currencyBase: 'PEPE', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
+  ADAUSDT: { point: 0.0001, digits: 4, contractSize: 1, tickValue: 0.0001, lotStep: 0.1, minLot: 0.1, maxLot: 900000, minNotional: 5, currencyBase: 'ADA', currencyProfit: 'USDT', currencyMargin: 'USDT', defaultSpread: 1 },
 };
 
 function schedule(
@@ -54,7 +75,7 @@ beforeEach(() => {
 });
 
 describe('catalog mechanics — pinned against the pre-catalog registry', () => {
-  it('lists exactly the eleven starting symbols', () => {
+  it('lists exactly the thirty-one starting symbols', () => {
     expect(listCatalogSymbols()).toEqual(Object.keys(PINNED_DEFAULTS));
   });
 
@@ -67,7 +88,7 @@ describe('catalog mechanics — pinned against the pre-catalog registry', () => 
   it('falls back to generic defaults for an unknown symbol', () => {
     expect(getSymbolDefaults('NOSUCHSYMBOL')).toEqual({
       point: 0.01, digits: 2, contractSize: 1, tickValue: 1,
-      lotStep: 0.01, minLot: 0.01, maxLot: 100_000,
+      lotStep: 0.01, minLot: 0.01, maxLot: 100_000, minNotional: 0,
       currencyBase: 'USD', currencyProfit: 'USD', currencyMargin: 'USD',
       defaultSpread: 10,
     });
@@ -219,7 +240,7 @@ describe('resolveSymbol — user layer', () => {
 
     expect(getSymbolDefaults('CUSTOM')).toEqual({
       point: 0.5, digits: 1, contractSize: 7, tickValue: 2,
-      lotStep: 1, minLot: 1, maxLot: 10,
+      lotStep: 1, minLot: 1, maxLot: 10, minNotional: 0,
       currencyBase: 'AAA', currencyProfit: 'BBB', currencyMargin: 'BBB',
       defaultSpread: 3,
     });
@@ -227,6 +248,43 @@ describe('resolveSymbol — user layer', () => {
     expect(resolveSymbol('CUSTOM').identity.assetClass).toBe('unknown');
     expect(getRegisteredSymbols()).toContain('CUSTOM');
     expect(getRegisteredSymbols()).toContain('XAUUSD');
+  });
+
+  it('lets registerSymbol set minNotional explicitly', () => {
+    registerSymbol('CUSTOM', {
+      point: 0.5, digits: 1, contractSize: 7, tickValue: 2,
+      lotStep: 1, minLot: 1, maxLot: 10, minNotional: 25,
+      currencyBase: 'AAA', currencyProfit: 'BBB', currencyMargin: 'BBB',
+      defaultSpread: 3,
+    });
+    expect(getSymbolDefaults('CUSTOM').minNotional).toBe(25);
+  });
+
+  it('lets a user definition override minNotional', () => {
+    registerUserSymbol('BTCUSDT', { mechanics: { minNotional: 10 } });
+    expect(resolveSymbol('BTCUSDT').mechanics.minNotional).toBe(10);
+  });
+
+  it('lets a venue overlay override minNotional over the catalog', () => {
+    expect(resolveSymbol('BTCUSDT', { venue: { minNotional: 20 } }).mechanics.minNotional).toBe(20);
+    expect(resolveSymbol('BTCUSDT').mechanics.minNotional).toBe(5);
+  });
+});
+
+describe('catalog identity — Binance spot rows', () => {
+  it('carries Binance provenance on the USDT pairs', () => {
+    const row = getCatalogSymbol('BTCUSDT')!;
+    expect(row.provenance.venue).toBe('binance.com');
+    expect(row.provenance.asOf).toBe('2026-12-27');
+    expect(row.assetClass).toBe('crypto');
+    expect(row.isCfd).toBe(false);
+    expect(row.contractSize).toBe(1);
+  });
+
+  it('resolves the slash-separated BTC/USDT spelling to BTCUSDT', () => {
+    expect(normalizeSymbolKey('btc/usdt')).toBe('BTCUSDT');
+    expect(resolveSymbol('BTC/USDT').symbol).toBe('BTCUSDT');
+    expect(getSymbolDefaults('BTC/USDT')).toEqual(PINNED_DEFAULTS.BTCUSDT);
   });
 });
 

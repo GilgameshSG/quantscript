@@ -260,8 +260,11 @@ describe('SimBroker account', () => {
     broker.beginBar(makeBar({ close: 2000 }), 0);
 
     const acc = broker.trade.account();
-    // Canonical semantics: cash reports balance (open-trade costs show in openPnl)
-    expect(acc.cash).toBe(acc.balance);
+    // Cash-only profile (NoMargin): entry cost + fee leave free cash below balance
+    expect(acc.cash).toBeLessThan(acc.balance);
+    expect(acc.marginUsed).toBe(0);
+    expect(acc.marginAvailable).toBe(acc.cash);
+    expect(acc.leverage).toBe(1);
     // Open long marked at bid (spread cost) → equity below balance
     expect(acc.equity).toBeLessThan(acc.balance);
     expect(acc.openPnl).toBeLessThan(0);

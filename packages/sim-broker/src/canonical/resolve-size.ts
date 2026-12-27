@@ -16,6 +16,8 @@ export interface SizeResolutionContext {
   minLot: number;
   /** Maximum allowed size in lots. 0 = no maximum. */
   maxLot: number;
+  /** Minimum order notional in quote currency (exchange NOTIONAL filter). 0/absent = no check. */
+  minNotional?: number;
   /** Current price (last/ask) for cash / equity_percent resolution. */
   price: number;
   /** Current account equity for equity_percent resolution. */
@@ -85,6 +87,16 @@ export function resolveQSOrderSize(
     if (ctx.maxLot > 0 && resolvedLots > ctx.maxLot) {
       return { resolved: false, error: `Resolved size ${resolvedLots} lots exceeds broker maximum ${ctx.maxLot} lots for ${req.symbol}` };
     }
+  }
+
+  // Enforce the exchange minimum notional AFTER the minLot clamp-up: the clamp
+  // may already raise the order to the venue's smallest valid size. Skipped when
+  // no quote is available (units/lots paths may carry no price).
+  if (
+    ctx.minNotional != null && ctx.minNotional > 0 && ctx.price > 0 && req.qty != null &&
+    req.qty * ctx.price < ctx.minNotional - 1e-9
+  ) {
+    return { resolved: false, error: `Resolved notional ${req.qty * ctx.price} is below exchange minimum ${ctx.minNotional} for ${req.symbol}` };
   }
 
   return { resolved: true };

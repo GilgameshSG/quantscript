@@ -56,6 +56,24 @@ describe('SimBroker symbolInfo — canonical identity', () => {
   });
 });
 
+describe('SimBroker symbolInfo — exchange filters', () => {
+  it('reports the Binance minNotional on a top-20 USDT pair', () => {
+    const broker = makeBroker('BTCUSDT');
+    broker.beginBar(barAt('2026-01-05T12:00:00Z'), 0);
+    const info = broker.trade.symbolInfo('BTCUSDT');
+    expect(info.minNotional).toBe(5);
+    expect(info.lotStep).toBe(0.00001);
+    expect(info.lotSize).toBe(1);
+    expect(info.currency).toBe('USDT');
+  });
+
+  it('reports minNotional 0 for rows without an exchange minimum', () => {
+    const broker = makeBroker('XAUUSD');
+    broker.beginBar(barAt('2026-01-05T12:00:00Z'), 0);
+    expect(broker.trade.symbolInfo('XAUUSD').minNotional).toBe(0);
+  });
+});
+
 describe('SimBroker symbolInfo — sessions are live-only', () => {
   it('omits sessions and sessionStatus for catalog symbols, before and after a bar', () => {
     const broker = makeBroker('XAUUSD');

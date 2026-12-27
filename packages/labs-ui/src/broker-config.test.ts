@@ -229,6 +229,16 @@ describe('resolveEffectiveAxes', () => {
     });
   });
 
+  it('echoes the crypto-spot preset maker-taker fee axis', () => {
+    const axes = resolveEffectiveAxes({
+      ...DEFAULT_BROKER_FORM,
+      execution_strategy: 'crypto-spot',
+    });
+    expect(axes).toMatchObject({
+      strategyName: 'crypto-spot', position: 'netting', fill: 'bar-touch', fee: 'maker-taker', margin: 'none',
+    });
+  });
+
   it('applies axis overrides over the preset', () => {
     const axes = resolveEffectiveAxes({
       ...DEFAULT_BROKER_FORM,

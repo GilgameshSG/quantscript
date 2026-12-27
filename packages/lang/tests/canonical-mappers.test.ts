@@ -258,6 +258,36 @@ describe('brokerInstrumentToQSSymbolInfo — catalog-first identity', () => {
   });
 });
 
+describe('minNotional — catalog mechanics, venue overlay, view round-trip', () => {
+  const btcInstrument = (overrides: Partial<BrokerInstrumentInfo> = {}) => instrument({
+    symbol: 'BTCUSDT', minTick: 0.01, lotStep: 0.00001, minLot: 0.00001, maxLot: 9000,
+    contractSize: 1, lotSize: 1, currency: 'USDT', digits: 2, point: 0.01,
+    ...overrides,
+  });
+
+  it('populates minNotional from the catalog row for a Binance USDT pair', () => {
+    expect(brokerInstrumentToQSSymbolInfo(btcInstrument()).minNotional).toBe(5);
+  });
+
+  it('reports 0 for catalog rows without an exchange minimum', () => {
+    expect(brokerInstrumentToQSSymbolInfo(instrument({ symbol: 'XAUUSD' })).minNotional).toBe(0);
+  });
+
+  it('lets the venue minNotional override the catalog row', () => {
+    expect(brokerInstrumentToQSSymbolInfo(btcInstrument({ minNotional: 10 })).minNotional).toBe(10);
+  });
+
+  it('carries minNotional on the view and round-trips through the converters', () => {
+    const view = qsSymbolInfoToQSSymbolInfoView(brokerInstrumentToQSSymbolInfo(btcInstrument()));
+    expect(view.minNotional).toBe(5);
+    expect(qsSymbolInfoViewToQSSymbolInfo(view).minNotional).toBe(5);
+
+    // A view without minNotional converts to 0 and round-trips without the field.
+    expect(qsSymbolInfoViewToQSSymbolInfo(XAU_VIEW).minNotional).toBe(0);
+    expect(qsSymbolInfoToQSSymbolInfoView(qsSymbolInfoViewToQSSymbolInfo(XAU_VIEW)).minNotional).toBeUndefined();
+  });
+});
+
 describe('brokerInstrumentToQSSymbolInfoView — identity and sessions', () => {
   it('reports catalog identity and the venue session schedule', () => {
     const venueQuotes = {

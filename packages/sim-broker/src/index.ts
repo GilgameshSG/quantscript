@@ -151,6 +151,9 @@ export {
   CryptoSpotStrategy,
   CryptoFuturesStrategy,
   USEquitiesStrategy,
+  CRYPTO_SPOT_CAPABILITIES,
+  CRYPTO_FUTURES_CAPABILITIES,
+  US_EQUITIES_CAPABILITIES,
   BUILTIN_STRATEGIES,
   getBuiltinStrategy,
 } from './strategies/index.ts';
@@ -163,6 +166,7 @@ export type {
   MarginStrategy,
   LiquidationEvent,
   ExecutionStrategy,
+  PresetCapabilities,
   BuiltinStrategyName,
   PerLotFeeOptions,
   PercentFeeOptions,

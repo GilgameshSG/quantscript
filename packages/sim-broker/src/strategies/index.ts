@@ -8,6 +8,7 @@ export type {
   FeeStrategy,
   MarginStrategy,
   ExecutionStrategy,
+  PresetCapabilities,
   FillResult,
   ExitResult,
   LiquidationEvent,
@@ -65,6 +66,9 @@ export {
   CryptoSpotStrategy,
   CryptoFuturesStrategy,
   USEquitiesStrategy,
+  CRYPTO_SPOT_CAPABILITIES,
+  CRYPTO_FUTURES_CAPABILITIES,
+  US_EQUITIES_CAPABILITIES,
   BUILTIN_STRATEGIES,
   getBuiltinStrategy,
 } from './presets.ts';

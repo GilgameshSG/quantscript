@@ -78,7 +78,7 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
     `);
     expect(engine.strategy.position.constructor.name).toBe('NettingPosition');
     expect(engine.strategy.fill.constructor.name).toBe('BarTouchFill');
-    expect(engine.strategy.fee.constructor.name).toBe('NoFee');
+    expect(engine.strategy.fee.constructor.name).toBe('MakerTakerFee');
     expect(engine.strategy.margin.constructor.name).toBe('NoMargin');
   });
 
@@ -91,7 +91,7 @@ describe('broker("sim") params forwarding to SimEngine', async () => {
     `);
     expect(engine.strategy.position.constructor.name).toBe('IsolatedMarginPosition');
     expect(engine.strategy.fill.constructor.name).toBe('MarkPriceFill');
-    expect(engine.strategy.fee.constructor.name).toBe('NoFee');
+    expect(engine.strategy.fee.constructor.name).toBe('MakerTakerFee');
     expect(engine.strategy.margin.constructor.name).toBe('FundingRateMargin');
   });
 

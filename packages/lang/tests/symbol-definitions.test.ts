@@ -127,6 +127,13 @@ describe('validateSymbolDefinition', () => {
     );
   });
 
+  it('accepts a non-negative min_notional and rejects a negative one', () => {
+    expect(validateSymbolDefinition('XNOUSD', { ...base, min_notional: 5 }).mechanics?.minNotional).toBe(5);
+    expect(() => validateSymbolDefinition('XNOUSD', { ...base, min_notional: -1 })).toThrow(
+      /"min_notional" must be a number >= 0/,
+    );
+  });
+
   it('rejects bad digits, inverted lot bounds and off-step min_lot', () => {
     expect(() => validateSymbolDefinition('XNOUSD', { ...base, digits: 2.5 })).toThrow(/"digits" must be an integer/);
     expect(() => validateSymbolDefinition('XNOUSD', { ...base, digits: 9 })).toThrow(/"digits" must be an integer/);
@@ -162,7 +169,7 @@ describe('validateSymbolDefinition — based_on forks', () => {
     const input = validateSymbolDefinition('XNOUSD', { based_on: 'BTCUSD' });
     expect(input.mechanics).toEqual({
       point: 0.01, digits: 2, contractSize: 1, tickValue: 1,
-      lotStep: 0.01, minLot: 0.01, maxLot: 10_000, defaultSpread: 2500,
+      lotStep: 0.01, minLot: 0.01, maxLot: 10_000, minNotional: 0, defaultSpread: 2500,
     });
     expect(input.identity).toMatchObject({
       assetClass: 'crypto', isCfd: true,
@@ -212,6 +219,13 @@ describe('validateSymbolDefinition — based_on forks', () => {
     expect(() => validateSymbolDefinition('XNOUSD', { based_on: 'BTCUSD', min_lot: 60_000 })).toThrow(
       /"min_lot" \(60000\) must not exceed "max_lot" \(10000\)/,
     );
+  });
+
+  it('inherits and overrides min_notional through based_on', () => {
+    expect(validateSymbolDefinition('WBTUSDT', { based_on: 'BTCUSDT' }).mechanics?.minNotional).toBe(5);
+    expect(
+      validateSymbolDefinition('WBTUSDT', { based_on: 'BTCUSDT', min_notional: 10 }).mechanics?.minNotional,
+    ).toBe(10);
   });
 });
 

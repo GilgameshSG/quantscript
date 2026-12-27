@@ -243,7 +243,7 @@ export interface QSAccountView {
   currency: string;
   balance: number;
   equity: number;
-  /** Aligned with .qs semantics: reports balance. */
+  /** Free spendable cash on cash-only accounts (margin model 'none'); reports balance for margin accounts. */
   cash: number;
   buyingPower: number;
   marginUsed: number;
@@ -285,7 +285,7 @@ export interface QSSymbolInfo {
   stepSize: number;
   minQty: number;
   maxQty: number | null;
-  /** Minimum order notional value. Reserved — not yet populated by adapters. */
+  /** Minimum order notional in quote currency, from catalog/venue mechanics. 0 = no minimum. */
   minNotional: number;
   contractSize: number;
   /** @deprecated Use contractSize instead. This field always equals contractSize. */
@@ -334,6 +334,8 @@ export interface QSSymbolInfoView {
   sessions?: CanonicalSymbolSessionPair | null;
   /** Live-only, venue-sourced session state (`'open'` when the venue is silent). */
   sessionStatus?: 'open' | 'closed';
+  /** Minimum order notional in quote currency (catalog/venue mechanics). 0 = no minimum. */
+  minNotional?: number;
 }
 
 // ── Trade Result ─────────────────────────────────────────────────────────────────
