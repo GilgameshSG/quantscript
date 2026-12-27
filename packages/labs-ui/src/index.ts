@@ -46,3 +46,19 @@ export { SimBrokerPanel } from './sim-broker-panel';
 export { AccordionSection } from './accordion-section';
 export { ReportPane } from './report-pane';
 export { EXAMPLE_SCRIPT, EXAMPLE_SCRIPT_TITLE } from './example-script';
+
+export { RunHistoryList } from './run-history-list';
+export type {
+  RunRecord,
+  RunManifest,
+  RunSummary,
+  RunArtifacts,
+  DataFingerprint,
+  RunRecordStatus,
+  RunKind,
+} from './run-record';
+export { parseRunRecord, downloadRunManifest, RUN_RECORD_SCHEMA_VERSION } from './run-record';
+export { buildConsoleTail, buildRunArtifacts, mergeArtifacts } from './run-record';
+export type { RunHistoryStore, PutResult, RetentionLimits } from './run-history-store';
+export { createMemoryRunHistoryStore, DEFAULT_RETENTION } from './run-history-store';
+export { createIdbRunHistoryStore } from './run-history-idb';

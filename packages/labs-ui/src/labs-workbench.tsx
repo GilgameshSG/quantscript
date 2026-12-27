@@ -38,6 +38,9 @@ import { SimBrokerPanel } from './sim-broker-panel';
 import { AccordionSection } from './accordion-section';
 import { ReportPane, type ReportRunState } from './report-pane';
 import { RunHistoryList } from './run-history-list';
+import { planRunRestore } from './run-restore';
+import { downloadRunManifest, mergeArtifacts, type RunArtifacts, type RunRecord } from './run-record';
+import { DEFAULT_RETENTION } from './run-history-store';
 import { extractDeclaredCandles } from './declared-candles';
 import {
   createDefaultBrokerForm,
@@ -70,6 +73,8 @@ export interface LabsWorkbenchProps {
   /** Opt-in localStorage persistence of code/title/selection/window/inputs under
    *  `qs-labs-session:<key>`. Hosts pass distinct keys so surfaces never share. */
   persistKey?: string;
+  /** Host-owned script identity captured into run-history manifests (optional). */
+  scriptId?: string;
   /** Controlled editor source (the host owns it, e.g. to load ?scriptId=). */
   code: string;
   onCodeChange: (code: string) => void;
@@ -108,7 +113,7 @@ export interface LabsWorkbenchProps {
  * children); everything else lives here.
  */
 export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>(function LabsWorkbench(
-  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, onScriptLoaded, autoLoadChart = true, autoRunOnRestore = true, defaultCode, defaultTitle, children },
+  { dataSources, symbols, timeframes, defaultSelection, viewBars, persistKey, scriptId, code, onCodeChange, initialTitle, onTitleChange, onSaveToCloud, onLoadExample, exampleHref, onScriptLoaded, autoLoadChart = true, autoRunOnRestore = true, defaultCode, defaultTitle, children },
   ref,
 ) {
   // Memoized so the prime/restore effect's deps stay stable across host
@@ -171,16 +176,60 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     onCodeChange, onTitleChange, defaultCode, defaultTitle,
   };
 
+  // Sim Broker form state lives above the hook call: runMeta captures the
+  // user-owned form into each run manifest. broker() seeds it while pristine;
+  // the first user edit (or a session-restored form) makes it user-owned.
+  const [brokerForm, setBrokerForm] = useState<BrokerConfigFormState>(() => createDefaultBrokerForm());
+  const [brokerDirty, setBrokerDirty] = useState(false);
+
   const {
     chartContainerRef, consoleLinesRef, run1, clearConsole, resetRunState, status, getJournal,
     inputDefinitions, applyInputOverrides, setBrokerConfig, executionEndSignal, backtestSummary, chartSelection, fileSeriesMeta,
     loadFileToChart, reapplyFileWindow, chartLoading, chartBarCount, loadedWindow, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
-    runHistory, locateTradeCandle,
-  } = usePlayground({ dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection, window: windowSel, onWindowReset: handleWindowReset, code });
-  const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
+    runHistory, locateTradeCandle, historyHydrated, historyDegraded, deleteRun, clearRunHistory,
+    loadRunArtifacts, renameRun, setRunNote,
+  } = usePlayground({
+    dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection,
+    window: windowSel, onWindowReset: handleWindowReset, code,
+    persistKey, windowPreset,
+    runMeta: { title: initialTitle, scriptId, brokerForm: brokerDirty ? brokerForm : undefined },
+  });
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const selectedRun = runHistory.find(run => run.id === selectedRunId);
-  const visibleReport = selectedRun?.report ?? backtestSummary;
+  // Lazy-loaded artifacts for the selected historical run (equity curve, trades,
+  // console tail). Keyed by runId so a stale load cannot bleed into a new
+  // selection; the RunRecord summary stays the source of truth for metrics.
+  const [artifactView, setArtifactView] = useState<{ runId: string; artifacts: RunArtifacts | null; loading: boolean } | null>(null);
+  const artifactTokenRef = useRef(0);
+  const selectedHasArtifacts = selectedRun?.hasArtifacts ?? false;
+  useEffect(() => {
+    const token = ++artifactTokenRef.current;
+    if (!selectedRunId || !selectedHasArtifacts) {
+      setArtifactView(null);
+      return;
+    }
+    setArtifactView({ runId: selectedRunId, artifacts: null, loading: true });
+    void loadRunArtifacts(selectedRunId).then(artifacts => {
+      if (artifactTokenRef.current !== token) return;
+      setArtifactView({ runId: selectedRunId, artifacts, loading: false });
+    });
+  }, [selectedRunId, selectedHasArtifacts, loadRunArtifacts]);
+  const artifactsForSelected = selectedRun && artifactView?.runId === selectedRun.id ? artifactView.artifacts : null;
+  const visibleReport = selectedRun ? mergeArtifacts(selectedRun.summary, artifactsForSelected) : backtestSummary;
+  const artifactsState: 'absent' | 'loading' | 'loaded' | undefined = selectedRun
+    ? (!selectedRun.hasArtifacts
+        ? 'absent'
+        : artifactView?.runId === selectedRun.id && !artifactView.loading
+          ? (artifactView.artifacts ? 'loaded' : 'absent')
+          : 'loading')
+    : undefined;
+  const consoleTail = selectedRun && selectedRun.status !== 'ok' && artifactView?.runId === selectedRun.id
+    ? artifactView.artifacts?.consoleTail
+    : undefined;
+  // A selected run that was evicted or deleted must not silently swap the report
+  // for the latest one — the workbench shows an explicit notice instead.
+  const selectedRunMissing = selectedRunId != null && !selectedRun;
 
   const [logLevel, setLogLevel] = useState('debug');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -201,10 +250,6 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
   // independently; content stays mounted so form state and the run list survive.
   const [accordion, setAccordion] = useState({ parameters: true, simBroker: false, runHistory: true });
   const [consoleCounts, setConsoleCounts] = useState({ warn: 0, error: 0 });
-  // Sim Broker form. broker() seeds it while pristine; the first user edit (or
-  // a session-restored form) makes it user-owned and it wins from then on.
-  const [brokerForm, setBrokerForm] = useState<BrokerConfigFormState>(() => createDefaultBrokerForm());
-  const [brokerDirty, setBrokerDirty] = useState(false);
   const [brokerErrors, setBrokerErrors] = useState<Record<string, string>>({});
   const [brokerPending, setBrokerPending] = useState(false);
   const lastSeedSigRef = useRef<string | null>(null);
@@ -674,6 +719,41 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     setAccordion(a => ({ ...a, [key]: !a[key] }));
   }, []);
 
+  // Restore a historical run: re-apply its code/title/inputs/broker form/window
+  // through the same helpers the session restore chain uses, then re-run when the
+  // data source can supply the candles and the broker config validates. The
+  // restored form is user-owned so the code's broker() cannot re-seed over it.
+  const restoreRunTokenRef = useRef(0);
+  const handleRestoreRun = useCallback((record: RunRecord) => {
+    if (running || chartLoading) return;
+    const plan = planRunRestore(record, {
+      dataSources, symbols: chartSymbols, timeframes: chartTimeframes,
+      barsOptions, viewBars, nowSec: Math.floor(Date.now() / 1000),
+    });
+    onCodeChange(plan.code);
+    if (plan.title !== undefined) onTitleChange?.(plan.title);
+    setInputOverrides(plan.inputs);
+    primeInputOverrides(plan.inputs);
+    setBrokerForm(plan.brokerForm);
+    setBrokerDirty(true);
+    setBrokerErrors(plan.brokerErrors);
+    if (Object.keys(plan.brokerErrors).length === 0) setBrokerConfig(formToOverride(plan.brokerForm));
+    restoreWindowSigRef.current = windowSig(plan.window.sel);
+    setWindowSel(plan.window.sel);
+    setWindowPreset(plan.window.preset);
+    for (const note of plan.notes) {
+      consoleLinesRef.current.push({ line: note.line, level: note.level, rank: LEVEL_RANK[note.level] ?? 1 });
+    }
+    setSelectedRunId(null);
+    if (!plan.canRun) return;
+    const token = ++restoreRunTokenRef.current;
+    void (async () => {
+      await reloadChart({ selection: plan.selection, window: plan.window.sel, suppressAutoRun: true });
+      if (token !== restoreRunTokenRef.current) return;
+      await run1(plan.code);
+    })();
+  }, [running, chartLoading, dataSources, chartSymbols, chartTimeframes, barsOptions, viewBars, onCodeChange, onTitleChange, primeInputOverrides, setBrokerConfig, reloadChart, run1]);
+
   const handleConsoleCounts = useCallback((counts: { warn: number; error: number }) => {
     setConsoleCounts(counts);
   }, []);
@@ -855,15 +935,32 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             consoleButtonRef={consoleButtonRef}
             consoleCounts={consoleCounts}
           />
+          {selectedRunMissing && (
+            <div className="qs-run-history-notice" role="status">
+              <span>This run is no longer in history (evicted or deleted).</span>
+              <button type="button" className="qs-accordion-action" onClick={() => setSelectedRunId(null)}>
+                Back to latest result
+              </button>
+            </div>
+          )}
           <ReportPane
-            key={selectedRun?.id ?? (backtestSummary ? runHistory[0]?.id : 'idle')}
+            key={selectedRunId ?? 'latest'}
             summary={visibleReport}
-            onLocateTrade={visibleReport === backtestSummary && !running && !chartLoading ? locateTradeCandle : undefined}
+            onLocateTrade={selectedRun == null && !running && !chartLoading ? locateTradeCandle : undefined}
             onEditCode={() => openEditor(editButtonRef.current)}
             hasCode={code.trim().length > 0}
-            runState={reportRunState}
+            runState={selectedRun ? (selectedRun.status === 'ok' ? 'ok' : 'failed') : reportRunState}
             onLoadExample={onLoadExample}
             exampleHref={exampleHref}
+            manifest={selectedRun?.manifest ?? null}
+            historicalStatus={selectedRun?.status ?? null}
+            failureReason={selectedRun?.failureReason}
+            onRestoreRun={selectedRun ? () => handleRestoreRun(selectedRun) : undefined}
+            restoreDisabled={running || chartLoading}
+            artifactsState={artifactsState}
+            consoleTail={consoleTail}
+            note={selectedRun?.note}
+            onNoteSave={selectedRun ? (note) => setRunNote(selectedRun.id, note) : undefined}
           />
         </div>
 
@@ -933,6 +1030,14 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
                 selectedRunId={selectedRunId}
                 latestReport={backtestSummary}
                 onSelect={setSelectedRunId}
+                onDelete={deleteRun}
+                onRestore={handleRestoreRun}
+                onExport={downloadRunManifest}
+                onRename={renameRun}
+                onClearAll={clearRunHistory}
+                cap={DEFAULT_RETENTION.maxRecords}
+                loading={!historyHydrated}
+                degraded={historyDegraded}
               />
             </AccordionSection>
           </div>

@@ -1,9 +1,11 @@
 "use client";
 
+import { useState } from 'react';
 import type { LabsReportModel } from '@quantscript/sim-broker';
 import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@quantscript/analytics/annualisation';
 import { ReportCharts } from './report-charts';
 import { ClosedTradesTable } from './closed-trades-table';
+import type { RunManifest, RunRecordStatus } from './run-record';
 
 interface ReportPaneProps {
   summary: LabsReportModel | null;
@@ -17,6 +19,19 @@ interface ReportPaneProps {
   onLoadExample?: () => void;
   /** When set, Load Example renders as a normal link to this URL instead. */
   exampleHref?: string;
+  /** Present when a historical run is selected — shows its manifest + restore. */
+  manifest?: RunManifest | null;
+  historicalStatus?: RunRecordStatus | null;
+  failureReason?: string;
+  onRestoreRun?: () => void;
+  restoreDisabled?: boolean;
+  /** Artifact availability for the selected historical run. */
+  artifactsState?: 'absent' | 'loading' | 'loaded';
+  /** Console tail captured for a failed/error historical run. */
+  consoleTail?: { line: string; level: string }[];
+  /** User note attached to the selected historical run. */
+  note?: string;
+  onNoteSave?: (note: string) => void;
 }
 
 /** State of the latest execution, as far as the report pane cares. */
@@ -95,8 +110,66 @@ function swapText(b: NonNullable<LabsReportModel['broker']>): string {
   return `${modelLabel(b.swapMode)} · L ${long} / S ${short}`;
 }
 
-export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref }: ReportPaneProps) {
+function NoteEditor({ note, onNoteSave }: { note?: string; onNoteSave?: (note: string) => void }) {
+  const [draft, setDraft] = useState(note ?? '');
+  if (!onNoteSave) {
+    if (!note) return null;
+    return (
+      <div className="qs-run-note-editor">
+        <p className="qs-run-note-text">{note}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="qs-run-note-editor">
+      <textarea
+        className="qs-run-note-input"
+        aria-label="Run note"
+        placeholder="Add a note for this run…"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        rows={2}
+      />
+      <button type="button" className="qs-accordion-action" onClick={() => onNoteSave(draft)}>
+        Save note
+      </button>
+    </div>
+  );
+}
+
+function ConsoleTail({ tail }: { tail: { line: string; level: string }[] }) {
+  if (tail.length === 0) return null;
+  return (
+    <div className="qs-report-console-tail" aria-label="Console tail">
+      <div className="qs-report-console-tail-title">Console (last {tail.length} lines)</div>
+      {tail.map((entry, i) => (
+        <div key={i} className={`qs-report-console-tail-line qs-report-console-tail-${entry.level}`}>
+          {entry.line}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref, manifest, historicalStatus, failureReason, onRestoreRun, restoreDisabled, artifactsState, consoleTail, note, onNoteSave }: ReportPaneProps) {
   if (!summary) {
+    if (manifest) {
+      return (
+        <div className="qs-report-pane">
+          <div className="qs-report-placeholder">
+            <p>This run failed{failureReason ? `: ${failureReason}` : ' — the Console shows why.'} Restore it to edit the code and run again.</p>
+            {onRestoreRun && (
+              <button className="qs-btn-edit-code qs-btn-edit-code-lg" onClick={onRestoreRun} disabled={restoreDisabled}>
+                Restore this run
+              </button>
+            )}
+            <button className="qs-btn-edit-code" onClick={onEditCode}>Edit Code</button>
+            {consoleTail && <ConsoleTail tail={consoleTail} />}
+            <NoteEditor note={note} onNoteSave={onNoteSave} />
+          </div>
+        </div>
+      );
+    }
     if (!hasCode) {
       return (
         <div className="qs-report-pane">
@@ -170,6 +243,24 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
   return (
     <div className="qs-report-pane">
       <div className="qs-report-scroll">
+        {manifest && (
+          <div className="qs-run-history-banner">
+            <span className="qs-run-history-banner-label">
+              {artifactsState === 'loaded'
+                ? `Historical run${historicalStatus ? ` · ${historicalStatus}` : ''} — trade locate is disabled (the chart shows the live window).`
+                : artifactsState === 'loading'
+                  ? `Historical run${historicalStatus ? ` · ${historicalStatus}` : ''} — loading equity curve and trades…`
+                  : `Historical run${historicalStatus ? ` · ${historicalStatus}` : ''} — trade locate is disabled; equity curve and trade details are not stored for historical runs.`}
+            </span>
+            {onRestoreRun && (
+              <button type="button" className="qs-accordion-action" onClick={onRestoreRun} disabled={restoreDisabled}>
+                Restore this run
+              </button>
+            )}
+          </div>
+        )}
+        {manifest && <NoteEditor key={manifest.codeHash} note={note} onNoteSave={onNoteSave} />}
+        {manifest && consoleTail && <ConsoleTail tail={consoleTail} />}
         <div className="qs-report-meta qs-bs-subtitle">
           {summary.symbol && <span>{summary.symbol}</span>}
           {summary.timeframe && <span> · {summary.timeframe}</span>}
@@ -243,6 +334,25 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
             <dl>{Object.entries(summary.runParameters.simulator).map(([name, value]) => (
               <div key={name}><dt>{name}</dt><dd>{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd></div>
             ))}</dl>
+          </details>
+        )}
+
+        {manifest && (
+          <details className="qs-run-parameters">
+            <summary>Run manifest</summary>
+            <dl>
+              <dt>Code hash</dt><dd>{manifest.codeHash}</dd>
+              <dt>Data source</dt><dd>{manifest.data.datasource || '—'}</dd>
+              <dt>Requested window</dt><dd>{manifest.requestedWindow.preset}</dd>
+              <dt>Actual loaded bars</dt><dd>{manifest.actualRange.barCount}</dd>
+              <dt>Data fingerprint</dt><dd>{manifest.data.symbol} · {manifest.data.timeframe} · {manifest.data.barCount} bars · {manifest.data.checksum}</dd>
+            </dl>
+            <h4>Resolved inputs</h4>
+            {Object.keys(manifest.resolvedInputs).length ? (
+              <dl>{Object.entries(manifest.resolvedInputs).map(([name, value]) => (
+                <div key={name}><dt>{name}</dt><dd>{value == null ? '—' : String(value)}</dd></div>
+              ))}</dl>
+            ) : <p>No strategy inputs.</p>}
           </details>
         )}
 

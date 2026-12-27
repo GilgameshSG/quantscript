@@ -38,7 +38,7 @@ describe('workbench right-pane accordion', () => {
     expect(html).toContain('qs-accordion-run-history-section');
     expect(html).toContain('Run History');
     expect(html).toContain('Latest result');
-    expect(html).toContain('Completed backtests appear here (last 10).');
+    expect(html).toContain('Completed backtests appear here (last 50).');
   });
 
   it('moved the run results selector out of the report pane', () => {

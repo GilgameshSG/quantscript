@@ -4,6 +4,7 @@ import { ReportPane, type ReportRunState } from './report-pane';
 import { EXAMPLE_SCRIPT } from './example-script';
 import { buildReportSeries } from './report-charts';
 import { selectClosedTrades } from './closed-trades-table';
+import { buildRunArtifacts, buildRunRecord, mergeArtifacts, stripArtifacts } from './run-record';
 import type { LabsReportModel } from '@quantscript/sim-broker';
 
 describe('ReportPane empty state', () => {
@@ -209,5 +210,160 @@ describe('report overview and charts', () => {
     expect(html).toContain('No closed trades.');
     expect(html).toContain('Backtest equity and drawdown');
     expect(html).toContain('Annualised ratios need at least one closed trade.');
+  });
+});
+
+function makeManifest() {
+  return buildRunRecord({
+    id: 'r1', scope: 'test', seq: 1, reason: 'run1',
+    startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:00:01.000Z',
+    code: 'mode({ type: "backtest" })',
+    selection: { symbol: 'XAUUSD', timeframe: '15m', datasource: 'feed' },
+    requestedWindow: { preset: 'bars:500', selection: { kind: 'bars', bars: 500 } },
+    inputs: {}, series: null, report: makeSummary(), errorCount: 0, executionTimeMs: 12, status: 'ok',
+  }).manifest;
+}
+
+describe('ReportPane historical run', () => {
+  it('shows the historical banner, restore action and manifest details for a summary run', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="ok"
+        onRestoreRun={() => {}}
+      />,
+    );
+    expect(html).toContain('Historical run · ok');
+    expect(html).toContain('Restore this run');
+    expect(html).toContain('qs-run-history-banner');
+    expect(html).toContain('Run manifest');
+    expect(html).toContain('bars:500');
+    expect(html).toContain('Trade details are unavailable for this report.');
+    // Metrics-only summary: no stored equity curve, so no chart section.
+    expect(html).not.toContain('Backtest equity and drawdown');
+  });
+
+  it('shows a historical failed placeholder with the failure reason and restore', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={null}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="failed"
+        failureReason="parse error"
+        onRestoreRun={() => {}}
+      />,
+    );
+    expect(html).toContain('This run failed: parse error');
+    expect(html).toContain('Restore this run');
+    expect(html).not.toContain('The last run failed');
+  });
+});
+
+describe('ReportPane historical artifacts, tail and notes', () => {
+  it('says artifacts are loading while the lazy load is in flight', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="ok"
+        artifactsState="loading"
+        onRestoreRun={() => {}}
+      />,
+    );
+    expect(html).toContain('loading equity curve and trades');
+    expect(html).not.toContain('not stored');
+  });
+
+  it('drops the not-stored wording once artifacts are loaded', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="ok"
+        artifactsState="loaded"
+        onRestoreRun={() => {}}
+      />,
+    );
+    expect(html).toContain('trade locate is disabled (the chart shows the live window)');
+    expect(html).not.toContain('not stored');
+  });
+
+  it('renders a merged historical report with charts and trades', () => {
+    const report: LabsReportModel = {
+      ...makeSummary(), totalTrades: 0,
+      equityCurve: [{ time: 1700000000, equity: 100000, netProfit: 0 }],
+      closedTrades: [],
+    };
+    const artifacts = buildRunArtifacts('r1', report, [], 'ok')!;
+    const merged = mergeArtifacts(stripArtifacts(report), artifacts)!;
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={merged}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="ok"
+        artifactsState="loaded"
+      />,
+    );
+    expect(html).toContain('Backtest equity and drawdown');
+    expect(html).toContain('No trades closed in this run.');
+  });
+
+  it('renders a console tail for a failed historical run', () => {
+    const html = renderToStaticMarkup(
+      <ReportPane
+        summary={null}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="failed"
+        failureReason="parse error"
+        onRestoreRun={() => {}}
+        consoleTail={[{ line: 'boom', level: 'error' }, { line: 'trace', level: 'info' }]}
+      />,
+    );
+    expect(html).toContain('qs-report-console-tail');
+    expect(html).toContain('Console (last 2 lines)');
+    expect(html).toContain('boom');
+    expect(html).toContain('qs-report-console-tail-error');
+  });
+
+  it('shows an editable notes box and falls back to a read-only note', () => {
+    const editable = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="ok"
+        note="keep an eye on spread"
+        onNoteSave={() => {}}
+      />,
+    );
+    expect(editable).toContain('aria-label="Run note"');
+    expect(editable).toContain('Save note');
+    expect(editable).toContain('keep an eye on spread');
+    const readOnly = renderToStaticMarkup(
+      <ReportPane
+        summary={makeSummary()}
+        onEditCode={() => {}}
+        hasCode
+        manifest={makeManifest()}
+        historicalStatus="ok"
+        note="read me"
+      />,
+    );
+    expect(readOnly).toContain('qs-run-note-text');
+    expect(readOnly).not.toContain('aria-label="Run note"');
   });
 });

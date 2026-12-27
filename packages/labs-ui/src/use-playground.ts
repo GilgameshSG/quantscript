@@ -41,6 +41,9 @@ import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
 import { FrameModelMirror } from './frame-model-mirror';
 import { extractDeclaredCandles } from './declared-candles';
 import type { InputOverrides, LabsWorkerEvent, BrokerAxesPayload } from './execution-protocol';
+import { useRunHistory } from './use-run-history';
+import type { RunArtifacts, RunRecord } from './run-record';
+import type { BrokerConfigFormState } from './broker-config';
 
 // InputOverrides now lives in the wire protocol; re-exported so the public
 // surface (index.ts) and existing consumers keep importing it from here.
@@ -99,6 +102,13 @@ export interface LabsConfig {
   /** Current editor source. Only used to re-run a loaded script after the
    *  candles change, so new data never sits under an idle script. */
   code?: string;
+  /** Opt-in persistence scope for run history (e.g. "platform-labs"). Absent ⇒
+   *  session-only memory history. Mirrors the session persistKey convention. */
+  persistKey?: string;
+  /** Toolbar window preset id, captured into the run manifest's requestedWindow. */
+  windowPreset?: string;
+  /** Host-owned run metadata captured into the manifest at execution-end. */
+  runMeta?: { title?: string; scriptId?: string; brokerForm?: BrokerConfigFormState };
 }
 
 // ── Hook Return Type ──────────────────────────────────────────────────
@@ -131,7 +141,17 @@ export interface UsePlaygroundReturn {
   brokerAxes: BrokerAxesPayload | null;
   /** Backtest report from the latest strategy run, shown in the report pane (null before the first strategy run / for indicator runs). */
   backtestSummary: LabsReportModel | null;
-  runHistory: { id: number; finishedAt: string; report: LabsReportModel }[];
+  runHistory: RunRecord[];
+  /** True once persisted history has loaded (immediate for session-only memory). */
+  historyHydrated: boolean;
+  /** True when storage was unavailable/full and history fell back to session-only. */
+  historyDegraded: boolean;
+  deleteRun: (id: string) => Promise<void>;
+  clearRunHistory: () => Promise<void>;
+  /** Lazily read a historical run's equity curve / trades / console tail. */
+  loadRunArtifacts: (runId: string) => Promise<RunArtifacts | null>;
+  renameRun: (id: string, name?: string) => void;
+  setRunNote: (id: string, note?: string) => void;
   locateTradeCandle: (time: number, label: string, symbol: string) => boolean;
   /** The chart's instrument selection. Also the source of truth for a run's data fetch. */
   chartSelection: ChartSelection;
@@ -189,7 +209,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // Backtest report shown in the persistent report pane; null until a strategy
   // run completes (indicator runs produce no report).
   const [backtestSummary, setBacktestSummary] = useState<LabsReportModel | null>(null);
-  const [runHistory, setRunHistory] = useState<UsePlaygroundReturn['runHistory']>([]);
+  const history = useRunHistory({ persistKey: config.persistKey });
   // Chart instrument selection. The ref is what run1 reads, so a fetch
   // always uses the selection shown in the chart header even if it changed
   // between render and the await inside a run.
@@ -231,6 +251,13 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const overridesRef = useRef<InputOverrides>({});
   // Sim Broker form override; re-seeded into the worker on (re)spawn.
   const brokerConfigRef = useRef<Partial<StrategyConfig> | null>(null);
+  // Code snapshot of the last Run1 — handleWorkerEvent has no code argument, and
+  // a pan re-execution replays this cached AST.
+  const runCodeRef = useRef<string | null>(null);
+  // The run handed to the worker (null for pan re-executions / before any run).
+  // The generation counter lets a late pan completion detect a newer pending run.
+  const pendingRunRef = useRef<{ code: string; startedAt: string; generation: number } | null>(null);
+  const runGenerationRef = useRef(0);
   const hasCachedAstRef = useRef(false);
   const runningRef = useRef(false);
 
@@ -301,14 +328,22 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         // Refresh the report pane on every completed strategy run, including
         // history-page re-executions, so it tracks the loaded window.
         if (ev.report && ev.errorCount === 0) {
-          const report = ev.report;
-          const finishedAt = new Date().toISOString();
-          setBacktestSummary(report);
-          setRunHistory(previous => [
-            { id: (previous[0]?.id ?? 0) + 1, finishedAt, report },
-            ...previous.slice(0, 9),
-          ]);
+          setBacktestSummary(ev.report);
         }
+        history.recordExecution(ev, {
+          posted: pendingRunRef.current,
+          code: runCodeRef.current,
+          selection: chartSelectionRef.current,
+          requestedWindow: {
+            preset: configRef.current.windowPreset ?? 'custom',
+            selection: configRef.current.window ?? { kind: 'bars', bars: configRef.current.viewBars ?? DEFAULT_VIEW_BARS },
+          },
+          inputs: overridesRef.current,
+          series: candlesRef.current,
+          meta: configRef.current.runMeta,
+          consoleLines: consoleLinesRef.current,
+        });
+        pendingRunRef.current = null;
         if (ev.errorCount === 0) {
           const ms = ev.executionTimeMs < 10 ? ev.executionTimeMs.toFixed(1) : Math.round(ev.executionTimeMs);
           setStatus(`Done ${ev.framesExecuted}/${ev.totalFrames} in ${ms}ms`);
@@ -323,12 +358,26 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       case 'run-failed':
         hasCachedAstRef.current = ev.hasCachedAst;
         setStatus(ev.status);
+        history.recordFailure(ev, {
+          posted: pendingRunRef.current,
+          code: runCodeRef.current,
+          selection: chartSelectionRef.current,
+          requestedWindow: {
+            preset: configRef.current.windowPreset ?? 'custom',
+            selection: configRef.current.window ?? { kind: 'bars', bars: configRef.current.viewBars ?? DEFAULT_VIEW_BARS },
+          },
+          inputs: overridesRef.current,
+          series: candlesRef.current,
+          meta: configRef.current.runMeta,
+          consoleLines: consoleLinesRef.current,
+        });
+        pendingRunRef.current = null;
         runningRef.current = false;
         setRunning(false);
         flushPendingAutoRun();
         break;
     }
-  }, [appendLog, flushPendingAutoRun]);
+  }, [appendLog, flushPendingAutoRun, history.recordExecution, history.recordFailure]);
 
   // Reuse the live client or create one and re-seed it from the authoritative
   // refs (covers first mount, post-cancel respawn, and session priming).
@@ -711,6 +760,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const run1 = useCallback(async (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number; window?: WindowSelection }) => {
     if (runningRef.current) return;
     runningRef.current = true;
+    runCodeRef.current = code;
     runPostedRef.current = false;
     setRunning(true);
     setStatus('running...');
@@ -798,6 +848,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     if (pending) await pending;
 
     runPostedRef.current = true;
+    pendingRunRef.current = { code, startedAt: new Date().toISOString(), generation: ++runGenerationRef.current };
     ensureWorker().post({ type: 'run', code });
   }, [appendLog, reloadChart, ensureWorker]);
 
@@ -838,6 +889,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     setJournalReady(false);
 
     overridesRef.current = { ...overridesRef.current, ...overrides };
+    pendingRunRef.current = { code: runCodeRef.current ?? '', startedAt: new Date().toISOString(), generation: ++runGenerationRef.current };
     ensureWorker().post({ type: 'applyOverrides', overrides });
   }, [ensureWorker]);
 
@@ -947,6 +999,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     }
     runningRef.current = false;
     runPostedRef.current = false;
+    pendingRunRef.current = null;
     autoRunPendingRef.current = false;
     // The cached AST died with the terminated worker: a respawn has none, so a
     // history page must not wait for a re-execution that never comes (#145).
@@ -979,6 +1032,8 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     hasCachedAstRef.current = false;
     runningRef.current = false;
     runPostedRef.current = false;
+    runCodeRef.current = null;
+    pendingRunRef.current = null;
     autoRunPendingRef.current = false;
     setRunning(false);
     setBacktestSummary(null);
@@ -1014,7 +1069,14 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     executionEndSignal,
     brokerAxes,
     backtestSummary,
-    runHistory,
+    runHistory: history.runs,
+    historyHydrated: history.hydrated,
+    historyDegraded: history.degraded,
+    deleteRun: history.deleteRun,
+    clearRunHistory: history.clearAll,
+    loadRunArtifacts: history.loadArtifacts,
+    renameRun: history.renameRun,
+    setRunNote: history.setRunNote,
     locateTradeCandle,
     chartSelection,
     fileSeriesMeta,
