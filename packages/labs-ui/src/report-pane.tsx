@@ -455,7 +455,7 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
               {summary.broker && (
                 <>
                   <span className="qs-bs-label">Spread</span>
-                  <span className="qs-bs-value">{fmt(summary.broker.spread)}</span>
+                  <span className="qs-bs-value">{Number.isFinite(summary.broker.spread) ? String(summary.broker.spread) : fmt(summary.broker.spread)}</span>
 
                   <span className="qs-bs-label">Slippage</span>
                   <span className="qs-bs-value">{fmt(summary.broker.slippage)}</span>

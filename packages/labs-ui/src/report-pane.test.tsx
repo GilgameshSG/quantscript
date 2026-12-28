@@ -74,6 +74,13 @@ function renderSummary(s: LabsReportModel): string {
 }
 
 describe('ReportPane broker settings block', () => {
+  it.each([0.00005, 0.0001, 0])('shows the full spread value %s', (spread) => {
+    const html = renderSummary(makeSummary({
+      spread, slippage: 0, candlePrice: 'mid', leverage: 100,
+      currency: 'USD', feeModel: 'default', feeRate: null, fillTimeframe: null,
+    }));
+    expect(html).toMatch(new RegExp(`Spread</span><span class="qs-bs-value">${String(spread).replace('.', '\\.')}</span>`));
+  });
   it('surfaces spread, slippage, candle price, leverage and fees in Risk & Capital', () => {
     const html = renderSummary(makeSummary({
       spread: 0.35, slippage: 0.02, candlePrice: 'bid', leverage: 50,

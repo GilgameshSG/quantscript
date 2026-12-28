@@ -424,6 +424,7 @@ export function parseCsvText(
 
   // 5. Parse data rows
   const candles: Candle[] = [];
+  const seenTimes = new Set<number>();
   let totalAttempted = 0;
   let skippedCount = 0;
 
@@ -437,6 +438,11 @@ export function parseCsvText(
       skippedCount++;
       continue;
     }
+    if (seenTimes.has(candle.time)) {
+      options.log?.(`Duplicate CSV timestamp ${candle.time}; keeping first row`, LogLevel.WARN);
+      continue;
+    }
+    seenTimes.add(candle.time);
     candles.push(candle);
   }
 
@@ -849,6 +855,8 @@ function* streamCsvText(
   // 4. Parse data rows, yielding each valid candle
   let totalAttempted = 0;
   let yieldedCount = 0;
+  let skippedCount = 0;
+  const seenTimes = new Set<number>();
 
   for (let i = headerIdx + 1; i < lines.length; i++) {
     const line = lines[i].trim();
@@ -856,7 +864,15 @@ function* streamCsvText(
 
     totalAttempted++;
     const candle = parseCandleRow(splitCsvRow(line), cols, i, options.log);
-    if (candle === null) continue;
+    if (candle === null) {
+      skippedCount++;
+      continue;
+    }
+    if (seenTimes.has(candle.time)) {
+      options.log?.(`Duplicate CSV timestamp ${candle.time}; keeping first row`, LogLevel.WARN);
+      continue;
+    }
+    seenTimes.add(candle.time);
     yieldedCount++;
     yield candle;
   }
@@ -869,7 +885,7 @@ function* streamCsvText(
 
   options.log?.(
     `Parsed ${yieldedCount} candles from CSV${options.filePath ? ` (${options.filePath})` : ''}` +
-    (totalAttempted > yieldedCount ? `, skipped ${totalAttempted - yieldedCount} invalid rows` : ''),
+    (skippedCount > 0 ? `, skipped ${skippedCount} invalid rows` : ''),
     LogLevel.INFO,
   );
 }
