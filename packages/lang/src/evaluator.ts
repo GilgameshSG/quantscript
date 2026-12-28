@@ -17,7 +17,7 @@ import {
   qsNumber, qsBool, qsString, qsNull,
   toNumber, toBool, toString as qsToString, isNull, resolveValue,
 } from './environment.ts';
-import { QuantScriptAbortError, QuantScriptFailClosedError, QuantScriptUnknownFunctionError, QuantScriptTransientError, BreakSignal, ContinueSignal, ReturnSignal, ExitSignal } from './errors.ts';
+import { QuantScriptAbortError, QuantScriptFailClosedError, QuantScriptUnknownFunctionError, QuantScriptUnknownVariableError, QuantScriptTransientError, BreakSignal, ContinueSignal, ReturnSignal, ExitSignal } from './errors.ts';
 import { LogLevel, type LogTag } from './logger.ts';
 import { resolveArrayMemberAccess, resolveStringMemberAccess } from './builtins/index.ts';
 import { RuntimeContext } from './runtime-context.ts';
@@ -210,7 +210,9 @@ export class StatementExprEvaluator {
 
   private async resolveTarget(target: AST.Expr, env: Environment): Promise<QSValue> {
     if (target.type === 'Identifier') {
-      return env.get(target.name) ?? qsNull();
+      const val = env.get(target.name);
+      if (val !== undefined) return val;
+      this.raiseUnknownVariable(target.name);
     }
     if (target.type === 'MemberAccess') {
       const obj = await this.evalExpr(target.object, env);
@@ -628,8 +630,31 @@ export class StatementExprEvaluator {
 
   private resolveIdentifier(name: string, env: Environment): QSValue {
     const val = env.get(name);
-    if (val) return val;
-    return qsNull();
+    if (val !== undefined) return val;
+    this.raiseUnknownVariable(name);
+  }
+
+  /** Mirror JavaScript's ReferenceError: an undeclared name is an error, not null. */
+  private raiseUnknownVariable(name: string): never {
+    const message = `ReferenceError: ${name} is not defined`;
+    this.deps.logFn(message, LogLevel.ERROR);
+    if (FAIL_CLOSED_MODES.has(this.deps.getMode())) {
+      throw new QuantScriptFailClosedError(message, this.deps.runtimeCtx.currentFrameIndex);
+    }
+    this.deps.runtimeCtx.errorCount++;
+    throw new QuantScriptUnknownVariableError(message, this.deps.runtimeCtx.currentFrameIndex);
+  }
+
+  /** Log at the origin and throw the halt error for a non-callable target. */
+  private raiseNotAFunction(message: string): never {
+    // Logged here so the diagnostic is reported exactly once, at its origin;
+    // the catch sites that re-throw it deliberately stay quiet.
+    this.deps.logFn(message, LogLevel.ERROR);
+    if (FAIL_CLOSED_MODES.has(this.deps.getMode())) {
+      throw new QuantScriptFailClosedError(message, this.deps.runtimeCtx.currentFrameIndex);
+    }
+    this.deps.runtimeCtx.errorCount++;
+    throw new QuantScriptUnknownFunctionError(message, this.deps.runtimeCtx.currentFrameIndex);
   }
 
   // ── Strict Boolean ────────────────────────────────────────────────────────
@@ -968,6 +993,14 @@ export class StatementExprEvaluator {
   // ── Function Call ─────────────────────────────────────────────────────────
 
   private async evalFunctionCall(expr: AST.FunctionCallExpr, env: Environment): Promise<QSValue> {
+    if (expr.callee.type === 'MemberAccess') {
+      const dotted = this.exprToDottedName(expr.callee);
+      if (dotted && env.get(dotted) === undefined && !env.has(dotted.split('.')[0])) {
+        // Dotted builtins register under their full name (ta.sma), so an unknown
+        // member keeps the namespace diagnostic instead of blaming its root.
+        this.raiseNotAFunction(`Unknown function: ${dotted}()`);
+      }
+    }
     const callee = await this.resolveCallTarget(expr.callee, env);
 
     // Special: null as predicate — null(x) → isNull(x)
@@ -992,17 +1025,8 @@ export class StatementExprEvaluator {
       if (expr.callee.type === 'OptionalChain') return qsNull();
 
       const message = await this.describeNotAFunction(expr, callee, env);
-      if (FAIL_CLOSED_MODES.has(this.deps.getMode())) {
-        // Logged here so the diagnostic is reported exactly once, at its origin;
-        // the catch sites that re-throw it deliberately stay quiet.
-        this.deps.logFn(message, LogLevel.ERROR);
-        throw new QuantScriptFailClosedError(message, this.deps.runtimeCtx.currentFrameIndex);
-      }
-      if (message.startsWith('Unknown function:')) {
-        // Logged and counted at the origin; execute() stops without re-logging.
-        this.deps.logFn(message, LogLevel.ERROR);
-        this.deps.runtimeCtx.errorCount++;
-        throw new QuantScriptUnknownFunctionError(message, this.deps.runtimeCtx.currentFrameIndex);
+      if (FAIL_CLOSED_MODES.has(this.deps.getMode()) || message.startsWith('Unknown function:')) {
+        this.raiseNotAFunction(message);
       }
       this.deps.logFn(message, LogLevel.WARN);
       return qsNull();
@@ -1018,6 +1042,7 @@ export class StatementExprEvaluator {
       if (e instanceof QuantScriptAbortError) throw e;
       if (e instanceof QuantScriptFailClosedError) throw e;
       if (e instanceof QuantScriptUnknownFunctionError) throw e;
+      if (e instanceof QuantScriptUnknownVariableError) throw e;
       // A transient broker/data failure must NOT be laundered into `null` —
       // doing so turns a recoverable outage into a misleading "method on null"
       // fail-closed halt at the next use. Propagate it to the host instead.
@@ -1106,6 +1131,7 @@ export class StatementExprEvaluator {
             if (e instanceof QuantScriptAbortError) throw e;
             if (e instanceof QuantScriptFailClosedError) throw e;
             if (e instanceof QuantScriptUnknownFunctionError) throw e;
+            if (e instanceof QuantScriptUnknownVariableError) throw e;
             if (e instanceof ReturnSignal) throw e;
             if (e instanceof ExitSignal) throw e;
             if (e instanceof BreakSignal) throw e;

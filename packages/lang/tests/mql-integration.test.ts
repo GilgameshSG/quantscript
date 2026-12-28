@@ -70,7 +70,7 @@ describe('MQL Integration', async () => {
       mode({ type: "backtest", script_name: "Test Strategy" });
       candles({ symbol: "TEST", resolution: "1h", bars: 20 });
       
-      const sma = ta.sma(close, 20);
+      const sma = ta.sma(100, 20);
       plot(sma, "SMA");
     `;
 

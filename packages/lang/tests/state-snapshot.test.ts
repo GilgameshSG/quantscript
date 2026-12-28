@@ -439,7 +439,7 @@ describe('globals — top-level let persistence', () => {
     // Integration: plain scalar lets are captured alongside a top-level ta.* let
     const source = `
       mode({ mode_type: "indicator", script_name: "LetSeries" });
-      let s = ta.sma(close, 3);
+      let s = ta.sma(100, 3);
       let n = 7;
       event.onCandle((frame) => {});
     `;

@@ -96,11 +96,15 @@ time,open,high,low,close,volume
 // Windowed script: from/to keeps the last 5 bars, bars: 3 trims to the last 3
 const WINDOWED_SCRIPT = `candles({ adapter: "csv", file: "./BTCUSD_1h.csv", from_timestamp: 1700003600, to_timestamp: 1700018000, bars: 3 });
 let btc = data.loadCandles({ adapter: "csv", file: "./BTCUSD_1h.csv" });
-chart.plot(close);
+event.onCandle((candle) => {
+  chart.plot(candle.close);
+});
 `;
 
 const MISSING_FILE_SCRIPT = `candles({ adapter: "csv", file: "./does-not-exist.csv" });
-chart.plot(close);
+event.onCandle((candle) => {
+  chart.plot(candle.close);
+});
 `;
 
 // The core CLI registers only csv/parquet — an online provider must fail fast
@@ -128,7 +132,9 @@ let h1 = data.loadCandles({
   resolution_type: "1h",
   callback: (c) => ({ e: ta.ema(c.close, 2) }),
 });
-chart.plot(close);
+event.onCandle((candle) => {
+  chart.plot(candle.close);
+});
 `;
 
 async function runCli(scriptPath: string): Promise<{ code: number; output: string }> {

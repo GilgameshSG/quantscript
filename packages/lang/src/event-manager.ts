@@ -25,7 +25,7 @@ import type { FrameModel } from './frame-model.ts';
 import type { EventDispatcher } from './trading/event-dispatcher.ts';
 import type { SelectionState, ChartData } from './builtins/index.ts';
 import { EventDispatcher as EventDispatcherClass } from './trading/event-dispatcher.ts';
-import { ExitSignal, QuantScriptUnknownFunctionError } from './errors.ts';
+import { ExitSignal, QuantScriptUnknownFunctionError, QuantScriptUnknownVariableError } from './errors.ts';
 import { LogLevel, type LogTag } from './logger.ts';
 import { EVENT_NAMES } from './builtins/index.ts';
 
@@ -178,7 +178,7 @@ export class EventManager {
           deps.logFn(`[EXIT] Script requested exit${e.reason ? `: ${e.reason}` : ''}`, LogLevel.INFO, 'status');
           return { exitRequested: true, exitReason: e.reason };
         }
-        if (e instanceof QuantScriptUnknownFunctionError) {
+        if (e instanceof QuantScriptUnknownFunctionError || e instanceof QuantScriptUnknownVariableError) {
           // Logged and counted at its origin; stop replaying bars.
           return { exitRequested: false };
         }

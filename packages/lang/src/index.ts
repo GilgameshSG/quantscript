@@ -98,6 +98,7 @@ export {
   QuantScriptRuntimeError,
   QuantScriptFailClosedError,
   QuantScriptUnknownFunctionError,
+  QuantScriptUnknownVariableError,
   QuantScriptUnknownSymbolError,
   QuantScriptTransientError,
   QuantScriptAbortError,

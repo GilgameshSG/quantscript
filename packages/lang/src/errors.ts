@@ -66,6 +66,18 @@ export class QuantScriptUnknownFunctionError extends QuantScriptRuntimeError {
 }
 
 /**
+ * Reading a name that was never declared, mirroring JavaScript's ReferenceError.
+ * A declared variable may hold null — that is a value, not a missing name — so
+ * this only fires when the identifier is absent from every enclosing scope.
+ */
+export class QuantScriptUnknownVariableError extends QuantScriptRuntimeError {
+  constructor(message: string, frameIndex?: number) {
+    super(message, frameIndex);
+    this.name = 'QuantScriptUnknownVariableError';
+  }
+}
+
+/**
  * A tradable symbol that is neither in the canonical symbol catalog nor declared
  * by the script (candles({ instruments: ... })). Fail-closed: the run stops
  * rather than trade generic contract mechanics for an instrument nobody
