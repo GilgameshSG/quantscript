@@ -90,6 +90,8 @@ describe('RunHistoryList', () => {
     expect(html).toContain('aria-label="Restore run 1"');
     expect(html).toContain('aria-label="Export run 1"');
     expect(html).toContain('aria-label="Delete run 1"');
+    expect(html).toContain('qs-run-history-action-danger');
+    expect(html).toContain('<svg');
     expect(html).toContain('Clear all');
   });
 

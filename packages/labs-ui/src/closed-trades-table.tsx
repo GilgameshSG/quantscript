@@ -35,23 +35,60 @@ export function ClosedTradesTable({ trades, symbol, currency, onLocate }: {
   trades: LabsReportModel['closedTrades'];
   symbol: string;
   currency: string;
-  onLocate?: (time: number, label: string, symbol: string) => boolean;
+  onLocate?: (targets: { time: number; label: string }[], symbol: string) => boolean;
 }) {
   const titleId = useId();
   const [direction, setDirection] = useState<DirectionFilter>('all');
   const [sort, setSort] = useState<TradeSort>('latest');
   const [locationStatus, setLocationStatus] = useState('');
+  const [locatedSeqId, setLocatedSeqId] = useState<number | null>(null);
   const all = trades?.filter(trade => trade.status === 'closed') ?? [];
   const rows = selectClosedTrades(all, direction, sort);
 
-  const locateCell = (time: number | undefined, bar: number | undefined, label: string, instrument: string) => {
+  const locateCell = (
+    time: number | undefined,
+    bar: number | undefined,
+    label: string,
+    instrument: string,
+    seqId: number,
+  ) => {
     const display = tradeTime(time, bar);
     return time !== undefined && onLocate ? (
       <button type="button" className="qs-trade-locate" aria-label={`Locate ${label.toLowerCase()} candle: ${display} UTC`}
-        onClick={() => setLocationStatus(onLocate(time, label, instrument)
-          ? `${label} candle highlighted on the chart: ${display} UTC.`
-          : `${label} candle is outside the loaded chart.`)}>{display}</button>
+        onClick={event => {
+          event.stopPropagation();
+          const found = onLocate([{ time, label }], instrument);
+          setLocatedSeqId(found ? seqId : null);
+          setLocationStatus(found
+            ? `${label} candle highlighted on the chart: ${display} UTC.`
+            : `${label} candle is outside the loaded chart.`);
+        }}>{display}</button>
     ) : display;
+  };
+
+  const locateTrade = (trade: Trade) => {
+    if (!onLocate) return;
+    const instrument = trade.symbol ?? symbol;
+    const targets: { time: number; label: string }[] = [];
+    if (trade.entryTime !== undefined) targets.push({ time: trade.entryTime, label: 'Entry' });
+    if (trade.exitTime !== undefined && trade.exitTime !== trade.entryTime) {
+      targets.push({ time: trade.exitTime, label: 'Exit' });
+    }
+    const displays = targets.map(target => {
+      const bar = target.label === 'Entry' ? trade.entryBar : trade.exitBar;
+      return `${target.label.toLowerCase()} ${tradeTime(target.time, bar)} UTC`;
+    });
+    const detail = displays.join(' → ');
+    if (targets.length === 0) {
+      setLocatedSeqId(null);
+      setLocationStatus('Trade is outside the loaded chart: no entry or exit timestamp.');
+      return;
+    }
+    const found = onLocate(targets, instrument);
+    setLocatedSeqId(found ? trade.seqId : null);
+    setLocationStatus(found
+      ? `Trade located on the chart: ${detail}.`
+      : `Trade is outside the loaded chart: ${detail}.`);
   };
 
   return (
@@ -94,20 +131,37 @@ export function ClosedTradesTable({ trades, symbol, currency, onLocate }: {
                       Net P&amp;L{currency && ` (${currency})`}
                     </th>
                   </tr></thead>
-                  <tbody>{rows.map(trade => (
-                    <tr key={trade.seqId}>
-                      <td>{(trade.symbol ?? symbol) || '—'}</td>
-                      <td>{trade.direction === 'buy' ? 'Long' : 'Short'}</td>
-                      <td>{locateCell(trade.entryTime, trade.entryBar, 'Entry', trade.symbol ?? symbol)}</td>
-                      <td>{locateCell(trade.exitTime, trade.exitBar, 'Exit', trade.symbol ?? symbol)}</td>
-                      <td>{precise.format(trade.entryPrice)}</td>
-                      <td>{trade.exitPrice === undefined ? '—' : precise.format(trade.exitPrice)}</td>
-                      <td>{precise.format(trade.closeQty ?? trade.qty)}</td>
-                      <td className={trade.pnl > 0 ? 'qs-bs-positive' : trade.pnl < 0 ? 'qs-bs-negative' : undefined}>
-                        {money.format(trade.pnl)}
-                      </td>
-                    </tr>
-                  ))}</tbody>
+                  <tbody>{rows.map(trade => {
+                    const instrument = trade.symbol ?? symbol;
+                    const rowClass = [
+                      onLocate ? 'qs-trade-row-locatable' : '',
+                      locatedSeqId === trade.seqId ? 'qs-trade-row-located' : '',
+                    ].filter(Boolean).join(' ');
+                    return (
+                      <tr key={trade.seqId} className={rowClass || undefined}
+                        tabIndex={onLocate ? 0 : undefined}
+                        title={onLocate ? 'Show this trade on the chart' : undefined}
+                        onClick={onLocate ? () => locateTrade(trade) : undefined}
+                        onKeyDown={onLocate ? event => {
+                          if (event.target !== event.currentTarget) return;
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            locateTrade(trade);
+                          }
+                        } : undefined}>
+                        <td>{(trade.symbol ?? symbol) || '—'}</td>
+                        <td>{trade.direction === 'buy' ? 'Long' : 'Short'}</td>
+                        <td>{locateCell(trade.entryTime, trade.entryBar, 'Entry', instrument, trade.seqId)}</td>
+                        <td>{locateCell(trade.exitTime, trade.exitBar, 'Exit', instrument, trade.seqId)}</td>
+                        <td>{precise.format(trade.entryPrice)}</td>
+                        <td>{trade.exitPrice === undefined ? '—' : precise.format(trade.exitPrice)}</td>
+                        <td>{precise.format(trade.closeQty ?? trade.qty)}</td>
+                        <td className={trade.pnl > 0 ? 'qs-bs-positive' : trade.pnl < 0 ? 'qs-bs-negative' : undefined}>
+                          {money.format(trade.pnl)}
+                        </td>
+                      </tr>
+                    );
+                  })}</tbody>
                 </table>
               </div>
             )}

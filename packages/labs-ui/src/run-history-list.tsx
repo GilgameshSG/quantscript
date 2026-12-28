@@ -28,6 +28,19 @@ function pnlClass(netProfit: number): string {
   return netProfit < 0 ? 'qs-run-history-pnl qs-run-history-loss' : 'qs-run-history-pnl qs-run-history-gain';
 }
 
+function TrashIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M3 6h18" />
+      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+    </svg>
+  );
+}
+
 function RunStats({ run }: { run: RunRecord }) {
   if (!run.summary) {
     return <span className="qs-run-history-stats qs-run-history-failed">failed{run.failureReason ? ` — ${run.failureReason}` : ''}</span>;
@@ -178,7 +191,7 @@ export function RunHistoryList({
                 <button type="button" className="qs-run-history-action" title="Rename this run" aria-label={`Rename run ${run.seq}`} onClick={() => startRename(run)}>✎</button>
                 <button type="button" className="qs-run-history-action" title="Restore this run into the editor and re-run" aria-label={`Restore run ${run.seq}`} onClick={() => onRestore(run)}>↺</button>
                 <button type="button" className="qs-run-history-action" title="Export run manifest (JSON)" aria-label={`Export run ${run.seq}`} onClick={() => onExport(run)}>⭳</button>
-                <button type="button" className="qs-run-history-action" title="Delete this run" aria-label={`Delete run ${run.seq}`} onClick={() => onDelete(run.id)}>✕</button>
+                <button type="button" className="qs-run-history-action qs-run-history-action-danger" title="Delete this run" aria-label={`Delete run ${run.seq}`} onClick={() => onDelete(run.id)}><TrashIcon /></button>
               </span>
             </li>
           );

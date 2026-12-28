@@ -9,7 +9,7 @@ import type { RunManifest, RunRecordStatus } from './run-record';
 
 interface ReportPaneProps {
   summary: LabsReportModel | null;
-  onLocateTrade?: (time: number, label: string, symbol: string) => boolean;
+  onLocateTrade?: (targets: { time: number; label: string }[], symbol: string) => boolean;
   onEditCode: () => void;
   /** True when the editor has source; false/omitted shows the load prompt. */
   hasCode?: boolean;

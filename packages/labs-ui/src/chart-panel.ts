@@ -26,6 +26,27 @@ const COLORS = {
 
 const PLOT_COLORS = ['#2962ff', '#ff6d00', '#e040fb', '#00bcd4', '#ff1744'];
 
+const TV_MARKER_COLORS = { buy: '#2962ff', sell: '#f23645', exit: '#c06bff' };
+const MARKER_ARROW = { width: 10, height: 12 };
+const utcDateTime = new Intl.DateTimeFormat('en-GB', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC',
+});
+const signedNumber = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
+});
+const signedPercent = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero',
+});
+const plainNumber = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+
+function fmtQty(v: number): string {
+  if (!isFinite(v)) return String(v);
+  const s = v.toFixed(8).replace(/\.?0+$/, '');
+  return s === '' || s === '-0' ? '0' : s;
+}
+
 // ── Layout Constants ────────────────────────────────────────────────────
 
 const MARGIN = { left: 60, right: 20, top: 20, bottom: 30 };
@@ -53,6 +74,18 @@ interface PaneRect {
   bottom: number;
   width: number;
   height: number;
+}
+
+interface TradeMarkerRender {
+  eventIndex: number;
+  event: TradeEvent;
+  long: boolean;
+  role: 'entry' | 'exit';
+  orderSide: 'buy' | 'sell';
+  color: string;
+  key: string;
+  anchorX: number;
+  anchorY: number;
 }
 
 // ── Viewport Scroll-End Event ─────────────────────────────────────────────
@@ -122,7 +155,10 @@ export class ChartPanel {
   private viewportOffset: number = 0;       // bars scrolled back from right edge (0 = live)
   private visibleBarCount: number = 0;      // 0 = use default (DEFAULT_VISIBLE_BARS); set by mouse wheel
   private prevCandleCount: number = 0;      // track candle count to detect appends
-  private tradeFocus: { time: number; label: string } | null = null;
+  private tradeFocus: { time: number; label: string }[] | null = null;
+  private tradeMarkers: TradeMarkerRender[] = [];
+  private hoveredTradeKey: string | null = null;
+  private tradeTooltipLayer: HTMLDivElement | null = null;
   private isPanning: boolean = false;
   private panStartX: number = 0;
   private panStartOffset: number = 0;
@@ -197,6 +233,8 @@ export class ChartPanel {
   resetOverlayState(): void {
     this.plotSeries = new Map();
     this.trades = [];
+    this.tradeMarkers = [];
+    this.clearTradeMarkerHover();
     this.overlayPlots = new Map();
     this.overlayPlotColors = new Map();
     this.overlayPlotPerBarColors = new Map();
@@ -408,6 +446,8 @@ export class ChartPanel {
   /** Clear all chart data and show empty state. */
   clear(): void {
     this.tradeFocus = null;
+    this.tradeMarkers = [];
+    this.clearTradeMarkerHover();
     this.metadata = null;
     this.candles = [];
     this.plotSeries.clear();
@@ -439,6 +479,7 @@ export class ChartPanel {
   /** Snap viewport back to the live (right) edge. */
   resetViewport(): void {
     this.tradeFocus = null;
+    this.clearTradeMarkerHover();
     this.viewportOffset = 0;
     this.visibleBarCount = DEFAULT_VISIBLE_BARS; // fixed default zoom level — only mouse wheel changes this
     this.prevCandleCount = 0; // reset candle count tracker
@@ -447,11 +488,24 @@ export class ChartPanel {
   }
 
   focusTradeCandle(time: number, label: string): boolean {
-    const index = this.candles.findIndex(candle => candle.time === time);
-    if (index < 0) return false;
+    return this.focusTradeCandles([{ time, label }]);
+  }
+
+  /** Centre the viewport on one or more candles and highlight each with a
+   *  labelled vertical line (a closed trade locates its entry and exit). */
+  focusTradeCandles(targets: { time: number; label: string }[]): boolean {
+    const located = targets
+      .map(target => ({ target, index: this.candles.findIndex(candle => candle.time === target.time) }))
+      .filter(entry => entry.index >= 0);
+    if (located.length === 0) return false;
     const size = Math.min(this.candles.length, this.visibleBarCount || DEFAULT_VISIBLE_BARS);
-    const edge = Math.min(this.candles.length, Math.max(size, index + Math.ceil(size / 2)));
-    this.tradeFocus = { time, label };
+    const first = Math.min(...located.map(entry => entry.index));
+    const last = Math.max(...located.map(entry => entry.index));
+    const span = last - first + 1;
+    // Keep both ends on screen when the trade fits; otherwise anchor on the entry.
+    const focusIndex = span <= size ? Math.floor((first + last) / 2) : first;
+    const edge = Math.min(this.candles.length, Math.max(size, focusIndex + Math.ceil(size / 2)));
+    this.tradeFocus = located.map(({ target }) => ({ time: target.time, label: target.label }));
     this.setViewportState(this.candles.length - edge, size);
     return true;
   }
@@ -475,6 +529,7 @@ export class ChartPanel {
 
   /** Restore viewport state (e.g. after script re-execution preserves scroll position). */
   setViewportState(offset: number, visibleBars: number): void {
+    this.clearTradeMarkerHover();
     this.viewportOffset = offset;
     this.visibleBarCount = visibleBars;
     this.scheduleRedraw();
@@ -523,6 +578,7 @@ export class ChartPanel {
 
     // Keep same physical bars in view
     this.viewportOffset += count;
+    this.clearTradeMarkerHover();
 
     this.scheduleRedraw();
   }
@@ -618,6 +674,14 @@ export class ChartPanel {
     const mainRange = this.computeVisibleRange(
       dataStart, dataEnd, this.overlayPlots, this.overlayHlines, true, overlayNeedsZero, mainLabels,
     );
+    if (this.trades.some(t => t.kind === 'entry_filled' || t.kind === 'exit_filled')) {
+      // Reserve bottom space for two stacked trade markers so the lowest
+      // candles never reach the marker strip.
+      const reservedPx = MARKER_ARROW.height * 2 + 3 + 8 + 4;
+      const span = mainRange.max - mainRange.min;
+      const delta = (reservedPx * span) / Math.max(1, layout.main.height - reservedPx);
+      mainRange.min -= delta;
+    }
     // Check if any oscillator plot uses histogram, area, or areabr style (needs zero-line visible)
     const oscNeedsZero = [...this.oscillatorPlotStyles.values()].some(s => s === 'histogram' || s === 'area' || s === 'areabr');
     const oscLabels = this.labels.filter(l => l.pane === 'oscillator');
@@ -629,8 +693,9 @@ export class ChartPanel {
     // 3. Draw main pane
     this.drawMainPane(ctx, layout.main, mainRange, dataStart, dataEnd, indexToX, candleWidth, candleStep);
     if (this.tradeFocus) {
-      const index = bars.findIndex(candle => candle.time === this.tradeFocus?.time);
-      if (index >= dataStart && index < dataEnd) {
+      this.tradeFocus.forEach((focus, focusIndex) => {
+        const index = bars.findIndex(candle => candle.time === focus.time);
+        if (index < dataStart || index >= dataEnd) return;
         const x = indexToX(index);
         ctx.save();
         ctx.strokeStyle = '#e9bc68';
@@ -642,9 +707,9 @@ export class ChartPanel {
         ctx.fillStyle = '#e9bc68';
         ctx.font = '12px sans-serif';
         ctx.textAlign = x > layout.main.right - 64 ? 'right' : 'left';
-        ctx.fillText(this.tradeFocus.label, x + (ctx.textAlign === 'right' ? -4 : 4), layout.main.top + 30);
+        ctx.fillText(focus.label, x + (ctx.textAlign === 'right' ? -4 : 4), layout.main.top + 30 + focusIndex * 14);
         ctx.restore();
-      }
+      });
     }
 
     // 4. Draw oscillator pane if present
@@ -869,7 +934,7 @@ export class ChartPanel {
     this.drawHlines(ctx, rect, this.overlayHlines, priceToY);
 
     // Trade markers (only visible ones)
-    this.drawTradeMarkers(ctx, indexToX, priceToY, rect, displayStart, displayEnd);
+    this.drawTradeMarkers(ctx, indexToX, rect, displayStart, displayEnd);
 
     // Legend — show value at hovered bar if available, otherwise last bar
     this.drawLegend(ctx, this.overlayPlots, this.overlayPlotColors, this.overlayPlotStyles, rect.left + 8, rect.top + 8, this.hoveredCandleIndex >= 0 ? this.hoveredCandleIndex : -1);
@@ -1999,58 +2064,219 @@ export class ChartPanel {
     }
   }
 
+  private clearTradeMarkerHover(): void {
+    this.hoveredTradeKey = null;
+    if (this.tradeTooltipLayer) this.tradeTooltipLayer.style.display = 'none';
+  }
+
+  private ensureTradeTooltipLayer(): HTMLDivElement {
+    if (!this.tradeTooltipLayer) {
+      const layer = document.createElement('div');
+      layer.className = 'qs-trade-tooltips';
+      layer.style.display = 'none';
+      this.container.appendChild(layer);
+      this.tradeTooltipLayer = layer;
+    }
+    return this.tradeTooltipLayer;
+  }
+
+  private tradeEventTime(event: TradeEvent): number | null {
+    if (event.time > 0) return event.time;
+    const bar = this.candles[event.barIndex];
+    return bar ? bar.time : null;
+  }
+
+  private populateTradeTooltip(card: HTMLDivElement, marker: TradeMarkerRender): void {
+    const event = marker.event;
+    const isEntry = marker.role === 'entry';
+    const entry = isEntry
+      ? event
+      : this.trades.find(e => e.kind === 'entry_filled' && e.tradeId === event.tradeId);
+    const exits = this.trades.filter(e => e.kind === 'exit_filled' && e.tradeId === event.tradeId);
+
+    const header = document.createElement('div');
+    header.className = 'qs-trade-tooltip-header';
+    const dot = document.createElement('span');
+    dot.className = 'qs-trade-tooltip-dot';
+    dot.style.background = marker.color;
+    const title = document.createElement('span');
+    title.textContent = `${marker.long ? 'Long' : 'Short'} ${isEntry ? 'entry' : 'exit'}`;
+    header.append(dot, title);
+    card.append(header);
+
+    const addRow = (label: string, value: string, toneClass?: string) => {
+      const row = document.createElement('div');
+      row.className = 'qs-trade-tooltip-row';
+      const labelEl = document.createElement('span');
+      labelEl.className = 'qs-trade-tooltip-label';
+      labelEl.textContent = label;
+      const valueEl = document.createElement('span');
+      valueEl.className = 'qs-trade-tooltip-value' + (toneClass ? ` ${toneClass}` : '');
+      valueEl.textContent = value;
+      row.append(labelEl, valueEl);
+      card.append(row);
+    };
+
+    if (event.tradeId) addRow('Order', `#${event.tradeId}`);
+
+    if (entry) {
+      addRow('Entry', `${fmtPrice(entry.price)} × ${fmtQty(entry.qty)}`);
+      const time = this.tradeEventTime(entry);
+      if (time !== null) addRow('Entry time', utcDateTime.format(time * 1000));
+    }
+
+    if (isEntry) {
+      if (exits.length > 0) {
+        const totalQty = exits.reduce((sum, e) => sum + e.qty, 0);
+        const avgPrice = totalQty > 0
+          ? exits.reduce((sum, e) => sum + e.price * e.qty, 0) / totalQty
+          : exits[exits.length - 1].price;
+        addRow('Exit', `${fmtPrice(avgPrice)} × ${fmtQty(totalQty)}`);
+        const time = this.tradeEventTime(exits[exits.length - 1]);
+        if (time !== null) addRow('Exit time', utcDateTime.format(time * 1000));
+      } else {
+        addRow('Status', 'Open');
+      }
+    } else {
+      addRow('Exit', `${fmtPrice(event.price)} × ${fmtQty(event.qty)}`);
+      const time = this.tradeEventTime(event);
+      if (time !== null) addRow('Exit time', utcDateTime.format(time * 1000));
+    }
+
+    const hasExitPnl = exits.some(e => typeof e.pnl === 'number' && isFinite(e.pnl));
+    if (hasExitPnl) {
+      const netPnl = exits.reduce((sum, e) => sum + (typeof e.pnl === 'number' && isFinite(e.pnl) ? e.pnl : 0), 0);
+      const tone = netPnl > 0 ? 'qs-bs-positive' : netPnl < 0 ? 'qs-bs-negative' : undefined;
+      let text = signedNumber.format(netPnl);
+      if (entry && entry.qty > 0 && entry.price > 0) {
+        const cost = Math.abs(entry.price * entry.qty);
+        if (cost > 0) text += ` (${signedPercent.format((netPnl / cost) * 100)}%)`;
+      }
+      addRow('Net P&L', text, tone);
+    }
+
+    const commissions = (entry?.commission ?? 0)
+      + exits.reduce((sum, e) => sum + (e.commission ?? 0), 0);
+    if (commissions !== 0) addRow('Commission', plainNumber.format(commissions));
+  }
+
+  private showTradeTooltips(markers: TradeMarkerRender[]): void {
+    const layer = this.ensureTradeTooltipLayer();
+    layer.replaceChildren();
+    for (const marker of markers) {
+      const card = document.createElement('div');
+      card.className = 'qs-trade-tooltip';
+      card.setAttribute('role', 'tooltip');
+      this.populateTradeTooltip(card, marker);
+      layer.append(card);
+    }
+    layer.style.display = 'flex';
+    const layerWidth = layer.offsetWidth;
+    const layerHeight = layer.offsetHeight;
+    const anchorX = markers[0].anchorX;
+    const anchorY = markers.reduce((sum, m) => sum + m.anchorY, 0) / markers.length;
+    let left = anchorX + 16;
+    if (left + layerWidth > this.width - 6) left = anchorX - layerWidth - 16;
+    left = Math.max(6, Math.min(left, Math.max(6, this.width - layerWidth - 6)));
+    let top = anchorY - layerHeight / 2;
+    top = Math.max(6, Math.min(top, Math.max(6, this.height - layerHeight - 6)));
+    layer.style.left = `${Math.round(left)}px`;
+    layer.style.top = `${Math.round(top)}px`;
+  }
+
   private drawTradeMarkers(
     ctx: CanvasRenderingContext2D,
     indexToX: (i: number) => number,
-    priceToY: (p: number) => number,
     rect: PaneRect,
     displayStart: number,
     displayEnd: number,
   ): void {
-    for (const trade of this.trades) {
-      // Skip trades outside visible window
+    this.tradeMarkers = [];
+    if (this.trades.length === 0) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.left, rect.top, rect.width, rect.height);
+    ctx.clip();
+
+    const { width: arrowW, height: arrowH } = MARKER_ARROW;
+    const hw = arrowW / 2;
+    const stemHw = 1.5;
+    const headH = 7;
+    // All markers share the bottom strip of the price pane; fills landing on the
+    // same bar stack upward so they never overlap.
+    const baseY = rect.bottom - 8;
+    const stackStep = arrowH + 3;
+    const stackByBar = new Map<number, number>();
+
+    for (let eventIndex = 0; eventIndex < this.trades.length; eventIndex++) {
+      const trade = this.trades[eventIndex];
+      const isEntry = trade.kind === 'entry_filled';
+      if (!isEntry && trade.kind !== 'exit_filled') continue;
       if (trade.barIndex < displayStart || trade.barIndex >= displayEnd) continue;
+      if (!this.candles[trade.barIndex]) continue;
+
+      const stackIndex = stackByBar.get(trade.barIndex) ?? 0;
+      stackByBar.set(trade.barIndex, stackIndex + 1);
+      const markerY = Math.max(rect.top + arrowH / 2 + 2, baseY - stackIndex * stackStep);
+      const arrowTop = markerY - arrowH / 2;
+      const arrowBottom = markerY + arrowH / 2;
 
       const x = indexToX(trade.barIndex);
-      const y = priceToY(trade.price);
 
-      // Clip to pane
-      if (y < rect.top || y > rect.bottom) continue;
+      const long = trade.direction === 'buy';
+      // Exit markers sit on the closing order's side: closing a long is a sell.
+      const orderSide: 'buy' | 'sell' = isEntry ? trade.direction : (long ? 'sell' : 'buy');
+      const arrowUp = orderSide === 'buy';
+      const color = isEntry
+        ? (orderSide === 'buy' ? TV_MARKER_COLORS.buy : TV_MARKER_COLORS.sell)
+        : TV_MARKER_COLORS.exit;
+      const key = `${eventIndex}:${trade.kind}:${trade.tradeId}:${trade.barIndex}:${trade.price}:${trade.time}`;
+      const hovered = this.hoveredTradeKey !== null && this.hoveredCandleIndex === trade.barIndex;
 
-      const isEntry = trade.kind === 'entry_filled';
-      const isLong = trade.direction === 'buy';
-
-      if (isEntry) {
-        // Triangle marker
-        const size = 6;
-        ctx.fillStyle = isLong ? COLORS.upCandle : COLORS.downCandle;
-        ctx.beginPath();
-        if (isLong) {
-          // Up triangle below candle
-          ctx.moveTo(x, y + size + 4);
-          ctx.lineTo(x - size, y + size + 4 + size * 1.5);
-          ctx.lineTo(x + size, y + size + 4 + size * 1.5);
-        } else {
-          // Down triangle above candle
-          ctx.moveTo(x, y - size - 4);
-          ctx.lineTo(x - size, y - size - 4 - size * 1.5);
-          ctx.lineTo(x + size, y - size - 4 - size * 1.5);
-        }
-        ctx.closePath();
-        ctx.fill();
+      ctx.beginPath();
+      if (arrowUp) {
+        const wingY = arrowTop + headH;
+        ctx.moveTo(x, arrowTop);
+        ctx.lineTo(x + hw, wingY);
+        ctx.lineTo(x + stemHw, wingY);
+        ctx.lineTo(x + stemHw, arrowBottom);
+        ctx.lineTo(x - stemHw, arrowBottom);
+        ctx.lineTo(x - stemHw, wingY);
+        ctx.lineTo(x - hw, wingY);
       } else {
-        // X mark for exits
-        const size = 5;
-        ctx.strokeStyle = COLORS.textSecondary;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(x - size, y - size);
-        ctx.lineTo(x + size, y + size);
-        ctx.moveTo(x + size, y - size);
-        ctx.lineTo(x - size, y + size);
+        const wingY = arrowBottom - headH;
+        ctx.moveTo(x, arrowBottom);
+        ctx.lineTo(x - hw, wingY);
+        ctx.lineTo(x - stemHw, wingY);
+        ctx.lineTo(x - stemHw, arrowTop);
+        ctx.lineTo(x + stemHw, arrowTop);
+        ctx.lineTo(x + stemHw, wingY);
+        ctx.lineTo(x + hw, wingY);
+      }
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      if (hovered) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 1;
         ctx.stroke();
       }
+
+      this.tradeMarkers.push({
+        eventIndex,
+        event: trade,
+        long,
+        role: isEntry ? 'entry' : 'exit',
+        orderSide,
+        color,
+        key,
+        anchorX: x,
+        anchorY: markerY,
+      });
     }
+
+    ctx.restore();
   }
 
   private drawLegend(
@@ -2278,6 +2504,7 @@ export class ChartPanel {
     if (this.hitGoLiveButton(e)) { this.resetViewport(); return; }
 
     e.preventDefault();
+    this.clearTradeMarkerHover();
     this.isPanning = true;
     this.panStartX = e.clientX;
     this.panStartOffset = this.viewportOffset;
@@ -2320,6 +2547,7 @@ export class ChartPanel {
   private onWheel = (e: WheelEvent): void => {
     if (this.candles.length === 0) return;
     e.preventDefault();
+    this.clearTradeMarkerHover();
 
     // Zoom: adjust visibleBarCount
     const zoomDelta = e.deltaY > 0 ? 1.1 : 0.9; // scroll down = zoom out
@@ -2583,12 +2811,29 @@ export class ChartPanel {
       this.hoveredCandleIndex = -1;
     }
 
+    const barTrades = this.hoveredCandleIndex >= 0
+      ? this.tradeMarkers.filter(m => m.event.barIndex === this.hoveredCandleIndex)
+      : [];
+    const tradeKey = barTrades.length > 0 ? barTrades.map(m => m.key).join('|') : null;
+    if (tradeKey !== this.hoveredTradeKey) {
+      this.hoveredTradeKey = tradeKey;
+      if (barTrades.length > 0) {
+        this.showTradeTooltips(barTrades);
+      } else if (this.tradeTooltipLayer) {
+        this.tradeTooltipLayer.style.display = 'none';
+      }
+    }
+    if (!this.isDividerHovered && !this.isPanning) {
+      this.canvas.style.cursor = this.viewportOffset > 0 ? 'grab' : 'crosshair';
+    }
+
     this.scheduleRedraw();
   };
 
   private onCrosshairMouseLeave = (): void => {
     this.isMouseOver = false;
     this.hoveredCandleIndex = -1;
+    this.clearTradeMarkerHover();
     this.scheduleRedraw();
   };
 
@@ -2597,6 +2842,12 @@ export class ChartPanel {
   destroy(): void {
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
+    this.tradeMarkers = [];
+    this.clearTradeMarkerHover();
+    if (this.tradeTooltipLayer) {
+      this.tradeTooltipLayer.remove();
+      this.tradeTooltipLayer = null;
+    }
     this.canvas.removeEventListener('mousedown', this.onDividerMouseDown);
     this.canvas.removeEventListener('mousemove', this.onDividerMouseMove);
     document.removeEventListener('mouseup', this.onDividerMouseUp);

@@ -157,7 +157,7 @@ export interface UsePlaygroundReturn {
   loadRunArtifacts: (runId: string) => Promise<RunArtifacts | null>;
   renameRun: (id: string, name?: string) => void;
   setRunNote: (id: string, note?: string) => void;
-  locateTradeCandle: (time: number, label: string, symbol: string) => boolean;
+  locateTradeCandle: (targets: { time: number; label: string }[], symbol: string) => boolean;
   /** The chart's instrument selection. Also the source of truth for a run's data fetch. */
   chartSelection: ChartSelection;
   /** Metadata of the last loaded file series (file sources only; null otherwise). */
@@ -1109,9 +1109,9 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     }
   }, [clearRunCapture]);
 
-  const locateTradeCandle = useCallback((time: number, label: string, symbol: string) => {
+  const locateTradeCandle = useCallback((targets: { time: number; label: string }[], symbol: string) => {
     if (runningRef.current || (symbol && candlesRef.current?.instrument.symbol !== symbol)) return false;
-    const found = chartPanelRef.current?.focusTradeCandle(time, label) ?? false;
+    const found = chartPanelRef.current?.focusTradeCandles(targets) ?? false;
     if (found) chartContainerRef.current?.scrollIntoView({ block: 'nearest' });
     return found;
   }, []);
