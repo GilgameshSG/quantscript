@@ -666,9 +666,10 @@ export class StatementExprEvaluator {
       if (resolved.kind === 'boolean') return resolved.value;
     }
     if (v.kind === 'null') return false;
-    // Non-null objects, numbers, and strings are truthy
-    if (v.kind === 'object') return true;
-    if (v.kind === 'number') return v.value !== 0;
+    // JavaScript truthiness parity: objects, arrays and functions are truthy;
+    // numbers are truthy unless 0 or NaN; strings are truthy unless empty.
+    if (v.kind === 'object' || v.kind === 'array' || v.kind === 'function') return true;
+    if (v.kind === 'number') return v.value !== 0 && !Number.isNaN(v.value);
     if (v.kind === 'string') return v.value.length > 0;
     this.deps.logFn(`[WARN] Non-boolean condition: ${v.kind}`, LogLevel.WARN);
     return false;
@@ -804,9 +805,8 @@ export class StatementExprEvaluator {
         return result;
       }
       case '!': {
-        if (operand.kind === 'boolean') return qsBool(!operand.value);
-        if (operand.kind === 'null') return qsBool(true);
-        return qsBool(true);
+        // Same truthiness rule as if / && / || / ternary (strictBool).
+        return qsBool(!this.strictBool(operand));
       }
       default: return qsNull();
     }
