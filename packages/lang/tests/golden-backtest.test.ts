@@ -34,12 +34,15 @@ const TO = 1598918399;
 
 // ── Golden expected values (4 dp precision, from journal run.summary) ────
 
-// 2026-12-27: mybacktests/ohlc migrated from TwelveData to the DemoTrader
-// feed (all 79 months refetched); golden values regenerated on the new data.
-const GOLDEN_NET_PROFIT = 181.6;
-const GOLDEN_TOTAL_TRADES = 50;
+// 2026-12-29: SimEngine keeps positions open at end of data (TradingView-style
+// open P&L); the final position is no longer force-closed, so netProfit loses
+// one closed leg and totalTrades drops 50 → 49. Open P&L/count are pinned too.
+const GOLDEN_NET_PROFIT = 130.48;
+const GOLDEN_TOTAL_TRADES = 49;
 const GOLDEN_MAX_DRAWDOWN_OPEN = 307.74;
 const GOLDEN_MAX_DRAWDOWN_OPEN_PERCENT = 2.9502;
+const GOLDEN_OPEN_PNL = 52.36;
+const GOLDEN_OPEN_POSITION_COUNT = 1;
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -122,6 +125,10 @@ describe('golden backtest — example-2-trend-follow.qs', () => {
     expect(roundedMetrics.totalTrades).toBe(GOLDEN_TOTAL_TRADES);
     expect(roundedMetrics.maxDrawdownOpen).toBe(GOLDEN_MAX_DRAWDOWN_OPEN);
     expect(roundedMetrics.maxDrawdownOpenPercent).toBe(GOLDEN_MAX_DRAWDOWN_OPEN_PERCENT);
+
+    const summaryData = (summaryEvent as any).data;
+    expect(round4(summaryData.openPnl)).toBe(GOLDEN_OPEN_PNL);
+    expect(summaryData.openPositionCount).toBe(GOLDEN_OPEN_POSITION_COUNT);
   });
 
   it('regression guard: changing a cost input alters the golden values', async () => {

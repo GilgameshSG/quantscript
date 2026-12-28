@@ -5,8 +5,8 @@
 import { join, dirname, isAbsolute } from 'path';
 import { fileURLToPath } from 'url';
 import { existsSync, readdirSync } from 'fs';
-import { fetchCandlesFromParquet, fetchCandlesFromCsv, confirmedCandleCount } from '@quantscript/data';
-import { applyDeclAliases, dataConfigFromFields, simEngineConfigFromFields, CANDLES_DECL_KEYS, BROKER_DECL_KEYS, BROKER_CONFIG_KEYS, parseTimeframeToSeconds } from '@quantscript/lang';
+import { fetchCandlesFromParquet, fetchCandlesFromCsv, confirmedCandleCount, resolveSymbol } from '@quantscript/data';
+import { applyDeclAliases, dataConfigFromFields, simEngineConfigFromFields, CANDLES_DECL_KEYS, BROKER_DECL_KEYS, BROKER_CONFIG_KEYS, parseTimeframeToSeconds, prepareSymbolInstruments, assertRunSymbolsKnown } from '@quantscript/lang';
 import { createStreamingTA } from '@quantscript/ta';
 import { SimBroker, buildReport } from '@quantscript/sim-broker';
 import { RunLogger, JsonlSink } from '@quantscript/journal';
@@ -57,6 +57,127 @@ function monthToEndUnix(ym) {
 // ── Streaming TA (mirrors QuantScript interpreter's ta.* API) ─────────────────
 const ta = createStreamingTA();
 const chart = new Proxy({}, { get: () => () => null });  // no-op chart stub for .mjs port
+
+// ── Math shim (mirrors QuantScript's Math.* builtins) ───────────────────────
+// .qs code evaluates Math.* against the interpreter's builtins (packages/lang/
+// src/builtins/math.ts), not against native JavaScript Math: round() takes a
+// precision, log() takes a base, sqrt/log/log10/log2 return null off-domain,
+// NaN/Infinity become null, and avg/sum/todegrees/toradians are QS-only. The
+// shim shadows global Math at module scope and inherits the untouched native
+// methods through its prototype.
+const Math = (() => {
+  const __native = globalThis.Math;
+  const __m = Object.create(__native);
+  const __toNum = (v) => {
+    if (typeof v === 'number') return v;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (v === null) return 0;
+    return NaN;
+  };
+  // Native passthroughs: null-propagate and turn non-finite results into null.
+  const __pass = (fn, args) => {
+    const nativeArgs = [];
+    for (const a of args) {
+      if (a === null || a === undefined) return null;
+      const t = typeof a;
+      if (t !== 'number' && t !== 'string' && t !== 'boolean') return null;
+      nativeArgs.push(a);
+    }
+    const r = fn.apply(null, nativeArgs);
+    if (r === null || r === undefined) return null;
+    if (typeof r === 'number') return Number.isFinite(r) ? r : null;
+    return typeof r === 'string' || typeof r === 'boolean' ? r : null;
+  };
+  for (const name of [
+    'abs', 'ceil', 'floor', 'sign',
+    'sin', 'cos', 'tan', 'asin', 'acos', 'atan',
+    'exp', 'trunc', 'cbrt',
+    'pow', 'atan2', 'min', 'max', 'hypot', 'random',
+  ]) {
+    __m[name] = (...args) => __pass(__native[name], args);
+  }
+  __m.sqrt = (x) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    return v >= 0 ? __native.sqrt(v) : null;
+  };
+  __m.log = (x, base) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    if (v <= 0) return null;
+    if (base !== undefined && base !== null) {
+      return __native.log(v) / __native.log(__toNum(base));
+    }
+    return __native.log(v);
+  };
+  __m.log10 = (x) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    return v > 0 ? __native.log10(v) : null;
+  };
+  __m.log2 = (x) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    return v > 0 ? __native.log2(v) : null;
+  };
+  __m.round = (x, precision) => {
+    if (x === null || x === undefined) return null;
+    const v = __toNum(x);
+    const p = precision !== undefined ? __toNum(precision) : 0;
+    const factor = __native.pow(10, p);
+    return __native.round(v * factor) / factor;
+  };
+  __m.avg = (...args) => {
+    let sum = 0;
+    let count = 0;
+    for (const a of args) {
+      if (a !== null && a !== undefined) { sum += __toNum(a); count++; }
+    }
+    return count > 0 ? sum / count : null;
+  };
+  const __sumSlots = new Map();
+  const __sumBufs = new Map();
+  let __sumSerial = 0;
+  const __sumSlot = (caller) => {
+    const holder = {};
+    if (typeof Error.captureStackTrace === 'function') Error.captureStackTrace(holder, caller);
+    else holder.stack = new Error().stack;
+    const frame = String(holder.stack || '').split('\n')[1] || 'unknown';
+    let slot = __sumSlots.get(frame);
+    if (slot === undefined) { slot = 's' + (__sumSerial++); __sumSlots.set(frame, slot); }
+    return slot;
+  };
+  const __sum = function (source, length) {
+    const len = length ? __toNum(length) : 0;
+    if (len <= 0) return source ?? null;
+    const series = source && source.series;
+    if (series) {
+      let sum = 0;
+      for (let i = 0; i < len; i++) {
+        const v = series.get(i);
+        if (v !== null && v !== undefined) sum += __toNum(v);
+      }
+      return sum;
+    }
+    // The port only has the current scalar per bar; a series source becomes a
+    // rolling window keyed by call site (stack-frame slot, like streaming TA).
+    const key = __sumSlot(__sum) + ':' + len;
+    let buf = __sumBufs.get(key);
+    if (!buf) { buf = []; __sumBufs.set(key, buf); }
+    buf.push(source);
+    if (buf.length > len) buf.shift();
+    let sum = 0;
+    for (const v of buf) {
+      if (v !== null && v !== undefined) sum += __toNum(v);
+    }
+    return sum;
+  };
+  __m.sum = __sum;
+  __m.todegrees = (x) => (x === null || x === undefined ? null : __toNum(x) * (180 / __native.PI));
+  __m.toradians = (x) => (x === null || x === undefined ? null : __toNum(x) * (__native.PI / 180));
+  Object.defineProperty(__m, 'PHI', { value: 1.618033988749895, enumerable: true });
+  return __m;
+})();
 
 // ── mode() declaration ──────────────────────────────────────────────────────
 // The .qs mode({...}) statement below is ordinary JavaScript, so the port runs
@@ -201,6 +322,28 @@ function candles(decl) {
 }
 
 // ── Top-level statements (from .qs) ─────────────────────────────────────────────
+// trade and strategy are bound in main() once SimBroker exists; module scope lets
+// top-level helper functions reach them the same way event.onCandle does.
+let trade = null;
+// strategy.* introspection — strategy-scoped view of the strategy's own
+// entities/account. SimBroker is single-strategy, so it coincides with trade.*.
+// setStatus is the .qs live status line: no chart exists here, so the text
+// goes to the journal instead of being dropped. Consecutive duplicates are
+// skipped because unguarded per-bar calls would otherwise dominate a full journal,
+// and it is gated on JSONL_LEVEL the same way the console.log hook above is.
+let __strategyStatus = null;
+const strategy = {
+  account: () => trade.account(),
+  positions: (filter) => trade.positions(filter),
+  orders: (filter) => trade.orders(filter),
+  fills: () => trade.fills(),
+  setStatus(msg) {
+    const s = String(msg);
+    if (__strategyStatus === s) return;
+    __strategyStatus = s;
+    if (JSONL_LEVEL === 'full') logger.emit('strategy.status', 'INFO', 'strategy', { message: s });
+  },
+};
 const SOURCE_STRATEGY = 'mybacktests/qs/example-2-trend-follow.qs';
 const PORT_FILE = 'mybacktests/qs/example-2-trend-follow.mjs';
 // ─────────────────────────────────────────────────────────────────────────────
@@ -379,6 +522,8 @@ function emitJournal(msg, data) {
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main() {
   const startTime = performance.now();
+  prepareSymbolInstruments(__candlesCfg.instruments);
+  assertRunSymbolsKnown({ mode: 'backtest', primarySymbol: SYMBOL });
 
   // ── Data Loading ──────────────────────────────────────────────────────
   const __monthRe = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -460,26 +605,7 @@ async function main() {
   // itself — the same path a .qs run through the CLI takes.
   const simBroker = new SimBroker({ symbol: SYMBOL, config: __brokerCfg });
   simBroker.setRunLogger(logger);
-  const trade = simBroker.trade;
-  // strategy.* introspection — strategy-scoped view of the strategy's own
-  // entities/account. SimBroker is single-strategy, so it coincides with trade.*.
-  // setStatus is the .qs live status line: no chart exists here, so the text
-  // goes to the journal instead of being dropped. Consecutive duplicates are
-  // skipped because unguarded per-bar calls would otherwise dominate a full journal,
-  // and it is gated on JSONL_LEVEL the same way the console.log hook above is.
-  let __strategyStatus = null;
-  const strategy = {
-    account: () => trade.account(),
-    positions: (filter) => trade.positions(filter),
-    orders: (filter) => trade.orders(filter),
-    fills: () => trade.fills(),
-    setStatus(msg) {
-      const s = String(msg);
-      if (__strategyStatus === s) return;
-      __strategyStatus = s;
-      if (JSONL_LEVEL === 'full') logger.emit('strategy.status', 'INFO', 'strategy', { message: s });
-    },
-  };
+  trade = simBroker.trade;
 
   // ── Main Loop ───────────────────────────────────────────────────────────
   const __lastConfirmed = confirmedCandleCount(candles) - 1;
@@ -608,12 +734,29 @@ async function main() {
     swapLong: __engineCfg.swapLong,
     swapShort: __engineCfg.swapShort,
   };
+  // Effective mechanics for the traded symbol (catalog, script or host
+  // definition) so report tools never re-derive them without the same catalog.
+  const __manifestResolved = resolveSymbol(SYMBOL);
+  const __symbolMechanics = {
+    symbol: __manifestResolved.symbol,
+    contractSize: __manifestResolved.mechanics.contractSize,
+    point: __manifestResolved.mechanics.point,
+    digits: __manifestResolved.mechanics.digits,
+    lotStep: __manifestResolved.mechanics.lotStep,
+    minLot: __manifestResolved.mechanics.minLot,
+    maxLot: __manifestResolved.mechanics.maxLot,
+    assetClass: __manifestResolved.identity.assetClass,
+    isCfd: __manifestResolved.identity.isCfd,
+    provenance: __manifestResolved.provenance,
+  };
   logger.emit('run.manifest', 'INFO', 'engine', {
     strategyFile: SOURCE_STRATEGY,
     portFile: PORT_FILE,
+    endOfDataPolicy: 'keep_open',
     scriptName: STRATEGY_NAME,
     symbol: SYMBOL,
     timeframe: TIMEFRAME,
+    symbolMechanics: __symbolMechanics,
     adapter: ADAPTER,
     dataDir: DATA_DIR,
     window: { from: FROM_MONTH, to: TO_MONTH },
@@ -623,6 +766,7 @@ async function main() {
   // run.report — shared buildReport() from @quantscript/sim-broker
   logger.emit('run.report', 'INFO', 'engine', {
     lines: report.lines, metrics: report.metrics,
+    open: report.open, activity: report.activity,
     risk: report.risk, account: report.account, inputs: report.inputLabels,
   });
   logger.close();

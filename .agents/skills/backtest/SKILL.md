@@ -169,6 +169,15 @@ The journal's default tier is summary-only (no `trade.filled` events), so
 per-month trade counts and Trade Fill Analysis come out empty unless the run
 passed `--jsonl-trades`.
 
+**Positions still open at the end of the data are kept open, not force-closed**
+(`endOfDataPolicy: "keep_open"`). Closed-trade metrics stay closed-only; floating
+P&L, accrued swap, and entry fees already paid are reported separately (Open
+P&L / Open positions in `run.summary`, `report.open`, and the report's
+Open Positions table). Net P&L is realized (closed trades only); Final Equity
+is mark-to-market total equity including floating P&L, reconciling as
+`Final Equity = Capital + Net Profit + Open P&L + Open Swap − Open Entry Fees`
+(parse-results residual ≈ 0).
+
 **Always include the monthly equity & stats table in reports** (Month, Net
 P&L, PF, WR%, Max DD%, Trades), aggregated from the daily `account.snapshot`
 events — even a single-month run gets a one-row table. **Max Drawdown
