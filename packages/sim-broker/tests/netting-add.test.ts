@@ -54,9 +54,10 @@ describe('#166 same-direction netting order adds to the position at VWAP', () =>
 
     const r = b.finalize();
     expect(r.activity.rejected.total).toBe(0);
-    expect(r.closedTrades).toHaveLength(1);
-    expect(r.closedTrades[0].qty).toBe(2);
-    expect(r.closedTrades[0].entryPrice).toBe(105);
+    expect(r.closedTrades).toHaveLength(0);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0].qty).toBe(2);
+    expect(r.openTrades[0].entryPrice).toBe(105);
   });
 
   it('sell side merges symmetrically (sell 1@100 + sell 1@90 -> qty 2 avg 95)', () => {
@@ -71,8 +72,9 @@ describe('#166 same-direction netting order adds to the position at VWAP', () =>
       .toEqual([{ side: 'sell', qty: 2, avgEntryPrice: 95 }]);
     const r = b.finalize();
     expect(r.activity.rejected.total).toBe(0);
-    expect(r.closedTrades[0].qty).toBe(2);
-    expect(r.closedTrades[0].entryPrice).toBe(95);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0].qty).toBe(2);
+    expect(r.openTrades[0].entryPrice).toBe(95);
   });
 
   it('unequal quantities weight the average (buy 1@100 + buy 3@110 -> qty 4 avg 107.5)', () => {
@@ -110,6 +112,8 @@ describe('#166 per-deal commission on adds', () => {
     b.beginBar(flatBar(1, 100), 1);
     b.trade.buy({ symbol: 'BTCUSD', qty: 1 });
     b.beginBar(flatBar(2, 100), 2);
+    b.trade.sell({ symbol: 'BTCUSD', qty: 2 });
+    b.beginBar(flatBar(3, 100), 3);
     const r = b.finalize();
     expect(r.closedTrades).toHaveLength(1);
     expect(r.closedTrades[0].qty).toBe(2);
@@ -128,9 +132,12 @@ describe('#166 per-deal commission on adds', () => {
     b.trade.closePosition({ positionId: b.trade.positions()[0].id, qty: 1 });
     b.beginBar(flatBar(3, 100), 3);
     const r = b.finalize();
-    expect(r.closedTrades.map(t => t.qty)).toEqual([1, 1]);
-    expect(r.closedTrades.map(t => Number(t.commission.toFixed(6)))).toEqual([20, 20]);
-    expect(r.metrics.totalCommission).toBeCloseTo(40, 10);
+    expect(r.closedTrades.map(t => t.qty)).toEqual([1]);
+    expect(r.closedTrades.map(t => Number(t.commission.toFixed(6)))).toEqual([20]);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0].commission).toBeCloseTo(10, 10);
+    expect(r.openCommission).toBeCloseTo(10, 10);
+    expect(r.metrics.totalCommission).toBeCloseTo(20, 10);
   });
 
   it('a resting-limit add-on pays the maker fee on the add-on qty only', () => {
@@ -140,12 +147,14 @@ describe('#166 per-deal commission on adds', () => {
     b.beginBar(flatBar(1, 100), 1);
     b.trade.buyLimit({ symbol: 'BTCUSD', qty: 1, price: 99 }); // rests through bar 1
     b.beginBar(flatBar(2, 99), 2); // add fills @99 as maker
-    const r = b.finalize(); // auto-close @99 taker
-    // entry 0.4 (taker) + 0.099 (maker) + exit 0.004 * 99 * 2 = 0.792
-    expect(r.closedTrades).toHaveLength(1);
-    expect(r.closedTrades[0].qty).toBe(2);
-    expect(r.closedTrades[0].entryPrice).toBe(99.5);
-    expect(r.metrics.totalCommission).toBeCloseTo(1.291, 6);
+    const r = b.finalize(); // position stays open
+    // entry 0.4 (taker) + 0.099 (maker) — no exit leg charged while open
+    expect(r.closedTrades).toHaveLength(0);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0].qty).toBe(2);
+    expect(r.openTrades[0].entryPrice).toBe(99.5);
+    expect(r.openCommission).toBeCloseTo(0.499, 6);
+    expect(r.metrics.totalCommission).toBe(0);
   });
 });
 
@@ -270,8 +279,9 @@ describe('#166 add-on levels are validated against the merged VWAP', () => {
     b.beginBar(flatBar(4, 88), 4);
     expect(b.trade.positions().map(p => ({ qty: p.qty }))).toEqual([{ qty: 11 }]);
     const r = b.finalize();
-    expect(r.closedTrades).toHaveLength(1);
-    expect(r.closedTrades[0].qty).toBe(11);
+    expect(r.closedTrades).toHaveLength(0);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0].qty).toBe(11);
   });
 
   it('rejects an add-on TP that falls below the merged average entry', () => {
@@ -403,9 +413,12 @@ describe('#166 affordability, reversal and model controls', () => {
     expect(b.trade.positions().map(p => ({ side: p.side, qty: p.qty }))).toEqual([{ side: 'sell', qty: 1 }]);
     const r = b.finalize();
     expect(r.activity.rejected.total).toBe(0);
-    expect(r.closedTrades.map(t => t.qty)).toEqual([2, 1]);
-    expect(r.closedTrades.map(t => Number(t.commission.toFixed(6)))).toEqual([40, 20]);
-    expect(r.metrics.totalCommission).toBeCloseTo(60, 10);
+    expect(r.closedTrades.map(t => t.qty)).toEqual([2]);
+    expect(r.closedTrades.map(t => Number(t.commission.toFixed(6)))).toEqual([40]);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0]).toMatchObject({ direction: 'sell', qty: 1 });
+    expect(r.openCommission).toBeCloseTo(10, 10);
+    expect(r.metrics.totalCommission).toBeCloseTo(40, 10);
   });
 
   it('hedging control: the same two buys open two separate positions', () => {

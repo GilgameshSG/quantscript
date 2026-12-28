@@ -51,7 +51,9 @@ describe('stop-out at an exact margin tie (issue #101)', () => {
     engine.beginBar(flat(3, 1.1), 3);
     const result = engine.finalize();
     expect(result.stopOutCount).toBe(0);
-    expect(result.closedTrades).toHaveLength(1);
+    // Tie keeps the position open; finalize no longer force-closes it.
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
     expect(result.finalEquity).toBe(230);
   });
 

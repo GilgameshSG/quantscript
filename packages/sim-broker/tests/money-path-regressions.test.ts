@@ -35,7 +35,7 @@ describe('#141 overlapping close requests charge the capped fill quantity', () =
 });
 
 describe('#142 summary drawdown keeps the initial-capital peak', () => {
-  it('reports $2 / 90 bars / RF -1 when the entry fee lands before the first snapshot', () => {
+  it('reports $1 / 90 bars / RF 0 when the entry fee lands before the first snapshot', () => {
     const b = new SimBroker({
       symbol: 'XAUUSD', initialCapital: 10000, spread: 0,
       config: { leverage: 100, slippage: 0, executionStrategy: 'bar-match-hedging', executionOverrides: { fee_model: 'per-lot', per_lot_fee: 10 } },
@@ -45,12 +45,12 @@ describe('#142 summary drawdown keeps the initial-capital peak', () => {
     for (let i = 0; i < 90; i++) b.beginBar(flatBar(i, 100, 86400), i);
     const { metrics: m, equityCurve: c } = b.finalize();
     expect(c[0].equity).toBe(9999);
-    expect(c.at(-1)!.equity).toBe(9998);
-    expect(m.maxDrawdownOpen).toBeCloseTo(2, 10);
-    expect(m.maxDrawdownOpenPercent).toBeCloseTo(0.02, 10);
+    expect(c.at(-1)!.equity).toBe(9999);
+    expect(m.maxDrawdownOpen).toBeCloseTo(1, 10);
+    expect(m.maxDrawdownOpenPercent).toBeCloseTo(0.01, 10);
     expect(m.maxDrawdownDurationBars).toBe(90);
-    expect(m.recoveryFactor).toBeCloseTo(-1, 10);
-    expect(m.daily!.maxDrawdown).toBeCloseTo(2, 10);
+    expect(m.recoveryFactor).toBeCloseTo(0, 10);
+    expect(m.daily!.maxDrawdown).toBeCloseTo(1, 10);
     expect(m.daily!.maxDrawdownDurationPeriods).toBe(90);
   });
 });

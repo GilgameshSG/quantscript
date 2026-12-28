@@ -626,75 +626,24 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
   finalize(): TradingResult {
     const allOpenTrades = [...this.openTrades];
     const openCount = allOpenTrades.length;
-    let endOfDataAutoCloseCount = 0;
 
-    // ── Pre-close diagnostic: show floating state at end of chart ─────────────
+    // ── End-of-data diagnostic: report floating state; positions stay open ────
+    // Positions are NOT force-closed at the last bar (TradingView-style): the
+    // closed-trade metrics stay closed-only and floating P&L is reported
+    // separately through openTrades/openPnl/openSwap/openCommission.
     if (this.lastBar && openCount > 0) {
       const floatingPnl = this.getOpenProfit(this.lastBar);
       const buyCount  = allOpenTrades.filter(t => t.direction === 'buy').length;
       const sellCount = allOpenTrades.filter(t => t.direction === 'sell').length;
       const posSize    = this.getPositionSize();
       this.logDebug(`[TE] End of data: ${openCount} open trade(s) — ${buyCount} buy, ${sellCount} sell, net qty=${posSize.toFixed(4)}`);
-      this.logDebug(`[TE] Floating PnL: ${floatingPnl.toFixed(2)} (unrealized, before auto-close)`);
-
-      const justClosed: Trade[] = [];
-      for (const trade of allOpenTrades) {
-        // Close at the exit-side price: longs at bid, shorts at ask.
-        const exitPrice = this.exitMarkPrice(trade.direction, this.lastBar.close);
-        const exitCommission = this.feeFor(trade.symbol, exitPrice, trade.qty,
-          trade.direction === 'buy' ? 'sell' : 'buy');
-        const closedLeg = this.closeTrade(trade, exitPrice, trade.qty, this.currentBarIndex, exitCommission);
-        if (closedLeg) {
-          justClosed.push(closedLeg);
-          this.emitEvent('exit_filled', this.currentBarIndex, closedLeg.entryId, closedLeg.direction, exitPrice, closedLeg.closeQty ?? closedLeg.qty,
-            `End-of-data auto-close ticket ${closedLeg.seqId} "${closedLeg.entryId}" @ ${exitPrice.toFixed(2)}, PnL: ${closedLeg.pnl.toFixed(2)}`, closedLeg.pnl, exitCommission);
-        }
-      }
-      endOfDataAutoCloseCount = openCount;
-
-      // Classify the just-closed trades
-      const winners = justClosed.filter(t => t.pnl > MONEY_EPSILON);
-      const losers  = justClosed.filter(t => t.pnl <= MONEY_EPSILON);
-      const winPnl  = winners.reduce((s, t) => s + t.pnl, 0);
-      const lossPnl = losers.reduce((s, t) => s + t.pnl, 0);
-      this.logDebug(`[TE] Auto-closed ${openCount} trade(s): ${winners.length} winner(s) +${winPnl.toFixed(2)}, ${losers.length} loser(s) ${lossPnl.toFixed(2)}`);
-
-      // Journal: one warning noting the auto-close, plus per-trade close events
-      this.runLogger?.emit('broker.warning', 'NOTICE', 'engine', {
-        message: `End of data: auto-closed ${openCount} open trade(s) at last bar close`,
-        floatingPnlBeforeClose: floatingPnl,
-        barIndex: this.currentBarIndex,
-      });
-      for (const ct of justClosed) {
-        this.runLogger?.emit('position.closed', 'NOTICE', 'engine', {
-          ticket: ct.seqId,
-          orderId: ct.entryId,
-          side: ct.direction,
-          qty: ct.closeQty ?? ct.qty,
-          price: ct.exitPrice ?? null,
-          pnl: ct.pnl,
-          reason: 'end_of_data_auto_close',
-          barIndex: this.currentBarIndex,
-        });
-        this.runLogger?.emit('trade.filled', 'INFO', 'engine', {
-          kind: 'end_of_data',
-          ticket: ct.seqId,
-          orderId: ct.entryId,
-          side: ct.direction,
-          qty: ct.closeQty ?? ct.qty,
-          price: ct.exitPrice ?? null,
-          pnl: ct.pnl,
-          comment: ct.comment ?? null,
-          barIndex: this.currentBarIndex,
-        });
-      }
+      this.logDebug(`[TE] Floating PnL: ${floatingPnl.toFixed(2)} (unrealized; positions kept open)`);
     } else {
       this.logDebug(`[TE] End of data: no open trades — all positions already closed.`);
     }
 
-    // Always push a fresh equity snapshot after all positions are closed.
-    // This ensures finalEquity reflects only realized P&L (consistent with metrics).
-    // Remove a stale snapshot for the same bar to avoid duplicates in the equity curve.
+    // Push a fresh mark-to-market equity snapshot for the last bar; remove a
+    // stale snapshot for the same bar to avoid duplicates in the equity curve.
     if (this.lastBar) {
       if (
         this.equityHistory.length > 0 &&
@@ -726,17 +675,42 @@ export class SimEngine extends AbstractTradeEngine implements ITradeEngine {
       ? this.equityHistory[this.equityHistory.length - 1]
       : null;
 
+    // Open-position summary: price-only floating P&L at the exit-side mark,
+    // plus accrued swap and entry commission already reflected in cash/equity.
+    let openSwap = 0;
+    let openCommission = 0;
+    const openTrades: Trade[] = allOpenTrades.map(trade => {
+      const markPrice = this.lastBar
+        ? this.exitMarkPrice(trade.direction, this.lastBar.close)
+        : trade.entryPrice;
+      const priceDiff = trade.direction === 'buy'
+        ? markPrice - trade.entryPrice
+        : trade.entryPrice - markPrice;
+      openSwap += trade.swap ?? 0;
+      openCommission += trade.commission ?? 0;
+      return {
+        ...trade,
+        markPrice,
+        openPnl: priceDiff * trade.qty,
+      };
+    });
+    const openPnl = this.lastBar ? this.getOpenProfit(this.lastBar) : 0;
+
     return {
       trades: [...this.closedTrades].sort((a, b) => a.seqId - b.seqId),
       equityCurve: [...this.equityHistory],
       metrics,
-      openTrades: [],
+      openTrades,
       closedTrades: [...this.closedTrades],
       finalEquity: lastSnapshot ? lastSnapshot.equity : this.cash,
-      finalPositionSize: 0,
+      finalPositionSize: this.getPositionSize(),
       initialCapital: this.config.initialCapital,
       stopOutCount: this.stopOutCount,
-      endOfDataAutoCloseCount,
+      endOfDataAutoCloseCount: 0,
+      openPnl,
+      openSwap,
+      openCommission,
+      openPositionCount: openTrades.length,
       activity: {
         ordersPlaced: {
           total: this.activityOrders.market + this.activityOrders.limit + this.activityOrders.stop,

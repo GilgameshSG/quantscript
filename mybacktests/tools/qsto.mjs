@@ -2326,6 +2326,7 @@ const JSONL_TEMPLATE = `  // ── JSONL Output ──────────�
   logger.emit('run.manifest', 'INFO', 'engine', {
     strategyFile: SOURCE_STRATEGY,
     portFile: PORT_FILE,
+    endOfDataPolicy: 'keep_open',
     scriptName: STRATEGY_NAME,
     symbol: SYMBOL,
     timeframe: TIMEFRAME,
@@ -2340,6 +2341,7 @@ const JSONL_TEMPLATE = `  // ── JSONL Output ──────────�
   // run.report — shared buildReport() from @quantscript/sim-broker
   logger.emit('run.report', 'INFO', 'engine', {
     lines: report.lines, metrics: report.metrics,
+    open: report.open, activity: report.activity,
     risk: report.risk, account: report.account, inputs: report.inputLabels,
   });
   logger.close();

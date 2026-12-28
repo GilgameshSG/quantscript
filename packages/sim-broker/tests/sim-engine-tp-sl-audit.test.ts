@@ -144,10 +144,11 @@ describe('SimEngine TP/SL Audit', () => {
       expect(eng.getOpenTrades()).toHaveLength(1);
       expect(eng.getOpenTrades()[0].entryPrice).toBe(100);
 
-      // finalize() auto-closes at last bar close
+      // finalize() keeps the position open — no TP fill, no synthetic exit
       const result = eng.finalize();
-      expect(result.closedTrades).toHaveLength(1);
-      expect(result.closedTrades[0].exitPrice).toBe(107); // last bar close, NOT TP
+      expect(result.closedTrades).toHaveLength(0);
+      expect(result.openTrades).toHaveLength(1);
+      expect(result.openTrades[0].markPrice).toBe(107); // last bar close, NOT TP
     });
   });
 
@@ -254,12 +255,13 @@ describe('SimEngine TP/SL Audit', () => {
       expect(eng.getOpenTrades()[0].entryId).toBe('pos2');
 
       const result = eng.finalize();
-      expect(result.closedTrades).toHaveLength(2);
+      expect(result.closedTrades).toHaveLength(1);
+      expect(result.openTrades).toHaveLength(1);
 
       const pos1Trade = result.closedTrades.find(t => t.entryId === 'pos1')!;
-      const pos2Trade = result.closedTrades.find(t => t.entryId === 'pos2')!;
+      const pos2Trade = result.openTrades.find(t => t.entryId === 'pos2')!;
       expect(pos1Trade.exitPrice).toBe(105); // TP hit exactly
-      expect(pos2Trade.exitPrice).toBe(105); // auto-closed at last bar close
+      expect(pos2Trade.markPrice).toBe(105); // still open, marked at last bar close
     });
 
     it('grid-style: 5 positions at different entries, each with own TP — all fill correctly', () => {
@@ -381,8 +383,10 @@ describe('SimEngine TP/SL Audit', () => {
       expect(eng.getOpenTrades()).toHaveLength(1);
 
       const result = eng.finalize();
-      // Auto-closed at last bar close, NOT at TP
-      expect(result.closedTrades[0].exitPrice).toBe(26300); // last bar close
+      // Still open and marked at last bar close, NOT exited at TP
+      expect(result.closedTrades).toHaveLength(0);
+      expect(result.openTrades).toHaveLength(1);
+      expect(result.openTrades[0].markPrice).toBe(26300); // last bar close
     });
   });
 
@@ -457,9 +461,11 @@ describe('SimEngine TP/SL Audit', () => {
       eng.beginBar(bar({ time: T0 + 2700, open: 106, high: 110, low: 104, close: 108 }), 3);
 
       expect(eng.getOpenTrades()).toHaveLength(1);
-      // finalize auto-closes at last bar close
+      // finalize keeps the position open, marked at last bar close
       const result = eng.finalize();
-      expect(result.closedTrades[0].exitPrice).toBe(108); // last bar close, NOT 120
+      expect(result.closedTrades).toHaveLength(0);
+      expect(result.openTrades).toHaveLength(1);
+      expect(result.openTrades[0].markPrice).toBe(108); // last bar close, NOT 120
     });
 
     it('SL does not fire when bar stays above SL level', () => {

@@ -101,7 +101,7 @@ describe('setSimConfigOverride', () => {
     interpreter.setSimConfigOverride({ initialCapital: 50_000 });
     const source = `broker({ adapter: 'sim', config: { fee_model: 'per-lot', per_lot_fee: 7 } });\n${STRATEGY}`;
     const trading = await runWith(interpreter, source);
-    expect(trading?.metrics.totalCommission).toBeGreaterThan(0);
+    expect(trading?.openCommission).toBeGreaterThan(0);
   });
 
   it('getResolvedSimConfig is null before the first execution', () => {

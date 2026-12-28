@@ -188,10 +188,13 @@ describe('LabsExecutionCore.run', () => {
     expect(report.equityCurve?.[0].time).toBe(1700000000);
     expect(report.equityCurve?.at(-1)?.equity).toBe(report.finalEquity);
     expect(report.closedTrades).toHaveLength(report.totalTrades);
-    expect(report.closedTrades?.[0]).toMatchObject({
-      direction: 'buy', entryTime: 1700000000 + 6 * 3600, exitTime: 1700000000 + 19 * 3600,
+    expect(report.closedTrades).toHaveLength(0);
+    expect(report.openTrades).toHaveLength(1);
+    expect(report.openTrades?.[0]).toMatchObject({
+      direction: 'buy', entryTime: 1700000000 + 6 * 3600,
     });
-    expect(report.endOfDataAutoCloseCount).toBe(1);
+    expect(report.openPositionCount).toBe(1);
+    expect(report.endOfDataAutoCloseCount).toBe(0);
   });
 });
 
@@ -377,7 +380,7 @@ describe('broker() settings the Sim Broker form does not cover', () => {
     const { core } = makeCore();
     await core.setCandles(makeSeries(generateBars(72)));
     expect((await core.run(SWAP_STRATEGY)).ok).toBe(true);
-    expect(core.buildEndPayload('run1').report?.totalSwap).toBeLessThan(0);
+    expect(core.buildEndPayload('run1').report?.openSwap).toBeLessThan(0);
   });
 
   it('still lets the form override win for the fields it covers', async () => {
@@ -387,7 +390,7 @@ describe('broker() settings the Sim Broker form does not cover', () => {
     expect((await core.run(SWAP_STRATEGY)).ok).toBe(true);
     const report = core.buildEndPayload('run1').report;
     expect(report?.initialCapital).toBe(50_000);
-    expect(report?.totalSwap).toBeLessThan(0); // script swaps survive the override
+    expect(report?.openSwap).toBeLessThan(0); // script swaps survive the override
   });
 
   it('runs on the form settings when broker() cannot be extracted', async () => {
@@ -421,7 +424,7 @@ describe('pristine broker seed parity (schema-driven form)', () => {
     expect((await core.run(MAKER_TAKER)).ok).toBe(true);
     const report = core.buildEndPayload('run1').report;
     expect(report?.broker?.feeModel).toBe('maker-taker');
-    expect(report?.totalCommission).toBeGreaterThan(0);
+    expect(report?.openCommission).toBeGreaterThan(0);
   });
 
   it('a seeded form edit keeps maker-taker fees (no lossy round-trip)', async () => {
@@ -436,7 +439,7 @@ describe('pristine broker seed parity (schema-driven form)', () => {
     const report = core.buildEndPayload('run1').report;
     expect(report?.initialCapital).toBe(50_000);
     expect(report?.broker?.feeModel).toBe('maker-taker');
-    expect(report?.totalCommission).toBeGreaterThan(0);
+    expect(report?.openCommission).toBeGreaterThan(0);
   });
 
   it('pristine labs run config matches raw broker() extraction', async () => {

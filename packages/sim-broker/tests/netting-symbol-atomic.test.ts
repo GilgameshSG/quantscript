@@ -61,7 +61,8 @@ describe('#162 netting is scoped to the order symbol', () => {
     b.beginBar(flatBar(2, 100), 2);
     expect(b.trade.positions().map(p => ({ side: p.side, qty: p.qty }))).toEqual([{ side: 'sell', qty: 2 }]);
     const r = b.finalize();
-    expect(r.closedTrades.map(t => t.qty)).toEqual([4, 2]); // close 4, residual 2 auto-closed at end
+    expect(r.closedTrades.map(t => t.qty)).toEqual([4]); // close 4; residual 2 stays open
+    expect(r.openTrades.map(t => ({ side: t.direction, qty: t.qty }))).toEqual([{ side: 'sell', qty: 2 }]);
     expect(r.activity.rejected.total).toBe(0);
   });
 });
@@ -82,7 +83,8 @@ describe('#163 unaffordable netting reversal is rejected atomically', () => {
     const r = b.finalize();
     expect(r.activity.rejected.total).toBe(1);
     expect(r.activity.rejected.topReason).toBe('insufficient margin');
-    expect(r.endOfDataAutoCloseCount).toBe(1); // long stayed open until end-of-data, not closed by the reversal
+    expect(r.endOfDataAutoCloseCount).toBe(0);
+    expect(r.openTrades.map(t => t.qty)).toEqual([8]); // long stays open at end of data
   });
 
   it('cash-spot sell beyond holdings leaves the holding open and charges no fee', () => {
@@ -103,7 +105,8 @@ describe('#163 unaffordable netting reversal is rejected atomically', () => {
     expect(ord2.filledQty).toBe(0);
     const r = b.finalize();
     expect(r.activity.rejected.topReason).toBe('insufficient holdings');
-    expect(r.endOfDataAutoCloseCount).toBe(1); // holding stayed open until end-of-data, not closed by the reversal
+    expect(r.endOfDataAutoCloseCount).toBe(0);
+    expect(r.openTrades.map(t => t.qty)).toEqual([4]); // holding stays open at end of data
   });
 
   it('an affordable margin reversal still closes and opens the residual', () => {
@@ -115,7 +118,8 @@ describe('#163 unaffordable netting reversal is rejected atomically', () => {
     b.beginBar(flatBar(2, 1000), 2);
     expect(b.trade.positions().map(p => ({ side: p.side, qty: p.qty }))).toEqual([{ side: 'sell', qty: 4 }]);
     const r = b.finalize();
-    expect(r.closedTrades.map(t => ({ side: t.direction, qty: t.qty }))).toEqual([{ side: 'buy', qty: 8 }, { side: 'sell', qty: 4 }]);
+    expect(r.closedTrades.map(t => ({ side: t.direction, qty: t.qty }))).toEqual([{ side: 'buy', qty: 8 }]);
+    expect(r.openTrades.map(t => ({ side: t.direction, qty: t.qty }))).toEqual([{ side: 'sell', qty: 4 }]);
     expect(r.activity.rejected.total).toBe(0);
   });
 

@@ -58,7 +58,8 @@ describe('cash-only holdings guard (issue #77)', () => {
 
     const result = engine.finalize();
     expect(result.activity.rejected.total).toBe(0);
-    expect(result.closedTrades).toHaveLength(2); // long + covering short, auto-closed at end
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(2); // long + covering short stay open
     expect(result.finalEquity).toBeCloseTo(100, 10);
   });
 
@@ -99,7 +100,8 @@ describe('free-margin pre-trade check (issue #78)', () => {
 
     const result = engine.finalize();
     expect(result.activity.rejected.total).toBe(0);
-    expect(result.closedTrades).toHaveLength(1);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
   });
 
   it('rejects a second entry once free margin is used up', () => {
@@ -113,7 +115,8 @@ describe('free-margin pre-trade check (issue #78)', () => {
     const result = engine.finalize();
     expect(result.activity.rejected.total).toBe(1);
     expect(result.activity.rejected.topReason).toBe('insufficient margin');
-    expect(result.closedTrades).toHaveLength(1);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
   });
 
   it('applies to leveraged shorts too', () => {
@@ -140,7 +143,8 @@ describe('free-margin pre-trade check (issue #78)', () => {
 
     const result = engine.finalize();
     expect(result.activity.rejected.total).toBe(1);
-    expect(result.closedTrades).toHaveLength(1);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
   });
 });
 
@@ -160,8 +164,9 @@ describe('rejected-order reporting (issue #79)', () => {
     expect(result.activity.ordersPlaced.total).toBe(2);
     expect(result.activity.rejected.total).toBe(1);
     expect(result.activity.rejected.topReason).toBe('insufficient margin');
-    // Reversal rejected atomically: the long stays open and is closed only by end-of-data.
-    expect(result.endOfDataAutoCloseCount).toBe(1);
-    expect(result.closedTrades).toHaveLength(1);
+    // Reversal rejected atomically: the long stays open; finalize no longer closes it.
+    expect(result.endOfDataAutoCloseCount).toBe(0);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
   });
 });

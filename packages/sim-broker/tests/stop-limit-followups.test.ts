@@ -71,8 +71,10 @@ describe('#164 modifying a triggered stop-limit keeps its trigger and submission
     expect(b.trade.modifyOrder({ orderId: placed.orderId!, price: 112.5 }).success).toBe(true);
     b.beginBar(mkBar(2, 113, 114, 112, 112.5), 2); // resting limit fills maker
     const r = b.finalize();
-    // entry 112.5 maker (0.1125) + exit 112.5 taker (0.45)
-    expect(r.metrics.totalCommission).toBeCloseTo(0.5625, 6);
+    // position stays open: the resting entry fill at 112.5 pays maker fee 0.1125
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openCommission).toBeCloseTo(0.1125, 6);
+    expect(r.metrics.totalCommission).toBe(0);
   });
 
   it('an invalid modify leaves the triggered order and its latch intact', () => {

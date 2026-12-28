@@ -90,8 +90,10 @@ describe('SimEngine partial close', () => {
       // Finalize and verify the closed leg exists in results
       const result = eng.finalize();
       const closedTrades = result.closedTrades;
-      // We have 1 partial-close leg + 1 end-of-data auto-close for the remainder = 2
-      expect(closedTrades).toHaveLength(2);
+      // 1 partial-close leg; the remainder stays open (no end-of-data auto-close)
+      expect(closedTrades).toHaveLength(1);
+      expect(result.openTrades).toHaveLength(1);
+      expect(result.openTrades[0].qty).toBe(2);
 
       const closedLeg = closedTrades.find(t => t.seqId !== origSeqId && t.closeQty === 2);
       expect(closedLeg).toBeDefined();
@@ -241,8 +243,10 @@ describe('SimEngine partial close', () => {
 
       const result = eng.finalize();
       const closed = result.closedTrades;
-      // 1 netting close leg + 1 end-of-data auto-close = 2
-      expect(closed).toHaveLength(2);
+      // 1 netting close leg; the reduced remainder stays open
+      expect(closed).toHaveLength(1);
+      expect(result.openTrades).toHaveLength(1);
+      expect(result.openTrades[0].qty).toBe(2);
       // The netting close leg should have qty 2
       const nettingLeg = closed.find(t => t.entryId === 'long' && t.closeQty === 2);
       expect(nettingLeg).toBeDefined();

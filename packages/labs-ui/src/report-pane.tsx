@@ -5,6 +5,7 @@ import type { LabsReportModel } from '@quantscript/sim-broker';
 import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@quantscript/analytics/annualisation';
 import { ReportCharts } from './report-charts';
 import { ClosedTradesTable } from './closed-trades-table';
+import { OpenPositionsTable } from './open-positions-table';
 import type { RunManifest, RunRecordStatus } from './run-record';
 
 interface ReportPaneProps {
@@ -241,6 +242,11 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
   const profitClass = pctClass(summary.netProfit);
   const closedCount = summary.closedTrades?.length ?? summary.totalTrades;
   const autoClosed = summary.endOfDataAutoCloseCount ?? 0;
+  const openTrades = summary.openTrades ?? [];
+  const openCount = summary.openPositionCount ?? openTrades.length;
+  const openPnl = summary.openPnl ?? 0;
+  const openSwap = summary.openSwap ?? 0;
+  const openCommission = summary.openCommission ?? 0;
   const currency = summary.broker?.currency ?? '';
   const ddClass = summary.maxDrawdownOpenPercent > 20 ? 'qs-bs-negative' : summary.maxDrawdownOpenPercent > 10 ? 'qs-bs-warn' : '';
   const window = windowForRisk(
@@ -309,7 +315,17 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
               {fmt(summary.netProfit)} {currency}
               <span className="qs-bs-hero-pct">({fmt(summary.netProfitPercent)}%)</span>
             </div>
+            <div className="qs-bs-subtitle">Closed trades only</div>
           </div>
+          {openCount > 0 && (
+            <div className="qs-bs-hero-card">
+              <div className="qs-bs-hero-label">Open P&amp;L</div>
+              <div className={`qs-bs-hero-value ${pctClass(openPnl)}`}>
+                {fmt(openPnl)} {currency}
+              </div>
+              <div className="qs-bs-subtitle">{openCount} open {openCount === 1 ? 'position' : 'positions'}</div>
+            </div>
+          )}
           <div className="qs-bs-hero-card">
             <div className="qs-bs-hero-label">Max Drawdown</div>
             <div className={`qs-bs-hero-value ${ddClass}`}>
@@ -337,10 +353,11 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
         </div>
 
         {closedCount === 0 && <p className="qs-bs-note">No closed trades. Win rate and profit factor are unavailable.</p>}
-        {autoClosed > 0 && <p className="qs-bs-note">The simulator closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
+        {autoClosed > 0 && <p className="qs-bs-note">Recorded under the old end-of-data policy: the simulator force-closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
         <ClosedTradesTable trades={summary.closedTrades} currency={currency} symbol={summary.symbol} onLocate={onLocateTrade} />
+        <OpenPositionsTable trades={openTrades} currency={currency} symbol={summary.symbol} />
 
         {summary.runParameters && (
           <details className="qs-run-parameters">
@@ -426,6 +443,15 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
 
               <span className="qs-bs-label">Final Equity</span>
               <span className="qs-bs-value">{fmt(summary.finalEquity)}</span>
+
+              <span className="qs-bs-label">Open P&amp;L</span>
+              <span className={`qs-bs-value ${pctClass(openPnl)}`}>{fmt(openPnl)}</span>
+
+              <span className="qs-bs-label">Open Swap</span>
+              <span className="qs-bs-value">{fmt(openSwap)}</span>
+
+              <span className="qs-bs-label">Open Entry Fees</span>
+              <span className="qs-bs-value">{fmt(openCommission)}</span>
 
               <span className="qs-bs-label">Min Balance</span>
               <span className="qs-bs-value">{fmt(summary.minimumBalance)}</span>

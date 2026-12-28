@@ -364,6 +364,61 @@ if (!summary && report?.lines) {
   summary.endOfDataAutoCloseCount = tradeFills.filter(f => f.kind === 'end_of_data').length;
 }
 
+// ── Open-position summary (positions stay open at end of data) ──────────────
+// New runs keep positions open: open P&L / swap / entry-fee scalars live on
+// run.summary (CLI) or run.report.open (.mjs). Legacy journals force-closed at
+// data end — their open* figures are zero and end_of_data fills mark the old
+// behaviour (still parsed above for compatibility).
+const reportOpen = report?.open ?? null;
+const lastSnapshot = snapshots.length ? snapshots[snapshots.length - 1] : null;
+const reportLines = report?.lines ?? [];
+const reportLineNum = (key) => {
+  const line = reportLines.find(l => l.startsWith(key + ':'));
+  if (!line) return null;
+  const m = line.split(':').slice(1).join(':').match(/-?[\d,]+(\.\d+)?/);
+  return m ? parseFloat(m[0].replace(/,/g, '')) : null;
+};
+const reportOpenPositionsLine = reportLines.find(l => l.startsWith('Open Positions:'));
+const reportOpenPositionsCount = reportOpenPositionsLine
+  ? parseInt((reportOpenPositionsLine.match(/Open Positions:\s*(\d+)/) ?? [])[1] ?? '', 10)
+  : NaN;
+const openPnl =
+  reportOpen?.openPnl ??
+  summary?.openPnl ??
+  reportLineNum('Open P&L') ??
+  (lastSnapshot?.openProfit ?? 0);
+const openSwap =
+  reportOpen?.openSwap ??
+  summary?.openSwap ??
+  reportLineNum('Open Swap') ??
+  0;
+const openCommission =
+  reportOpen?.openCommission ??
+  summary?.openCommission ??
+  reportLineNum('Open Commission') ??
+  0;
+const openPositionCount =
+  reportOpen?.openPositionCount ??
+  summary?.openPositionCount ??
+  (Number.isFinite(reportOpenPositionsCount) ? reportOpenPositionsCount : 0);
+const openPositions = Array.isArray(reportOpen?.positions) ? reportOpen.positions : [];
+const endOfDataPolicy =
+  manifest?.endOfDataPolicy ??
+  (reportOpen || summary?.openPnl != null
+    ? 'keep_open'
+    : (summary?.endOfDataAutoCloseCount ?? 0) > 0 ? 'auto_close' : 'unknown');
+if (summary) {
+  summary.openPnl = openPnl;
+  summary.openSwap = openSwap;
+  summary.openCommission = openCommission;
+  summary.openPositionCount = openPositionCount;
+  summary.openPositions = openPositions;
+  summary.endOfDataPolicy = endOfDataPolicy;
+  if (summary.endOfDataAutoCloseCount == null) {
+    summary.endOfDataAutoCloseCount = tradeFills.filter(f => f.kind === 'end_of_data').length;
+  }
+}
+
 // ── Format date as "1st Jan 2021" ───────────────────────────────────────────
 function formatDate(isoStr) {
   const d = new Date(isoStr);
@@ -480,6 +535,9 @@ if (summary) {
   out(`| Max Drawdown | ${dailyMaxDD.toFixed(2)}% | Profit Factor | ${pf == null ? 'inf' : pf.toFixed(2)} |`);
   out(`| Max DD (bar, MTM) | ${barMaxDD.toFixed(2)}%${barMaxDDDollars != null ? ' = $' + barMaxDDDollars.toFixed(0) : ''} | daily→bar sampling | ${ddSamplingRatio.toFixed(1)}× |`);
   out(`| Win Rate | ${wr.toFixed(1)}% | Total Trades | ${totalTr} |`);
+  if (openPositionCount > 0) {
+    out(`| Open P&L | $${openPnl.toFixed(2)} (${openPositionCount} open) | Open Swap / Entry Fees | $${openSwap.toFixed(2)} / $${openCommission.toFixed(2)} |`);
+  }
   out('');
   out('> "Max Drawdown" is daily (period-end sampling, standard fund reporting); "Max DD (bar, MTM)" is');
   out('> mark-to-market at every bar — the operational depth that can trigger a stop-out. Quote both.');
@@ -501,7 +559,9 @@ if (summary) {
   out(`| Profit Factor | ${m.profitFactor == null ? 'inf' : m.profitFactor.toFixed(2)} | Avg Win / Avg Loss | $${m.avgWin.toFixed(0)} / $${m.avgLoss.toFixed(0)} |`);
   out(`| Largest Win / Loss | $${m.largestWin.toFixed(0)} / $${m.largestLoss.toFixed(0)} | Sharpe / Sortino (daily) | ${fmtAnnualisedValue(sharpeDaily, dailyRatioStatus)} / ${fmtAnnualisedValue(sortinoDaily, dailyRatioStatus)} |`);
   out(`| Calmar (ann.) | ${fmtAnnualisedValue(calmarDaily, dailyRatioStatus)} (daily) / ${fmtAnnualisedValue(barCalmar, overallWindow.status)} (bar) | Total Trades | ${m.totalTrades} |`);
-  out(`| Auto-close / Stop-outs | ${summary.endOfDataAutoCloseCount} / ${summary.stopOutCount} | Initial Capital | $${summary.initialCapital.toFixed(0)} |`);
+  out(`| Legacy auto-close / Stop-outs | ${summary.endOfDataAutoCloseCount} / ${summary.stopOutCount} | Initial Capital | $${summary.initialCapital.toFixed(0)} |`);
+  out(`| Open P&L (price-only) | $${openPnl.toFixed(2)} | Open Positions | ${openPositionCount} |`);
+  out(`| Open Swap / Entry Fees | $${openSwap.toFixed(2)} / $${openCommission.toFixed(2)} | End-of-data policy | ${summary.endOfDataPolicy} |`);
   out(`| Final Equity | $${summary.finalEquity.toFixed(0)} | Minimum Balance | $${(m.minimumBalance ?? summary.initialCapital).toFixed(0)} |`);
   out('');
   out('> Sharpe/Sortino/Calmar use daily period-end returns, annualized (× √365). Max Drawdown is mark-to-market (open),');
@@ -564,8 +624,8 @@ if (visibleMonths.length) {
     ...(showLabelerRegime ? ['Labeler'] : []),
   ];
   out('\n═══ MONTHLY SUMMARY TABLE ═══');
-  out(`| Month | End Equity | Net P&L | Max DD% | Trades closed | Lots |${regimeHeaders.map(h => ` ${h} |`).join('')}`);
-  out(`|-------|-----------|---------|---------|-------|------|${regimeHeaders.map((h) => '-'.repeat(h.length + 2)).join('|')}${regimeHeaders.length ? '|' : ''}`);
+  out(`| Month | End Equity | Net P&L | Open P&L | Max DD% | Trades closed | Lots |${regimeHeaders.map(h => ` ${h} |`).join('')}`);
+  out(`|-------|-----------|---------|----------|---------|-------|------|${regimeHeaders.map((h) => '-'.repeat(h.length + 2)).join('|')}${regimeHeaders.length ? '|' : ''}`);
 
   let prevEquity = summary ? summary.initialCapital : 100000;
   for (const month of visibleMonths) {
@@ -586,7 +646,7 @@ if (visibleMonths.length) {
     ];
     const fmtTrades = tradeColumnsUnavailable ? 'n/a' : String(fills);
     const fmtLots = tradeColumnsUnavailable ? 'n/a' : lots.toFixed(2);
-    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fmtTrades} | ${fmtLots} |${regimeCells.map(c => ` ${c} |`).join('')}`);
+    out(`| ${month} | $${last.equity.toFixed(0)} | $${monthPnl.toFixed(0)} | $${(last.openProfit ?? 0).toFixed(0)} | ${worstIntraMonthDD.toFixed(2)}% | ${fmtTrades} | ${fmtLots} |${regimeCells.map(c => ` ${c} |`).join('')}`);
     prevEquity = last.equity;
   }
   if (tradeColumnsUnavailable) {
@@ -791,13 +851,28 @@ if (tradeFills.length) {
   const netPnlFromEquity = finalEquity != null ? finalEquity - initialCapital : null;
   const gap = netPnlFromEquity != null ? netPnlFromEquity - totalFillPnl : null;
 
+  const expectedOpen = openPnl + openSwap - openCommission;
+  const residual = gap != null ? gap - expectedOpen : null;
+
   out('\n═══ FILL P&L RECONCILIATION ═══');
   out('| Metric | Value |');
   out('|--------|-------|');
   out(`| Sum of trade.filled P&L | $${totalFillPnl.toFixed(2)} |`);
   if (netPnlFromEquity != null) out(`| Net P&L (equity - capital) | $${netPnlFromEquity.toFixed(2)} |`);
-  if (gap != null) out(`| Gap (fees/swap) | $${gap.toFixed(2)} |`);
+  out(`| Open P&L + Open Swap - Open Commission | $${expectedOpen.toFixed(2)} |`);
+  if (gap != null) out(`| Gap (fees/swap + open exposure) | $${gap.toFixed(2)} |`);
+  if (residual != null) out(`| Residual (should be ~0) | $${residual.toFixed(2)} |`);
   out(`| Total fills | ${tradeFills.length} |`);
+}
+
+// ── Open positions at end of data (from run.report.open.positions) ──────────
+if (openPositions.length) {
+  out('\n═══ OPEN POSITIONS (AT END OF DATA) ═══');
+  out('| Ticket | Entry | Side | Qty | Entry Price | Mark Price | Open P&L | Swap | Entry Fee |');
+  out('|--------|-------|------|-----|-------------|------------|----------|------|-----------|');
+  for (const p of openPositions) {
+    out(`| ${p.ticket ?? ''} | ${p.entryId ?? ''} | ${p.direction ?? ''} | ${p.qty ?? ''} | ${p.entryPrice != null ? Number(p.entryPrice).toFixed(2) : ''} | ${p.markPrice != null ? Number(p.markPrice).toFixed(2) : ''} | $${Number(p.openPnl ?? 0).toFixed(2)} | $${Number(p.swap ?? 0).toFixed(2)} | $${Number(p.commission ?? 0).toFixed(2)} |`);
+  }
 }
 
 // ── Interpretation & Analysis (self-contained, no cross-strategy comparison) ──
@@ -1123,6 +1198,10 @@ for (const raw of mdLines) {
     mdOut += '\n## Fill P&L Reconciliation\n\n';
     continue;
   }
+  if (l === '═══ OPEN POSITIONS (AT END OF DATA) ═══') {
+    mdOut += '\n## Open Positions (at End of Data)\n\n';
+    continue;
+  }
   if (l === '═══ INTERPRETATION AND ANALYSIS ═══') {
     mdOut += '\n## Interpretation and Analysis\n\n';
     continue;
@@ -1161,6 +1240,9 @@ if (interpretationText) {
     mdOut += `Calmar: ${fmtAnnualisedValue(m.calmarRatio, status, 2)}\n`;
     mdOut += `Initial Capital: ${summary.initialCapital.toFixed(2)}\n`;
     mdOut += `Final Equity: ${summary.finalEquity.toFixed(2)}\n`;
+    mdOut += `Open P&L: ${openPnl.toFixed(2)} (${openPositionCount} open)\n`;
+    mdOut += `Open Swap: ${openSwap.toFixed(2)}\n`;
+    mdOut += `Open Commission: ${openCommission.toFixed(2)}\n`;
     if ((m.totalTrades ?? 0) === 0) {
       mdOut += '  Annualised ratios need at least one closed trade.\n';
     } else if (status === 'insufficient') {

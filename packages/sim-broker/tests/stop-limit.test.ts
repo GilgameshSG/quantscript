@@ -89,8 +89,10 @@ describe('#161 maker/taker classification', () => {
     b.trade.createOrder({ symbol: 'XAUUSD', side: 'buy', type: 'stop_limit', qty: 1, stopPrice: 110, price: 112 });
     b.beginBar(rangeBar(1, 100, 115, 99, 114), 1);
     const r = b.finalize();
-    // entry 110 taker (0.44) + exit 114 taker (0.456)
-    expect(r.metrics.totalCommission).toBeCloseTo(0.896, 6);
+    // position stays open: the entry fill at 110 pays taker fee 0.004 * 110 * 1
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openCommission).toBeCloseTo(0.44, 6);
+    expect(r.metrics.totalCommission).toBe(0);
   });
 
   it('fill resting past the trigger bar is maker', () => {
@@ -100,8 +102,10 @@ describe('#161 maker/taker classification', () => {
     b.beginBar(rangeBar(1, 113, 115, 109, 114), 1); // trigger, rests
     b.beginBar(rangeBar(2, 111, 112, 110, 111), 2); // resting fill 111
     const r = b.finalize();
-    // entry 111 maker (0.111) + exit 111 taker (0.444)
-    expect(r.metrics.totalCommission).toBeCloseTo(0.555, 6);
+    // position stays open: the resting entry fill at 111 pays maker fee 0.001 * 111 * 1
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openCommission).toBeCloseTo(0.111, 6);
+    expect(r.metrics.totalCommission).toBe(0);
   });
 });
 

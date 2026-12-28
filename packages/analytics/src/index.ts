@@ -7,6 +7,7 @@ import { computeTradeMetrics } from './trade-metrics.ts';
 import { computeRiskMetrics } from './risk-metrics.ts';
 import { computeBenchmarkMetrics } from './benchmark-metrics.ts';
 import { computeDailyDealCounts } from './daily-deals.ts';
+import { computeOpenExposure } from './open-exposure.ts';
 
 export type {
   PerformanceInput,
@@ -27,6 +28,7 @@ export { computeTradeMetrics } from './trade-metrics.ts';
 export { computeRiskMetrics, computeBarsPerYear, measureBarsPerYear } from './risk-metrics.ts';
 export { computeBenchmarkMetrics } from './benchmark-metrics.ts';
 export { computeDailyDealCounts } from './daily-deals.ts';
+export { computeOpenExposure, type OpenExposure } from './open-exposure.ts';
 
 /**
  * Compute a comprehensive trading performance report.
@@ -97,6 +99,8 @@ export function computePerformanceReport(input: PerformanceInput): PerformanceRe
   const finalEquity = equityCurve.length > 0
     ? equityCurve[equityCurve.length - 1].equity
     : initialCapital;
+  const lastClose = candles.length > 0 ? candles[candles.length - 1].close : null;
+  const openExposure = computeOpenExposure(fills, lastClose);
 
   return {
     trades,
@@ -109,6 +113,9 @@ export function computePerformanceReport(input: PerformanceInput): PerformanceRe
       timeframe,
       initialCapital,
       finalEquity,
+      openPnl: openExposure.openPnl,
+      openPositionCount: openExposure.openPositionCount,
+      endOfDataPolicy: 'keep_open',
       startDate: candles.length > 0 ? candles[0].time : null,
       endDate: candles.length > 0 ? candles[candles.length - 1].time : null,
       totalBars: candles.length,

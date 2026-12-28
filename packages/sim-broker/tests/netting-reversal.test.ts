@@ -28,9 +28,11 @@ describe('#159 netting reversal fee applies to the residual and keeps the maker 
     b.trade.sell({ symbol: 'BTCUSD', qty: 6 });
     b.beginBar(flatBar(2, 100), 2);
     const r = b.finalize();
-    expect(r.closedTrades.map(t => t.commission)).toEqual([80, 40]);
-    expect(r.metrics.totalCommission).toBeCloseTo(120, 10);
-    expect(r.finalEquity).toBeCloseTo(9880, 10);
+    expect(r.closedTrades.map(t => t.commission)).toEqual([80]);
+    expect(r.metrics.totalCommission).toBeCloseTo(80, 10);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0].commission).toBeCloseTo(20, 10);
+    expect(r.finalEquity).toBeCloseTo(9900, 10);
   });
 
   it('maker-taker: resting limit reversal pays maker on the close leg and on the residual only', () => {
@@ -50,8 +52,10 @@ describe('#159 netting reversal fee applies to the residual and keeps the maker 
     b.beginBar(flatBar(2, 99), 2);
     b.beginBar(flatBar(3, 100), 3);
     const r = b.finalize();
-    expect(r.closedTrades.map(t => Number(t.commission.toFixed(6)))).toEqual([2.0, 1.0]);
-    expect(r.metrics.totalCommission).toBeCloseTo(3, 10);
+    expect(r.closedTrades.map(t => Number(t.commission.toFixed(6)))).toEqual([2.0]);
+    expect(r.metrics.totalCommission).toBeCloseTo(2.0, 10);
+    expect(r.openTrades).toHaveLength(1);
+    expect(r.openTrades[0].commission).toBeCloseTo(0.2, 10);
   });
 
   it('hedging mode control: an opposing sell opens a full 6-unit short and pays fee on all 6', () => {
@@ -70,8 +74,10 @@ describe('#159 netting reversal fee applies to the residual and keeps the maker 
     b.trade.sell({ symbol: 'BTCUSD', qty: 6 });
     b.beginBar(flatBar(2, 100), 2);
     const r = b.finalize();
-    expect(r.closedTrades.map(t => t.qty)).toEqual([4, 6]);
-    expect(r.metrics.totalCommission).toBeCloseTo(200, 10);
+    expect(r.closedTrades).toHaveLength(0);
+    expect(r.openTrades.map(t => t.qty).sort((a, b) => a - b)).toEqual([4, 6]);
+    expect(r.openCommission).toBeCloseTo(100, 10);
+    expect(r.metrics.totalCommission).toBe(0);
   });
 });
 

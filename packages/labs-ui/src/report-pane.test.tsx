@@ -206,7 +206,7 @@ describe('report overview and charts', () => {
     expect(html).toContain('First sample');
     expect(html).toContain('Highest equity');
     expect(html).toContain('Lowest equity');
-    expect(html).toContain('The simulator closed 1 position');
+    expect(html).toContain('Recorded under the old end-of-data policy: the simulator force-closed 1 position');
   });
 
   it('keeps the equity chart available when no trades close', () => {
@@ -217,6 +217,26 @@ describe('report overview and charts', () => {
     expect(html).toContain('No closed trades.');
     expect(html).toContain('Backtest equity and drawdown');
     expect(html).toContain('Annualised ratios need at least one closed trade.');
+  });
+});
+
+describe('ReportPane open positions', () => {
+  it('renders open positions and floating P&L separately from closed trades', () => {
+    const html = renderSummary({
+      ...makeSummary(), totalTrades: 0, closedTrades: [],
+      openPnl: 12.5, openSwap: -1.25, openCommission: 0.5, openPositionCount: 1,
+      openTrades: [{
+        ticket: 7, entryId: 'lot-1', direction: 'buy', qty: 2, symbol: 'XAUUSD',
+        entryPrice: 100, markPrice: 106.25, openPnl: 12.5, swap: -1.25, commission: 0.5,
+        entryTime: 1700000000,
+      } as unknown as NonNullable<LabsReportModel['openTrades']>[number]],
+    });
+    expect(html).toContain('Open positions');
+    expect(html).toContain('Mark price');
+    expect(html).toContain('+12.50');
+    expect(html).toContain('lot-1');
+    expect(html).toContain('Long');
+    expect(html).not.toContain('Recorded under the old end-of-data policy');
   });
 });
 

@@ -243,6 +243,12 @@ export interface PerformanceReport {
     startDate: number | null;
     endDate: number | null;
     totalBars: number;
+    /** Price-only floating P&L of positions still open at the final candle close (mid mark; excludes swap and exit commission). */
+    openPnl?: number;
+    /** Positions still open at the end of the replay (per positionId). */
+    openPositionCount?: number;
+    /** End-of-data policy under which this report was computed. */
+    endOfDataPolicy?: 'keep_open';
     /**
      * Which capital basis `equityCurve` is plotted in, and the dollar figure the
      * money columns are quoted in. Optional: absent on reports cached before it

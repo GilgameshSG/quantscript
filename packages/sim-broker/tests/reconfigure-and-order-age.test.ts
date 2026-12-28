@@ -31,21 +31,21 @@ describe('#143 reconfigure charges the new fee like a fresh engine', () => {
     const engine = new SimEngine(cfg(10000, 10));
     let r = runOnce(engine);
     expect(engine.config.initialCapital).toBe(10000);
-    expect(r.trades.length).toBe(1);
-    expect(r.metrics.totalCommission).toBeCloseTo(2, 10);
-    expect(r.finalEquity).toBeCloseTo(9998, 10);
+    expect(r.openTrades.length).toBe(1);
+    expect(r.openCommission).toBeCloseTo(1, 10);
+    expect(r.finalEquity).toBeCloseTo(9999, 10);
 
     engine.reconfigure(cfg(20000, 20));
     r = runOnce(engine);
     expect(engine.config.initialCapital).toBe(20000);
-    expect(r.trades.length).toBe(1);
-    expect(r.metrics.totalCommission).toBeCloseTo(4, 10);
-    expect(r.finalEquity).toBeCloseTo(19996, 10);
+    expect(r.openTrades.length).toBe(1);
+    expect(r.openCommission).toBeCloseTo(2, 10);
+    expect(r.finalEquity).toBeCloseTo(19998, 10);
 
     const fresh = runOnce(new SimEngine(cfg(20000, 20)));
-    expect(fresh.trades.length).toBe(1);
-    expect(fresh.metrics.totalCommission).toBeCloseTo(4, 10);
-    expect(fresh.finalEquity).toBeCloseTo(19996, 10);
+    expect(fresh.openTrades.length).toBe(1);
+    expect(fresh.openCommission).toBeCloseTo(2, 10);
+    expect(fresh.finalEquity).toBeCloseTo(19998, 10);
   });
 
   it('selecting zero fees after a paid run removes both sides', () => {

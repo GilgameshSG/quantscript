@@ -54,7 +54,8 @@ describe('cash-only affordability (issue #74)', () => {
     engine.beginBar(makeBar(3, 110), 3);
 
     const result = engine.finalize();
-    expect(result.closedTrades).toHaveLength(1);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
     expect(result.finalEquity).toBeCloseTo(110, 10);
     expect(result.activity.rejected.total).toBe(0);
   });
@@ -82,7 +83,8 @@ describe('cash-only affordability (issue #74)', () => {
     engine.beginBar(makeBar(2, 110), 2);
 
     const result = engine.finalize();
-    expect(result.closedTrades).toHaveLength(1);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
     expect(result.activity.rejected.total).toBe(1);
     expect(result.finalEquity).toBeCloseTo(50 + 110, 10);
   });
@@ -98,7 +100,8 @@ describe('cash-only affordability (issue #74)', () => {
     engine.beginBar(makeBar(2, 110), 2);
 
     const result = engine.finalize();
-    expect(result.closedTrades).toHaveLength(1);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
     expect(result.activity.rejected.total).toBe(0);
     expect(result.finalEquity).toBeCloseTo(120, 10);
   });
@@ -112,7 +115,8 @@ describe('cash-only affordability (issue #74)', () => {
     engine.beginBar(makeBar(2), 2); // S nets 1 against B (cash 100), residual 2 would be a naked short
 
     const result = engine.finalize();
-    expect(result.closedTrades).toHaveLength(1); // B closed at 100, pnl 0
+    expect(result.closedTrades).toHaveLength(0); // reversal rejected atomically; B stays open
+    expect(result.openTrades).toHaveLength(1);
     expect(result.activity.rejected.total).toBe(1);
     expect(result.activity.rejected.topReason).toBe('insufficient holdings');
     expect(result.finalEquity).toBeCloseTo(100, 10);
@@ -133,7 +137,8 @@ describe('cash-only affordability (issue #74)', () => {
     engine.beginBar(makeBar(3), 3); // D fills
 
     const result = engine.finalize();
-    expect(result.closedTrades).toHaveLength(2); // A and D (auto-closed at end)
+    expect(result.closedTrades).toHaveLength(1); // A closed by C; D stays open
+    expect(result.openTrades).toHaveLength(1);
     expect(result.activity.rejected.total).toBe(0);
     expect(result.finalEquity).toBeCloseTo(100, 10);
   });

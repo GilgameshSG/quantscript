@@ -107,11 +107,16 @@ export function computeMetrics(
   const sortinoRatio = annualizable ? computeSortinoRatio(closedTrades, initialCapital) : null;
 
   if (totalTrades === 0) {
+    // Open-only runs (positions kept open at end of data) still carry a
+    // mark-to-market equity curve, so daily/monthly drawdown stays meaningful.
+    const hasOpenExposure = equityHistory.some(s => s.positionSize !== 0 || s.openProfit !== 0);
     return {
       ...emptyMetrics(initialCapital),
       maxDrawdownClosed, maxDrawdownClosedPercent,
       maxDrawdownOpen, maxDrawdownOpenPercent,
       worstOpenPnl, minimumBalance, maxDrawdownDurationBars,
+      daily: hasOpenExposure ? computeAggregatedRiskMetrics(equityHistory, 'daily', initialCapital) : null,
+      monthly: hasOpenExposure ? computeAggregatedRiskMetrics(equityHistory, 'monthly', initialCapital) : null,
       // No closed trades means no return observations: ratios are N/A regardless of span.
       sharpeRatio: null, sortinoRatio: null, calmarRatio: null,
       annualisationStatus: window.status,

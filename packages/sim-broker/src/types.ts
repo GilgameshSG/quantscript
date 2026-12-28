@@ -121,6 +121,10 @@ export interface Trade {
   comment?: string;
   /** Sequential ID for ordering. */
   seqId: number;
+  /** Floating price-only P&L at the last bar's exit-side mark (set on open trades by finalize). */
+  openPnl?: number;
+  /** Exit-side mark price used for openPnl (set on open trades by finalize). */
+  markPrice?: number;
 }
 
 // ── Strategy Config ──────────────────────────────────────────────────────────────
@@ -305,8 +309,16 @@ export interface TradingResult {
   initialCapital: number;
   /** Positions force-closed by margin liquidation (stop-out) during the run. */
   stopOutCount: number;
-  /** Open positions auto-closed at the last bar because the data ended. */
+  /** Positions auto-closed at the last bar. Retained for compatibility; the engine keeps positions open, so always 0. */
   endOfDataAutoCloseCount: number;
+  /** Price-only floating P&L of open positions at the last bar's exit-side mark (excludes exit commission). */
+  openPnl: number;
+  /** Swap accrued on open positions (already reflected in cash/equity). */
+  openSwap: number;
+  /** Entry commissions already paid on open positions (already deducted from cash/equity). */
+  openCommission: number;
+  /** Number of positions still open at the end of data. */
+  openPositionCount: number;
   /** Aggregate order/rejection/fill/volume counters for the backtest report. */
   activity: ActivityStats;
 }

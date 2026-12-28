@@ -18,8 +18,8 @@ describe('aggregated drawdown duration on a flat equity curve (issue #127)', () 
       if (i === 0) e.order('one', 'buy', 1, 'fixed');
     }
 
-    const { metrics: m, equityCurve: c, trades } = e.finalize();
-    expect(trades).toHaveLength(1);
+    const { metrics: m, equityCurve: c, openTrades } = e.finalize();
+    expect(openTrades).toHaveLength(1);
     expect(c).toHaveLength(90);
     expect(Math.min(...c.map(s => s.equity))).toBe(10_000);
     expect(Math.max(...c.map(s => s.equity))).toBe(10_000);

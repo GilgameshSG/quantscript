@@ -58,11 +58,13 @@ describe('SimEngine MT5 swap charging', () => {
     expect(engine.getCash()).toBeCloseTo(cashBefore - 9.19, 10);
     expect(engine.getOpenTrades()[0].swap).toBeCloseTo(-9.19, 10);
 
-    // Swap realizes into trade pnl and metrics on close (end-of-data auto-close).
+    // Position stays open: accrued swap is reported as openSwap and already in equity.
     const result = engine.finalize();
-    expect(result.metrics.totalSwap).toBeCloseTo(-9.19, 10);
-    expect(result.closedTrades[0].pnl).toBeCloseTo(-9.19, 10); // flat price → pnl is swap only
-    expect(result.metrics.netProfit).toBeCloseTo(-9.19, 10);
+    expect(result.openTrades).toHaveLength(1);
+    expect(result.openSwap).toBeCloseTo(-9.19, 10);
+    expect(result.metrics.totalSwap).toBe(0);
+    expect(result.metrics.netProfit).toBeCloseTo(0, 10);
+    expect(result.finalEquity).toBeCloseTo(100_000 - 9.19, 10);
   });
 
   it('charges 3x on the swap3Day rollover (Wed→Thu) and 1x on Friday→Monday', () => {
@@ -95,8 +97,10 @@ describe('SimEngine MT5 swap charging', () => {
     expect(engine.getOpenTrades()[0].swap).toBeCloseTo(4.9, 10);
 
     const result = engine.finalize();
-    expect(result.metrics.totalSwap).toBeCloseTo(4.9, 10);
-    expect(result.closedTrades[0].pnl).toBeCloseTo(4.9, 10);
+    expect(result.openTrades).toHaveLength(1);
+    expect(result.openSwap).toBeCloseTo(4.9, 10);
+    expect(result.metrics.totalSwap).toBe(0);
+    expect(result.finalEquity).toBeCloseTo(100_000 + 4.9, 10);
   });
 
   it('charges once per calendar day and accumulates across multiple rollovers', () => {
@@ -124,7 +128,7 @@ describe('SimEngine MT5 swap charging', () => {
 
     const result = engine.finalize();
     expect(result.metrics.totalSwap).toBe(0);
-    expect(result.closedTrades[0].pnl).toBe(0);
+    expect(result.openTrades[0].swap ?? 0).toBe(0);
   });
 
   // ── MT5 EnSwapMode parity ──────────────────────────────────────────────────────

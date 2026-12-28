@@ -140,19 +140,19 @@ describe('SimEngine two-sided fee charging', () => {
     expect(closed[0].commission).toBeCloseTo(0.10 + 0.11, 10);
   });
 
-  it('end-of-data auto-close charges the exit leg too (QP-002)', () => {
+  it('end-of-data keeps the position open and charges no exit leg (QP-002)', () => {
     const engine = createEngine({ executionOverrides: { fee_model: 'per-lot', per_lot_fee: 10 } });
     engine.beginBar(makeBar(), 0);
     engine.order('entry', 'buy', 2, 'fixed'); // no bracket → still open at end of data
     engine.beginBar(makeBar(), 1); // entry @ 100 → $20 entry fee (no symbol → 2 lots)
 
-    const result = engine.finalize(); // auto-close @ 100 → $20 exit fee
-    const closed = result.closedTrades;
-    expect(closed).toHaveLength(1);
-    expect(closed[0].commission).toBe(40);
-    expect(closed[0].pnl).toBeCloseTo(-40, 10);
-    expect(engine.getNetProfit()).toBeCloseTo(-40, 10);
-    expect(result.metrics.totalCommission).toBe(40);
+    const result = engine.finalize(); // position stays open — no exit fill, no exit fee
+    expect(result.closedTrades).toHaveLength(0);
+    expect(result.openTrades).toHaveLength(1);
+    expect(result.openCommission).toBeCloseTo(20, 10);
+    expect(result.metrics.totalCommission).toBe(0);
+    expect(result.finalEquity).toBeCloseTo(engine.getInitialCapital() - 20, 10);
+    expect(engine.getNetProfit()).toBeCloseTo(0, 10);
   });
 
   it('margin liquidation charges the exit leg too', () => {
@@ -192,12 +192,11 @@ describe('crypto-spot default maker-taker fees', () => {
     });
     engine.setExecutionMode('backtest');
     engine.beginBar(makeBar(), 0);
-    engine.order('entry', 'buy', 10, 'fixed'); // 10 units @ 100 = 1,000 notional
+    engine.order('entry', 'buy', 10, 'fixed', undefined, undefined, undefined, undefined, undefined, 110); // TP at 110
     engine.beginBar(makeBar(), 1); // market entry @ 100 → taker 0.1% = $1.00
-    engine.beginBar(makeBar({ open: 110, high: 110, low: 110, close: 110 }), 2);
+    engine.beginBar(makeBar({ open: 110, high: 110, low: 110, close: 110 }), 2); // TP fires @ 110 → taker 0.1% = $1.10
 
     const result = engine.finalize();
-    // finalize() marks the open position out at 110: entry fee $1.00 + exit fee $1.10.
     expect(result.metrics.totalCommission).toBeCloseTo(1 + 1.1, 6);
   });
 

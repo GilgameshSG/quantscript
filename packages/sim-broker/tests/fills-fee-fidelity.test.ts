@@ -81,31 +81,27 @@ describe('SimBroker fills fee fidelity', () => {
 });
 
 describe('SimBroker auto-close and liquidation fills', () => {
-  it('end-of-data auto-close appears in fills() with its exit fee and reconciles', () => {
+  it('keeps an end-of-data position open: no synthetic exit fill or exit fee', () => {
     const broker = makeBroker({ fee_model: 'per-lot', per_lot_fee: 10 });
     broker.beginBar(makeBar(), 0);
     broker.trade.buy({ symbol: 'XAUUSD', qty: 100 }); // no bracket → still open at end
     broker.beginBar(makeBar(), 1); // entry fills @ 100 → $10 entry fee
 
-    // Before finalize the close has not happened: only the entry fill exists.
     expect(broker.trade.fills()).toHaveLength(1);
 
-    const result = broker.finalize(); // auto-close @ 100 → $10 exit fee
-    expect(result.endOfDataAutoCloseCount).toBe(1);
+    const result = broker.finalize(); // position stays open — no auto-close
+    expect(result.endOfDataAutoCloseCount).toBe(0);
+    expect(result.openTrades).toHaveLength(1);
+    expect(result.openCommission).toBeCloseTo(10, 10);
 
     const fills = broker.trade.fills();
-    expect(fills).toHaveLength(2);
-    const [entry, exit] = fills;
+    expect(fills).toHaveLength(1);
+    const [entry] = fills;
     expect(entry.entryType).toBe('IN');
     expect(entry.fee).toBeCloseTo(10, 10);
-    expect(exit.entryType).toBe('OUT');
-    expect(exit.fee).toBeCloseTo(10, 10);
 
-    const closed = result.closedTrades;
-    expect(closed).toHaveLength(1);
-    expect(closed[0].commission).toBeCloseTo(20, 10);
-    expect(fills.reduce((s, f) => s + f.fee, 0)).toBeCloseTo(closed[0].commission, 10);
-    expect(exit.pnl).toBeCloseTo(closed[0].pnl, 10);
+    expect(result.closedTrades).toHaveLength(0);
+    expect(fills.reduce((s, f) => s + f.fee, 0)).toBeCloseTo(result.openCommission, 10);
   });
 
   it('margin liquidation appears in fills() with its exit fee and reconciles', () => {

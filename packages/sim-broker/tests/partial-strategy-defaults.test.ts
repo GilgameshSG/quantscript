@@ -108,9 +108,9 @@ describe('#149 explicit-undefined scalar config never clobbers a default', () =>
     b.trade.buy({ symbol: 'BTCUSD', qty: 1 });
     b.beginBar(flatBar(1, 100), 1);
     const r = b.finalize();
-    expect(r.closedTrades.length).toBe(1);
-    expect(Number.isFinite(r.closedTrades[0].entryPrice)).toBe(true);
-    expect(Number.isFinite(r.closedTrades[0].commission)).toBe(true);
+    expect(r.openTrades.length).toBe(1);
+    expect(Number.isFinite(r.openTrades[0].entryPrice)).toBe(true);
+    expect(Number.isFinite(r.openTrades[0].commission)).toBe(true);
   });
 
   it('reconfigure also drops explicit undefined', () => {

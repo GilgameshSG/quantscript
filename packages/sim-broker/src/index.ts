@@ -220,7 +220,7 @@ export { computeMetrics } from './metrics.ts';
 
 // ── Report Builder ───────────────────────────────────────────────────────────────
 export { buildReport } from './report.ts';
-export type { BacktestReport, ReportContext } from './report.ts';
+export type { BacktestReport, OpenSection, OpenPositionRow, ReportContext } from './report.ts';
 
 // ── Labs Report Model ────────────────────────────────────────────────────────────
 export { buildLabsReport } from './labs-report.ts';

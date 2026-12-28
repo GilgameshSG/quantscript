@@ -92,6 +92,18 @@ function describeBroker(cfg: StrategyConfig, resolvedAxes?: LabsResolvedAxes): L
 export interface LabsReportModel {
   equityCurve?: Pick<EquitySnapshot, 'time' | 'equity' | 'netProfit'>[];
   closedTrades?: (Trade & { entryTime?: number; exitTime?: number })[];
+  /** Positions still open at the end of data (kept open; never force-closed). */
+  openTrades?: (Trade & { entryTime?: number })[];
+  /** Price-only floating P&L of open positions at the exit-side mark. */
+  openPnl?: number;
+  /** Swap accrued on open positions (already in equity). */
+  openSwap?: number;
+  /** Entry commission already paid on open positions (already in equity). */
+  openCommission?: number;
+  /** Number of positions still open at the end of data. */
+  openPositionCount?: number;
+  /** End-of-data policy the engine applied (legacy records force-closed). */
+  endOfDataPolicy?: 'keep_open' | 'auto_close';
   endOfDataAutoCloseCount?: number;
   runParameters?: {
     strategy: string;
@@ -168,6 +180,15 @@ export function buildLabsReport(
       entryTime: timeByBar.get(trade.entryBar),
       exitTime: trade.exitBar === undefined ? undefined : timeByBar.get(trade.exitBar),
     })),
+    openTrades: (trading.openTrades ?? []).map(trade => ({
+      ...trade,
+      entryTime: timeByBar.get(trade.entryBar),
+    })),
+    openPnl: trading.openPnl ?? 0,
+    openSwap: trading.openSwap ?? 0,
+    openCommission: trading.openCommission ?? 0,
+    openPositionCount: trading.openPositionCount ?? (trading.openTrades ?? []).length,
+    endOfDataPolicy: trading.endOfDataAutoCloseCount > 0 ? 'auto_close' : 'keep_open',
     endOfDataAutoCloseCount: trading.endOfDataAutoCloseCount,
     symbol: ctx.symbol ?? '',
     timeframe: ctx.timeframe ?? '',

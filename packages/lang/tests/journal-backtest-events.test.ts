@@ -95,9 +95,8 @@ describe('backtest journal event coverage', () => {
     expect(submitted.data.qty).toBe(1);
     expect(submitted.data.orderType).toBe('market');
 
-    // Entry fill is captured by trade.filled (order.filled removed — sim always fills)
+    // Entry fill is captured by trade.filled when emitted (order.filled removed — sim always fills)
     const filled = events.find(e => e.type === 'trade.filled');
-    // trade.filled may not exist for a simple buy-and-hold that auto-closes at EOD
     if (filled) {
       expect(filled.data.side).toBe('buy');
       expect(typeof filled.data.price).toBe('number');
@@ -105,33 +104,22 @@ describe('backtest journal event coverage', () => {
     }
   });
 
-  it('emits auto-close events at end of data', async () => {
+  it('emits no synthetic auto-close events at end of data', async () => {
     const { events } = await runWithJournal(BUY_ONCE_SCRIPT);
 
-    const warning = events.find(e => e.type === 'broker.warning');
-    expect(warning).toBeDefined();
-    expect(String(warning!.data.message)).toContain('auto-clos');
-
-    const closed = events.filter(e => e.type === 'position.closed');
-    expect(closed).toHaveLength(1);
-    expect(closed[0].data.reason).toBe('end_of_data_auto_close');
-    expect(closed[0].data.side).toBe('buy');
-    expect(closed[0].data.qty).toBe(1);
-    expect(typeof closed[0].data.pnl).toBe('number');
+    expect(events.find(e => e.type === 'broker.warning')).toBeUndefined();
+    expect(events.filter(e => e.type === 'position.closed')).toHaveLength(0);
+    const filled = events.filter(e => e.type === 'trade.filled' && e.data.kind === 'end_of_data');
+    expect(filled).toHaveLength(0);
   });
 
-  it('publishes the final-bar exit alongside the entry for chart consumers', async () => {
-    const { interpreter, bars } = await runWithJournal(BUY_ONCE_SCRIPT);
+  it('keeps the entry and publishes no synthetic final-bar exit for chart consumers', async () => {
+    const { interpreter } = await runWithJournal(BUY_ONCE_SCRIPT);
     const trades = interpreter.getFrameModel().outputs.trades;
     const entry = trades.find(event => event.kind === 'entry_filled');
     expect(entry).toBeDefined();
     const exits = trades.filter(event => event.kind === 'exit_filled');
-    expect(exits).toHaveLength(1);
-    expect(exits[0]).toMatchObject({
-      tradeId: entry!.tradeId,
-      barIndex: bars.length - 1,
-      price: bars.at(-1)!.close,
-    });
+    expect(exits).toHaveLength(0);
   });
 
   it('hides DEBUG order events when the journal level is INFO', async () => {
@@ -139,9 +127,9 @@ describe('backtest journal event coverage', () => {
     const types = events.map(e => e.type);
 
     expect(types).not.toContain('order.submitted');
-    // DEBUG-level engine events are hidden at INFO; only NOTICE+ survive
-    expect(types).not.toContain('order.submitted');
-    expect(types).toContain('position.closed');
+    // DEBUG-level engine events are hidden at INFO; only NOTICE+/INFO survive
+    expect(types).toContain('run.summary');
+    expect(types).not.toContain('position.closed');
   });
 });
 
@@ -157,12 +145,24 @@ describe('run.summary', () => {
     expect(summary!.data.metrics).toEqual(round4(trading!.metrics));
     expect(summary!.data.initialCapital).toBe(trading!.initialCapital);
     expect(summary!.data.finalEquity).toBe(round4(trading!.finalEquity));
+    expect(summary!.data.openPnl).toBe(round4(trading!.openPnl));
+    expect(summary!.data.openSwap).toBe(round4(trading!.openSwap));
+    expect(summary!.data.openCommission).toBe(round4(trading!.openCommission));
+    expect(summary!.data.openPositionCount).toBe(trading!.openPositionCount);
+    expect(summary!.data.finalPositionSize).toBe(round4(trading!.finalPositionSize));
     expect(summary!.data.symbol).toBe('TEST');
     expect(summary!.data.timeframe).toBe('1h');
     expect(summary!.data.barCount).toBe(bars.length);
     // Dates are ISO strings, not unix seconds
     expect(summary!.data.startTime).toBe(new Date(bars[0].time * 1000).toISOString());
     expect(summary!.data.endTime).toBe(new Date(bars[bars.length - 1].time * 1000).toISOString());
+  });
+
+  it('run.manifest records the keep_open end-of-data policy', async () => {
+    const { events } = await runWithJournal(BUY_ONCE_SCRIPT);
+    const manifest = events.find(e => e.type === 'run.manifest');
+    expect(manifest).toBeDefined();
+    expect(manifest!.data.endOfDataPolicy).toBe('keep_open');
   });
 
   it('run.summary precedes run.ended, whose tradeCount is the closed-trade count', async () => {

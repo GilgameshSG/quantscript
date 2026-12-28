@@ -1959,14 +1959,16 @@ export class QuantScriptInterpreter {
       // errors would otherwise leave executionState at 'done'.
       this.frameModel.state.executionState = this.runtimeCtx.errorCount > 0 ? 'error' : 'done';
       this.frameModel.state.scriptMetadata = this.buildScriptMetadata();
-      // Only auto-close open trades in backtest mode (single-shot execution).
-      // Forwardtest mode: positions must persist across polling re-executions — finalize would
-      // close them immediately, making trade.positions() empty on the next poll.
-      // Live mode: BrokerStateSync manages the trade lifecycle.
+      // Finalize backtest results in backtest mode (single-shot execution):
+      // compute metrics + the final mark-to-market snapshot. Open positions stay
+      // open in the result — the engine never force-closes at end of data.
+      // Forwardtest mode: positions must persist across polling re-executions;
+      // live mode: BrokerStateSync manages the trade lifecycle.
       this.frameModel.outputs.trading = (this.engineLifecycle.tradingEngine && this.mode === 'backtest')
         ? this.engineLifecycle.tradingEngine.finalize() ?? null
         : null;
-      // Finalization can emit exit fills for positions closed on the last candle.
+      // Keep events (including fills emitted on the last candle, e.g. genuine exits)
+      // aligned with the finalized trading result.
       this.frameModel.outputs.trades = this.engineLifecycle.tradingEngine ? this.engineLifecycle.tradingEngine.getEvents() : [];
       this.frameModel.outputs.inputs = this.inputRegistry.getDefinitions().map(
         (def): SerializableInputDefinition => ({
@@ -2010,6 +2012,7 @@ export class QuantScriptInterpreter {
           this.runLogger.emit('run.manifest', 'INFO', 'engine', {
             strategyFile: this.sourceFile,
             portFile: null,
+            endOfDataPolicy: 'keep_open',
             scriptName: this.frameModel.state.scriptMetadata?.name ?? null,
             symbol: mSymbol,
             timeframe: this.frameModel.input.series?.timeframe ?? null,
@@ -2046,6 +2049,11 @@ export class QuantScriptInterpreter {
             finalEquity: trading.finalEquity,
             stopOutCount: trading.stopOutCount,
             endOfDataAutoCloseCount: trading.endOfDataAutoCloseCount,
+            openPnl: trading.openPnl,
+            openSwap: trading.openSwap,
+            openCommission: trading.openCommission,
+            openPositionCount: trading.openPositionCount,
+            finalPositionSize: trading.finalPositionSize,
             activity: trading.activity,
             symbol: this.frameModel.input.series?.instrument.symbol ?? null,
             timeframe: this.frameModel.input.series?.timeframe ?? null,

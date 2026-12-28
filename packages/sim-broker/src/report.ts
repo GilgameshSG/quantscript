@@ -39,6 +39,34 @@ export interface ReportContext {
   inputs?: string[];
 }
 
+/** One position still open at the end of data. */
+export interface OpenPositionRow {
+  ticket: number;
+  entryId: string;
+  symbol?: string;
+  direction: 'buy' | 'sell';
+  qty: number;
+  entryPrice: number;
+  markPrice: number;
+  /** Price-only floating P&L at the exit-side mark. */
+  openPnl: number;
+  /** Accrued swap (already in equity). */
+  swap: number;
+  /** Entry commission already paid (already in equity). */
+  commission: number;
+  entryTime?: number;
+}
+
+/** Open-position summary reported separately from closed-trade metrics. */
+export interface OpenSection {
+  openPnl: number;
+  openSwap: number;
+  openCommission: number;
+  openPositionCount: number;
+  openPositionSize: number;
+  positions: OpenPositionRow[];
+}
+
 /** Structured backtest report — rendered to console (text lines) and as run.summary (JSON). */
 export interface BacktestReport {
   /** Human-readable report lines (printed to console). */
@@ -49,6 +77,8 @@ export interface BacktestReport {
   risk: Record<string, number | null> | null;
   /** Account section: initial capital / final equity (null when no trading). */
   account: { initialCapital: number; finalEquity: number } | null;
+  /** Open-position section at end of data. */
+  open: OpenSection | null;
   /** Activity section: order/fill/volume aggregation. */
   activity: ActivityStats | null;
   /** Resolved script inputs as label=value strings. */
@@ -95,6 +125,28 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
   const { metrics, initialCapital, finalEquity, activity } = result;
   const separator = '━'.repeat(48);
   const lines: string[] = [];
+  const timeByBar = new Map(result.equityCurve.map(({ barIndex, time }) => [barIndex, time]));
+  const openPositions: OpenPositionRow[] = (result.openTrades ?? []).map(trade => ({
+    ticket: trade.ticket,
+    entryId: trade.entryId,
+    symbol: trade.symbol,
+    direction: trade.direction,
+    qty: trade.qty,
+    entryPrice: trade.entryPrice,
+    markPrice: trade.markPrice ?? trade.entryPrice,
+    openPnl: trade.openPnl ?? 0,
+    swap: trade.swap ?? 0,
+    commission: trade.commission ?? 0,
+    entryTime: timeByBar.get(trade.entryBar),
+  }));
+  const open: OpenSection = {
+    openPnl: result.openPnl ?? 0,
+    openSwap: result.openSwap ?? 0,
+    openCommission: result.openCommission ?? 0,
+    openPositionCount: result.openPositionCount ?? openPositions.length,
+    openPositionSize: result.finalPositionSize ?? 0,
+    positions: openPositions,
+  };
 
   // ── Chart model summary ─────────────────────────────────────────────────────
   lines.push('');
@@ -214,6 +266,17 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
   lines.push(`Final Equity: ${finalEquity.toFixed(2)}`);
   lines.push(`Minimum Balance: ${m.minimumBalance.toFixed(2)}`);
 
+  // ── Open Positions ──────────────────────────────────────────────────────────
+  lines.push(`━━━ Open Positions ${'━'.repeat(30)}`);
+  lines.push(`Open P&L: ${open.openPnl.toFixed(2)} (price-only at exit-side mark; excludes exit commission)`);
+  lines.push(`Open Swap: ${open.openSwap.toFixed(2)} (accrued; already in equity)`);
+  lines.push(`Open Commission: ${open.openCommission.toFixed(2)} (entry fees already paid; already in equity)`);
+  lines.push(`Open Positions: ${open.openPositionCount} (net size ${open.openPositionSize.toFixed(4)})`);
+  for (const p of open.positions) {
+    lines.push(`  ${p.direction} ${p.qty} ${p.symbol ?? ''} @ ${p.entryPrice.toFixed(2)} -> ${p.markPrice.toFixed(2)} | P&L ${p.openPnl.toFixed(2)}${p.entryId ? ` | ${p.entryId}` : ''}`);
+  }
+  lines.push(`  Equity = Capital + Net Profit + Open P&L + Open Swap - Open Commission`);
+
   // ── Activity ────────────────────────────────────────────────────────────────
   if (activity) {
     lines.push(`━━━ Activity ${'━'.repeat(36)}`);
@@ -238,6 +301,7 @@ export function buildReport(result: TradingResult, ctx: ReportContext = {}): Bac
     metrics: m,
     risk,
     account,
+    open,
     activity: activity ?? null,
     inputLabels: ctx.inputs ?? [],
   };

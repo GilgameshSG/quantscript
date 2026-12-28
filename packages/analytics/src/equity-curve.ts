@@ -15,6 +15,8 @@ import type { EquityCurvePoint } from './types.ts';
  *    - BUY: cash -= qty * price + commission, positionQty += qty
  *    - SELL: cash += qty * price - commission, positionQty -= qty
  * 4. Compute mark-to-market equity: cash + positionQty * candle.close
+ *    (open positions marked at the bar close — mid convention, no spread,
+ *    swap or exit commission — so terminal equity includes floating P&L)
  * 5. Track running peak equity and compute drawdown.
  *
  * @param fills Chronologically sorted fills/deals from the broker.

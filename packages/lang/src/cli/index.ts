@@ -22,7 +22,7 @@ import { CsvCandlesAdapter, ParquetCandlesAdapter } from '@quantscript/data';
 import { fetchCandlesChunked, fetchCandlesBackfill } from '@quantscript/data';
 import { parseTimeframeToSeconds } from '@quantscript/data';
 import type { PerformanceMetrics } from '../trading/types.ts';
-import { buildReport } from '@quantscript/sim-broker';
+import { buildReport, type OpenSection, type ActivityStats } from '@quantscript/sim-broker';
 import { SecondaryFeedManager } from '../secondary-feed-manager.ts';
 import { createPlatformDataRequestTransport } from '../data-request-platform.ts';
 
@@ -779,7 +779,7 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
       console.log('\n');
       log(`Shutting down paper mode...`, LogLevel.INFO, 'status');
       if (pollTimer) clearInterval(pollTimer);
-      // Finalize: close any remaining open positions and print performance summary
+      // Finalize: print performance summary; positions stay open (matching live)
       const engine = interpreter.getTradingEngine();
       if (engine) {
         engine.finalize();
@@ -916,6 +916,11 @@ async function run1Command(filePath: string, opts: Run1Options): Promise<void> {
         finalEquity: trading?.finalEquity ?? null,
         stopOutCount: trading?.stopOutCount ?? null,
         endOfDataAutoCloseCount: trading?.endOfDataAutoCloseCount ?? null,
+        openPnl: trading?.openPnl ?? null,
+        openSwap: trading?.openSwap ?? null,
+        openCommission: trading?.openCommission ?? null,
+        openPositionCount: trading?.openPositionCount ?? null,
+        finalPositionSize: trading?.finalPositionSize ?? null,
         activity: trading?.activity ?? null,
         symbol: series.instrument.symbol || null,
         timeframe: series.timeframe || null,
@@ -970,6 +975,10 @@ interface BacktestReport {
   risk: Record<string, number | null> | null;
   /** Account section: initial capital / final equity (null when no trading). */
   account: { initialCapital: number; finalEquity: number } | null;
+  /** Open-position section at end of data (null when no trading). */
+  open: OpenSection | null;
+  /** Activity section: order/fill/volume aggregation. */
+  activity: ActivityStats | null;
   /** Resolved script inputs as label=value strings. */
   inputs: string[];
 }
@@ -1029,7 +1038,7 @@ function buildBacktestReport(
         chartSummary: chartParts.join(', '),
         inputs: inputStrs,
       })
-    : { lines: [], metrics: null, risk: null, account: null, activity: null, inputLabels: inputStrs };
+    : { lines: [], metrics: null, risk: null, account: null, open: null, activity: null, inputLabels: inputStrs };
 
   // Splice in CLI-only Backtest Inputs section before Backtest Results
   if (trading || (inputs && inputs.length > 0)) {
@@ -1053,6 +1062,8 @@ function buildBacktestReport(
     metrics: base.metrics,
     risk: base.risk,
     account: base.account,
+    open: base.open,
+    activity: base.activity,
     inputs: base.inputLabels,
   };
 }

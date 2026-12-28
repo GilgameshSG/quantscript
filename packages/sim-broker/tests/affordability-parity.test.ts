@@ -45,12 +45,12 @@ describe('affordability at the exact balance (issue #80)', () => {
 
       const exact = runAtBoundary(marginModel, 110);
       expect(exact.activity.rejected.total).toBe(0);
-      expect(exact.closedTrades).toHaveLength(1);
+      expect(exact.openTrades).toHaveLength(1);
       expect(exact.finalEquity).toBeCloseTo(110, 10);
 
       const above = runAtBoundary(marginModel, 110.01);
       expect(above.activity.rejected.total).toBe(0);
-      expect(above.closedTrades).toHaveLength(1);
+      expect(above.openTrades).toHaveLength(1);
     });
   }
 
@@ -78,7 +78,7 @@ describe('affordability at the exact balance (issue #80)', () => {
     const price = 1000000.04, qty = 137, capital = 137000005.48;
     const exact = runAtBoundary('none', capital, price, qty);
     expect(exact.activity.rejected.total).toBe(0);
-    expect(exact.closedTrades).toHaveLength(1);
+    expect(exact.openTrades).toHaveLength(1);
 
     const short = runAtBoundary('none', capital - 0.01, price, qty);
     expect(short.closedTrades).toHaveLength(0);
