@@ -209,6 +209,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   configRef.current = config;
 
   const consoleLinesRef = useRef<ConsoleEntry[]>([]);
+  const windowWarningRef = useRef<ConsoleEntry | null>(null);
   const [status, setStatus] = useState('idle');
   const [inputDefinitions, setInputDefinitions] = useState<InputDefinition[]>([]);
   // Backtest report shown in the persistent report pane; null until a strategy
@@ -306,6 +307,12 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const appendLog = useCallback((line: string, level: string) => {
     const rank = LEVEL_RANK[level] ?? 1;
     consoleLinesRef.current.push({ line, level, rank });
+  }, []);
+
+  const appendWindowWarning = useCallback((line: string) => {
+    const entry = { line, level: 'warn', rank: LEVEL_RANK.warn };
+    windowWarningRef.current = entry;
+    consoleLinesRef.current.push(entry);
   }, []);
 
   // A candle load that landed while a run was in flight re-runs now.
@@ -634,12 +641,13 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
           return;
         }
 
+        windowWarningRef.current = null;
         if (effectiveSel.kind === 'range' && plan) {
           const actual = { from: applied.actualFrom, to: applied.actualTo };
           if (plan.clamped || applied.trimmed) {
-            appendLog(windowWarning('cap', effectiveSel, actual), 'warn');
+            appendWindowWarning(windowWarning('cap', effectiveSel, actual));
           } else if (Math.max(applied.actualFrom - effectiveSel.from, effectiveSel.to - applied.actualTo) > COVERAGE_GAP_SECS) {
-            appendLog(windowWarning('coverage', effectiveSel, actual), 'warn');
+            appendWindowWarning(windowWarning('coverage', effectiveSel, actual));
           }
         }
 
@@ -664,25 +672,29 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     const pending = load();
     loadPromiseRef.current = pending;
     await pending;
-  }, [appendLog, ensureWorker, publishSeries]);
+  }, [appendLog, appendWindowWarning, ensureWorker, publishSeries]);
 
   // Cut a full parsed file series to the window, warning loudly on truncation
   // or thin coverage. Null when the slice is empty — the caller leaves the
   // chart alone. Non-range windows never slice.
   const sliceFileSeries = useCallback((full: CandleSeries, sel: WindowSelection): CandleSeries | null => {
-    if (sel.kind !== 'range') return full;
+    if (sel.kind !== 'range') {
+      windowWarningRef.current = null;
+      return full;
+    }
     const applied = applyWindowToSeries(full, sel);
     if (applied.series.candles.length === 0) {
       appendLog(`✗ Window: no candles inside ${utcSecToDateString(sel.from)} → ${utcSecToDateString(sel.to)} — chart left unchanged.`, 'error');
       return null;
     }
+    windowWarningRef.current = null;
     if (applied.trimmed) {
-      appendLog(windowWarning('cap', sel, { from: applied.actualFrom, to: applied.actualTo }), 'warn');
+      appendWindowWarning(windowWarning('cap', sel, { from: applied.actualFrom, to: applied.actualTo }));
     } else if (Math.max(applied.actualFrom - sel.from, sel.to - applied.actualTo) > COVERAGE_GAP_SECS) {
-      appendLog(windowWarning('coverage', sel, { from: applied.actualFrom, to: applied.actualTo }), 'warn');
+      appendWindowWarning(windowWarning('coverage', sel, { from: applied.actualFrom, to: applied.actualTo }));
     }
     return applied.series;
-  }, [appendLog]);
+  }, [appendLog, appendWindowWarning]);
 
   // Load a user-picked file through the active 'file' source. The series' own
   // metadata becomes the toolbar selection so the header never lies about what
@@ -813,14 +825,17 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   // and loads candles first when they are empty or differ from the script's
   // candles() declaration (query sources only — file mismatches refuse in the
   // worker).
-  const run1 = useCallback(async (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number; window?: WindowSelection }) => {
+  const run1 = useCallback(async (code: string, opts?: { selection?: Partial<ChartSelection>; bars?: number; window?: WindowSelection; afterChartLoad?: boolean }) => {
     if (runningRef.current) return;
     runningRef.current = true;
     runCodeRef.current = code;
     runPostedRef.current = false;
     setRunning(true);
     setStatus('running...');
-    consoleLinesRef.current = [];
+    // Keep the warning from the candles that triggered this automatic run.
+    const warning = opts?.afterChartLoad ? windowWarningRef.current : null;
+    consoleLinesRef.current = warning ? [warning] : [];
+    windowWarningRef.current = null;
     setBacktestSummary(null);
     setJournalReady(false);
     clearRunCapture();
@@ -921,7 +936,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
       if (runPostedRef.current) autoRunPendingRef.current = true;
       return;
     }
-    void run1(src);
+    void run1(src, { afterChartLoad: true });
   }, [run1]);
 
   useEffect(() => {
@@ -1077,6 +1092,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
 
   // Clear console
   const clearConsole = useCallback(() => {
+    windowWarningRef.current = null;
     consoleLinesRef.current = [];
     setStatus('idle');
   }, []);
@@ -1087,6 +1103,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
   const resetRunState = useCallback(() => {
     clientRef.current?.terminate();
     clientRef.current = null;
+    windowWarningRef.current = null;
     consoleLinesRef.current = [];
     overridesRef.current = {};
     hasCachedAstRef.current = false;

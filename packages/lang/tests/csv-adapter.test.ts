@@ -219,6 +219,22 @@ describe('Metadata resolution', () => {
 // ── Group D: CSV Parsing Edge Cases ─────────────────────────────────────────
 
 describe('CSV parsing edge cases', () => {
+  it('deduplicates repeated timestamps in eager and streaming CSV loads', async () => {
+    const csv = [
+      'time,open,high,low,close,volume',
+      '1793577600,4000,4005,3995,4001,10',
+      '1793578500,4001,4006,3996,4002,10',
+      '1793578500,4001,4006,3996,4002,10',
+      '1793579400,4002,4007,3997,4003,10',
+    ].join('\n');
+    const logs: string[] = [];
+    const candles = parseCsvText(csv, { log: message => logs.push(message) }).candles;
+    expect(candles.map(c => c.close)).toEqual([4001, 4002, 4003]);
+    expect(logs.some(message => message.includes('Duplicate CSV timestamp 1793578500'))).toBe(true);
+    const streamed = [];
+    for await (const candle of streamCandlesFromCsv({ textContent: csv })) streamed.push(candle);
+    expect(streamed).toEqual(candles);
+  });
   it('D1: comment lines parsed for metadata, not as data', () => {
     const csv = [
       '# symbol: TEST',

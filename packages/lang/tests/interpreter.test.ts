@@ -6,6 +6,7 @@ import type { Candle, CandleSeries } from '../src/types.ts';
 import type { FeedAlignOptions } from '../src/feed-accessor.ts';
 import { LogLevel, type LogTag } from '../src/logger.ts';
 import { KC } from '@quantscript/ta';
+import { parseCsvText } from '@quantscript/data';
 
 function generateBars(count: number): Candle[] {
   const bars: Candle[] = [];
@@ -52,6 +53,24 @@ async function runScript(source: string, barCount = 20) {
 }
 
 describe('QuantScript Interpreter', async () => {
+  it('calculates SMA over unique CSV bars', async () => {
+    const csv = [
+      'time,open,high,low,close,volume',
+      '1793577600,4000,4005,3995,4001,10',
+      '1793578500,4001,4006,3996,4002,10',
+      '1793578500,4001,4006,3996,4002,10',
+      '1793579400,4002,4007,3997,4003,10',
+    ].join('\n');
+    const series = parseCsvText(csv, {});
+    const { ast, errors } = parse('event.onCandle((candle) => { chart.plot(ta.sma(candle.close, 2), "sma2"); });');
+    expect(errors).toHaveLength(0);
+    const interpreter = new QuantScriptInterpreter({ log: () => {}, isAborted: () => false });
+    interpreter.getFrameModel().setCandles(series);
+    const result = await interpreter.executeWithDataFrame(ast!, new DataFrame(series.candles), series.candles);
+    expect(result.errors).toBe(0);
+    expect(series.candles).toHaveLength(3);
+    expect(interpreter.getChartData().plots[0].values[2]).toBe(4002.5);
+  });
   it('executes a simple indicator with event.onCandle', async () => {
     const { result, interpreter } = await runScript(`
       event.onCandle((frame) => {

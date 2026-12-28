@@ -1959,7 +1959,6 @@ export class QuantScriptInterpreter {
       // errors would otherwise leave executionState at 'done'.
       this.frameModel.state.executionState = this.runtimeCtx.errorCount > 0 ? 'error' : 'done';
       this.frameModel.state.scriptMetadata = this.buildScriptMetadata();
-      this.frameModel.outputs.trades = this.engineLifecycle.tradingEngine ? this.engineLifecycle.tradingEngine.getEvents() : [];
       // Only auto-close open trades in backtest mode (single-shot execution).
       // Forwardtest mode: positions must persist across polling re-executions — finalize would
       // close them immediately, making trade.positions() empty on the next poll.
@@ -1967,6 +1966,8 @@ export class QuantScriptInterpreter {
       this.frameModel.outputs.trading = (this.engineLifecycle.tradingEngine && this.mode === 'backtest')
         ? this.engineLifecycle.tradingEngine.finalize() ?? null
         : null;
+      // Finalization can emit exit fills for positions closed on the last candle.
+      this.frameModel.outputs.trades = this.engineLifecycle.tradingEngine ? this.engineLifecycle.tradingEngine.getEvents() : [];
       this.frameModel.outputs.inputs = this.inputRegistry.getDefinitions().map(
         (def): SerializableInputDefinition => ({
           id: def.id,
