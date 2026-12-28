@@ -120,6 +120,20 @@ describe('backtest journal event coverage', () => {
     expect(typeof closed[0].data.pnl).toBe('number');
   });
 
+  it('publishes the final-bar exit alongside the entry for chart consumers', async () => {
+    const { interpreter, bars } = await runWithJournal(BUY_ONCE_SCRIPT);
+    const trades = interpreter.getFrameModel().outputs.trades;
+    const entry = trades.find(event => event.kind === 'entry_filled');
+    expect(entry).toBeDefined();
+    const exits = trades.filter(event => event.kind === 'exit_filled');
+    expect(exits).toHaveLength(1);
+    expect(exits[0]).toMatchObject({
+      tradeId: entry!.tradeId,
+      barIndex: bars.length - 1,
+      price: bars.at(-1)!.close,
+    });
+  });
+
   it('hides DEBUG order events when the journal level is INFO', async () => {
     const { events } = await runWithJournal(BUY_ONCE_SCRIPT, 'INFO');
     const types = events.map(e => e.type);
