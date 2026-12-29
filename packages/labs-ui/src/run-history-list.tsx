@@ -12,7 +12,7 @@ interface RunHistoryListProps {
   onSelect: (id: string | null) => void;
   onDelete: (id: string) => void;
   onRestore: (record: RunRecord) => void;
-  onExport: (record: RunRecord) => void;
+  onExport: (record: RunRecord, format?: 'json' | 'csv') => void;
   onRename: (id: string, name?: string) => void;
   onClearAll: () => void;
   cap: number;
@@ -191,6 +191,7 @@ export function RunHistoryList({
                 <button type="button" className="qs-run-history-action" title="Rename this run" aria-label={`Rename run ${run.seq}`} onClick={() => startRename(run)}>✎</button>
                 <button type="button" className="qs-run-history-action" title="Restore this run into the editor and re-run" aria-label={`Restore run ${run.seq}`} onClick={() => onRestore(run)}>↺</button>
                 <button type="button" className="qs-run-history-action" title="Export run manifest (JSON)" aria-label={`Export run ${run.seq}`} onClick={() => onExport(run)}>⭳</button>
+                <button type="button" className="qs-run-history-action" title="Export run summary (CSV)" aria-label={`Export CSV for run ${run.seq}`} onClick={() => onExport(run, 'csv')}>CSV</button>
                 <button type="button" className="qs-run-history-action qs-run-history-action-danger" title="Delete this run" aria-label={`Delete run ${run.seq}`} onClick={() => onDelete(run.id)}><TrashIcon /></button>
               </span>
             </li>

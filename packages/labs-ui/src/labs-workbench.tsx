@@ -188,7 +188,7 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
     loadFileToChart, reapplyFileWindow, chartLoading, chartBarCount, loadedWindow, setChartSymbol, setChartTimeframe,
     setChartDatasource, reloadChart, primeInputOverrides, running, cancelRun, journalReady,
     runHistory, locateTradeCandle, historyHydrated, historyDegraded, deleteRun, clearRunHistory,
-    saveRun, runSaveState, loadRunArtifacts, renameRun, setRunNote,
+    saveRun, completedWindow, runSaveState, loadRunArtifacts, renameRun, setRunNote,
   } = usePlayground({
     dataSources, symbols: chartSymbols, timeframes: chartTimeframes, defaultSelection,
     window: windowSel, onWindowReset: handleWindowReset, code,
@@ -953,6 +953,9 @@ export const LabsWorkbench = forwardRef<LabsWorkbenchHandle, LabsWorkbenchProps>
             onLoadExample={onLoadExample}
             exampleHref={exampleHref}
             manifest={selectedRun?.manifest ?? null}
+            requestedWindow={completedWindow}
+            savedRunNumber={selectedRun?.seq}
+            savedRunName={selectedRun?.name}
             historicalStatus={selectedRun?.status ?? null}
             failureReason={selectedRun?.failureReason}
             onRestoreRun={selectedRun ? () => handleRestoreRun(selectedRun) : undefined}

@@ -40,6 +40,7 @@ import type { WindowSelection } from './chart-window';
 import { createExecutionWorker, ExecutionWorkerClient } from './worker-client';
 import { FrameModelMirror } from './frame-model-mirror';
 import { extractDeclaredCandles } from './declared-candles';
+import { measureClosedLegs } from './trade-excursions';
 import type { InputOverrides, LabsWorkerEvent, BrokerAxesPayload, RunReason } from './execution-protocol';
 import { useRunHistory } from './use-run-history';
 import type { RunCapture } from './run-history-policy';
@@ -152,6 +153,7 @@ export interface UsePlaygroundReturn {
   /** Persist the latest completed run into history (explicit Save Run). */
   saveRun: () => void;
   /** 'none' when nothing is savable, 'ready' before saving, 'saved' after. */
+  completedWindow: RunCapture['requestedWindow'] | undefined;
   runSaveState: 'none' | 'ready' | 'saved';
   /** Lazily read a historical run's equity curve / trades / console tail. */
   loadRunArtifacts: (runId: string) => Promise<RunArtifacts | null>;
@@ -397,14 +399,26 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setJournalReady(ev.journalEventCount > 0);
         // Refresh the report pane on every completed strategy run, including
         // history-page re-executions, so it tracks the loaded window.
-        if (ev.report && ev.errorCount === 0) {
-          setBacktestSummary(ev.report);
+        const series = candlesRef.current?.candles;
+        const curve = ev.report?.equityCurve;
+        let report = ev.report;
+        const firstClose = series?.[0]?.close;
+        if (report && curve?.length && firstClose && firstClose > 0 && series?.length === curve.length
+          && series.every((bar, index) => bar.time === curve[index].time && Number.isFinite(bar.close) && bar.close > 0)) {
+          const capital = report.initialCapital;
+          report = { ...report, equityCurve: curve.map((point, index) => ({
+            ...point, benchmarkEquity: capital * series[index].close / firstClose,
+          })) };
+        }
+        if (report) report = measureClosedLegs(report, series ?? []);
+        if (report && ev.errorCount === 0) {
+          setBacktestSummary(report);
         }
         if (ev.report || ev.errorCount > 0) {
           captureRun(makeCapture({
             reason: ev.reason,
             status: ev.errorCount > 0 ? 'error' : 'ok',
-            report: ev.report,
+            report,
             errorCount: ev.errorCount,
             executionTimeMs: ev.executionTimeMs,
           }));
@@ -1153,6 +1167,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     deleteRun: history.deleteRun,
     clearRunHistory: history.clearAll,
     saveRun,
+    completedWindow: runCaptureRef.current?.requestedWindow,
     runSaveState,
     loadRunArtifacts: history.loadArtifacts,
     renameRun: history.renameRun,

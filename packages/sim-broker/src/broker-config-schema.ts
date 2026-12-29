@@ -116,8 +116,8 @@ export const BROKER_CONFIG_FIELDS: readonly BrokerFieldDescriptor[] = [
   {
     key: 'slippage', kind: 'number', group: 'capital', label: 'Slippage',
     min: 0, step: 'any', default: DEFAULT_STRATEGY_CONFIG.slippage,
-    unit: 'price units',
-    help: 'Adverse price movement applied to market fills.',
+    unit: 'points',
+    help: 'Adverse price movement applied to market fills, in the symbol\'s points — 1 point on EURUSD is 0.00001.',
   },
 
   // ── Execution Strategy ───────────────────────────────────────────────────────

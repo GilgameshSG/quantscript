@@ -216,9 +216,9 @@ export function BrokerFormFieldRow({
     <div className={`qs-broker-row${invalid ? ' qs-broker-row-invalid' : ''}`}>
       <div className="qs-broker-label-wrap">
         {field.kind === 'weekday-array' ? (
-          <span className="qs-input-label" id={labelId}>{field.label}</span>
+          <span className="qs-input-label" id={labelId} title={field.help}>{field.label}</span>
         ) : (
-          <label className="qs-input-label" htmlFor={baseId}>{field.label}</label>
+          <label className="qs-input-label" htmlFor={baseId} title={field.help}>{field.label}</label>
         )}
         {showBadge && (
           <span className={`qs-broker-provenance qs-broker-provenance-${provenance}`}>

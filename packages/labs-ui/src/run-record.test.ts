@@ -9,6 +9,7 @@ import {
   mergeArtifacts,
   parseRunRecord,
   serializeRunRecordForExport,
+  serializeRunSummaryCsv,
   stripArtifacts,
   type BuildRunRecordInput,
 } from './run-record';
@@ -218,5 +219,23 @@ describe('serializeRunRecordForExport', () => {
     const json = serializeRunRecordForExport(rec);
     const parsed = JSON.parse(json);
     expect(parsed.summary.profitFactor).toBeNull();
+  });
+});
+
+describe('serializeRunSummaryCsv', () => {
+  it('writes a field/value summary carrying the coverage warning', () => {
+    const rec = buildRunRecord(baseInput());
+    rec.rangeWarnings = ['⚠ Window shorter than requested: requested a, loaded b'];
+    const csv = serializeRunSummaryCsv(rec);
+    expect(csv.split('\r\n')[0]).toBe('"field","value"');
+    expect(csv).toContain('"range_warnings","⚠ Window shorter than requested: requested a, loaded b"');
+    expect(csv).toContain('"final_equity","101000"');
+    expect(csv.endsWith('\r\n')).toBe(true);
+  });
+
+  it('neutralises values a spreadsheet would run as a formula', () => {
+    const rec = buildRunRecord(baseInput());
+    rec.rangeWarnings = ['=1+1'];
+    expect(serializeRunSummaryCsv(rec)).toContain('"range_warnings","\'=1+1"');
   });
 });

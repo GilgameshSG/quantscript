@@ -1,9 +1,13 @@
 "use client";
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { LabsReportModel } from '@quantscript/sim-broker';
 import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@quantscript/analytics/annualisation';
 import { ReportCharts } from './report-charts';
+import { TradeDistribution } from './trade-distribution';
+import { TradeExcursions } from './trade-excursions';
+import { TradeStreaks } from './trade-streaks';
+import { TradePeriods } from './trade-periods';
 import { ClosedTradesTable } from './closed-trades-table';
 import { OpenPositionsTable } from './open-positions-table';
 import type { RunManifest, RunRecordStatus } from './run-record';
@@ -22,6 +26,10 @@ interface ReportPaneProps {
   exampleHref?: string;
   /** Present when a historical run is selected — shows its manifest + restore. */
   manifest?: RunManifest | null;
+  requestedWindow?: RunManifest['requestedWindow'];
+  savedRunNumber?: number;
+  /** User rename; wins over the manifest title in the run context. */
+  savedRunName?: string;
   historicalStatus?: RunRecordStatus | null;
   failureReason?: string;
   onRestoreRun?: () => void;
@@ -168,7 +176,8 @@ function SaveRunButton({ saveState, onSaveRun }: { saveState: 'ready' | 'saved';
   );
 }
 
-export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref, manifest, historicalStatus, failureReason, onRestoreRun, restoreDisabled, artifactsState, consoleTail, note, onNoteSave, saveState, onSaveRun }: ReportPaneProps) {
+export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false, runState = 'never', onLoadExample, exampleHref, manifest, requestedWindow, savedRunNumber, savedRunName, historicalStatus, failureReason, onRestoreRun, restoreDisabled, artifactsState, consoleTail, note, onNoteSave, saveState, onSaveRun }: ReportPaneProps) {
+  const sectionId = useId();
   if (!summary) {
     if (manifest) {
       return (
@@ -258,6 +267,19 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
   const sharpeText = fmtAnnualisedNumber(summary.sharpeRatio, ratioWindow, 3);
   const sortinoText = fmtAnnualisedNumber(summary.sortinoRatio, ratioWindow, 3);
   const calmarText = fmtAnnualisedNumber(summary.calmarRatio, ratioWindow, 3);
+  const request = manifest?.requestedWindow ?? requestedWindow;
+  const range = request?.selection;
+  const day = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10);
+  const requested = range?.kind === 'range'
+    ? `${day(range.from)} → ${day(range.to)} UTC`
+    : range?.kind === 'bars' ? `${range.bars} bars` : range?.kind === 'all' ? 'Entire file' : 'Unavailable';
+  const actual = manifest?.actualRange;
+  const loaded = actual
+    ? actual.barCount > 0 ? `${day(actual.from)} → ${day(actual.to)} UTC · ${actual.barCount} bars` : 'No candles'
+    : summary.startTime && summary.endTime
+      ? `${fmtDate(summary.startTime)} → ${fmtDate(summary.endTime)} UTC · ${summary.barCount} bars`
+      : `${summary.barCount} bars`;
+
   const sharpeTitle =
     summary.totalTrades === 0
       ? 'Needs at least one closed trade'
@@ -293,7 +315,17 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
         )}
         {manifest && <NoteEditor key={manifest.codeHash} note={note} onNoteSave={onNoteSave} />}
         {manifest && consoleTail && <ConsoleTail tail={consoleTail} />}
-        <div className="qs-report-meta qs-bs-subtitle">
+        <nav aria-label="Report sections" className="qs-report-nav">
+          <a href={`#${sectionId}-overview`}>Overview</a>
+          <a href={`#${sectionId}-trades`}>Trades</a>
+          <a href={`#${sectionId}-details`}>Run Details</a>
+        </nav>
+        <dl className="qs-run-context">
+          <dt>Run</dt><dd>{savedRunNumber !== undefined ? `Saved run #${savedRunNumber}${(savedRunName ?? manifest?.title) ? ` · ${savedRunName ?? manifest?.title}` : ''}` : manifest ? 'Saved run' : 'Latest result'}</dd>
+          <dt>Requested range</dt><dd>{requested}</dd>
+          <dt>Loaded range</dt><dd>{loaded}</dd>
+        </dl>
+        <div id={`${sectionId}-overview`} className="qs-report-meta qs-bs-subtitle">
           {summary.symbol && <span>{summary.symbol}</span>}
           {summary.timeframe && <span> · {summary.timeframe}</span>}
           <span> · {summary.barCount} bars</span>
@@ -306,6 +338,25 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
           Runs on the chart's loaded candles — candles() sets symbol / timeframe when declared, the toolbar sets the
           window. broker() seeds the Sim Broker form; the form's settings apply. Always the simulated broker — never live.
         </div>
+
+        <section aria-label="Ending equity breakdown" className="qs-bs-section">
+          <div className="qs-bs-section-title">Ending equity breakdown</div>
+          <div className="qs-bs-grid">
+            <span className="qs-bs-label">Ending equity</span>
+            <span className="qs-bs-value">{fmt(summary.finalEquity)} {currency}</span>
+            <span className="qs-bs-label">Total equity change</span>
+            <span className="qs-bs-value">{fmt(summary.finalEquity - summary.initialCapital)} {currency}</span>
+            <span className="qs-bs-label">Closed-trade net P&amp;L</span>
+            <span className="qs-bs-value">{fmt(summary.netProfit)} {currency}</span>
+            <span className="qs-bs-label">Open price P&amp;L</span>
+            <span className="qs-bs-value">{fmt(openPnl)} {currency}</span>
+            <span className="qs-bs-label">Open swap</span>
+            <span className="qs-bs-value">{fmt(openSwap)} {currency}</span>
+            <span className="qs-bs-label">Open entry fees</span>
+            <span className="qs-bs-value">{fmt(openCommission)} {currency}</span>
+          </div>
+          <p className="qs-bs-note">Equity is marked to market. Open positions are excluded from closed-trade P&amp;L and trade counts.</p>
+        </section>
 
         {/* Key Metrics Row */}
         <div className="qs-bs-hero">
@@ -356,9 +407,17 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
         {autoClosed > 0 && <p className="qs-bs-note">Recorded under the old end-of-data policy: the simulator force-closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
+        <div id={`${sectionId}-trades`}>
+        <TradeDistribution trades={summary.closedTrades} currency={currency} />
+        <TradeExcursions trades={summary.closedTrades} currency={currency} />
+        <TradeStreaks trades={summary.closedTrades} />
+        <TradePeriods trades={summary.closedTrades} />
         <ClosedTradesTable trades={summary.closedTrades} currency={currency} symbol={summary.symbol} onLocate={onLocateTrade} />
         <OpenPositionsTable trades={openTrades} currency={currency} symbol={summary.symbol} />
 
+        </div>
+
+        <div id={`${sectionId}-details`}>
         {summary.runParameters && (
           <details className="qs-run-parameters">
             <summary>Run parameters</summary>
@@ -398,6 +457,8 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
             ) : <p>No strategy inputs.</p>}
           </details>
         )}
+
+        </div>
 
         {/* Two-column body */}
         <div className="qs-bs-body">
