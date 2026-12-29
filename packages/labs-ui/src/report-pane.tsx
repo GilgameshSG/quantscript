@@ -1,3 +1,4 @@
+import { TradeStreaks } from './trade-streaks';
 "use client";
 
 import { useState } from 'react';
@@ -356,6 +357,7 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
         {autoClosed > 0 && <p className="qs-bs-note">Recorded under the old end-of-data policy: the simulator force-closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
+        <TradeStreaks trades={summary.closedTrades} />
         <ClosedTradesTable trades={summary.closedTrades} currency={currency} symbol={summary.symbol} onLocate={onLocateTrade} />
         <OpenPositionsTable trades={openTrades} currency={currency} symbol={summary.symbol} />
 
