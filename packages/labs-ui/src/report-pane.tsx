@@ -307,6 +307,25 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
           window. broker() seeds the Sim Broker form; the form's settings apply. Always the simulated broker — never live.
         </div>
 
+        <section aria-label="Ending equity breakdown" className="qs-bs-section">
+          <div className="qs-bs-section-title">Ending equity breakdown</div>
+          <div className="qs-bs-grid">
+            <span className="qs-bs-label">Ending equity</span>
+            <span className="qs-bs-value">{fmt(summary.finalEquity)} {currency}</span>
+            <span className="qs-bs-label">Total equity change</span>
+            <span className="qs-bs-value">{fmt(summary.finalEquity - summary.initialCapital)} {currency}</span>
+            <span className="qs-bs-label">Closed-trade net P&amp;L</span>
+            <span className="qs-bs-value">{fmt(summary.netProfit)} {currency}</span>
+            <span className="qs-bs-label">Open price P&amp;L</span>
+            <span className="qs-bs-value">{fmt(openPnl)} {currency}</span>
+            <span className="qs-bs-label">Open swap</span>
+            <span className="qs-bs-value">{fmt(openSwap)} {currency}</span>
+            <span className="qs-bs-label">Open entry fees</span>
+            <span className="qs-bs-value">{fmt(openCommission)} {currency}</span>
+          </div>
+          <p className="qs-bs-note">Equity is marked to market. Open positions are excluded from closed-trade P&amp;L and trade counts.</p>
+        </section>
+
         {/* Key Metrics Row */}
         <div className="qs-bs-hero">
           <div className="qs-bs-hero-card">
