@@ -2001,3 +2001,5 @@
   color: var(--qs-accent);
   font-weight: 500;
 }
+
+.qs-report-benchmark { stroke: #dca94f; stroke-dasharray: 7 4; fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }

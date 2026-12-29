@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { LabsReportModel } from '@quantscript/sim-broker';
 
-type EquityCurve = NonNullable<LabsReportModel['equityCurve']>;
+type EquityCurve = (NonNullable<LabsReportModel['equityCurve']>[number] & { benchmarkEquity?: number })[];
 
 export function buildReportSeries(curve: EquityCurve, initialCapital: number) {
   let equityPeak = initialCapital;
@@ -74,6 +74,14 @@ export function ReportCharts({ curve, initialCapital, currency }: {
   const current = points[selected];
   const x = points.map(({ time }) => end.time === start.time ? 500 : 1000 * (time - start.time) / (end.time - start.time));
   const equity = points.map(point => point.equity);
+  const benchmark = curve.map(point => point.benchmarkEquity ?? NaN);
+  const hasBenchmark = benchmark.every(Number.isFinite);
+  const equitySeries = [{ values: equity, kind: 'qs-report-equity' }];
+  if (hasBenchmark) equitySeries.push({ values: benchmark, kind: 'qs-report-benchmark' });
+  const bounds = hasBenchmark ? benchmark.reduce(
+    ({ min, max }, value) => ({ min: Math.min(min, value), max: Math.max(max, value) }),
+    { min: Math.min(equity.reduce((a, b) => Math.min(a, b)), initialCapital), max: Math.max(equity.reduce((a, b) => Math.max(a, b)), initialCapital) },
+  ) : null;
   const floating = points.map(point => point.floatingDrawdown);
   const realized = points.map(point => point.realizedDrawdown);
   const peak = points.reduce((best, point) => point.equity > best.equity ? point : best);
@@ -89,8 +97,9 @@ export function ReportCharts({ curve, initialCapital, currency }: {
           <div key={label}><dt>{label}</dt><dd>{money.format(point.equity)} <small>{formatTime(point.time)} UTC</small></dd></div>
         ))}
       </dl>
-      <Plot title="Equity" series={[{ values: equity, kind: 'qs-report-equity' }]} x={x}
-        selected={selected} min={Math.min(low.equity, initialCapital)} max={Math.max(peak.equity, initialCapital)} currency={currency} />
+      <Plot title="Equity" series={equitySeries} x={x}
+        selected={selected} min={bounds?.min ?? Math.min(low.equity, initialCapital)} max={bounds?.max ?? Math.max(peak.equity, initialCapital)} currency={currency} />
+      {hasBenchmark ? <p className="qs-bs-note">Strategy equity and dashed Buy &amp; Hold: {money.format(benchmark.at(-1)!)} final value. Same-window closes, normalized to initial capital, excluding fees, financing and dividends. Both series are marked at the end of the window.</p> : <p className="qs-bs-note">Buy &amp; Hold unavailable for this run.</p>}
       <Plot title="Drawdown from peak" series={[
         { values: floating, kind: 'qs-report-floating' },
         { values: realized, kind: 'qs-report-realized' },
@@ -108,7 +117,7 @@ export function ReportCharts({ curve, initialCapital, currency }: {
           onChange={event => setPointIndex(event.currentTarget.valueAsNumber)} />
       </label>
       <output className="qs-report-readout">
-        {formatTime(current.time)} UTC · Equity {money.format(current.equity)} · Including floating P&amp;L {money.format(current.floatingDrawdown)} · Realized only {money.format(current.realizedDrawdown)}
+        {formatTime(current.time)} UTC · Equity {money.format(current.equity)}{hasBenchmark && ` · Buy & Hold ${money.format(benchmark[selected])}`} · Including floating P&amp;L {money.format(current.floatingDrawdown)} · Realized only {money.format(current.realizedDrawdown)}
       </output>
       <p className="qs-bs-note">Drawdown is plotted below zero in account currency. Each peak starts at initial capital. The summary reports the largest amount and percentage independently.</p>
     </figure>

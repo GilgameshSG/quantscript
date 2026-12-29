@@ -397,14 +397,25 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setJournalReady(ev.journalEventCount > 0);
         // Refresh the report pane on every completed strategy run, including
         // history-page re-executions, so it tracks the loaded window.
-        if (ev.report && ev.errorCount === 0) {
-          setBacktestSummary(ev.report);
+        const series = candlesRef.current?.candles;
+        const curve = ev.report?.equityCurve;
+        let report = ev.report;
+        const firstClose = series?.[0]?.close;
+        if (report && curve?.length && firstClose && firstClose > 0 && series?.length === curve.length
+          && series.every((bar, index) => bar.time === curve[index].time && Number.isFinite(bar.close) && bar.close > 0)) {
+          const capital = report.initialCapital;
+          report = { ...report, equityCurve: curve.map((point, index) => ({
+            ...point, benchmarkEquity: capital * series[index].close / firstClose,
+          })) };
+        }
+        if (report && ev.errorCount === 0) {
+          setBacktestSummary(report);
         }
         if (ev.report || ev.errorCount > 0) {
           captureRun(makeCapture({
             reason: ev.reason,
             status: ev.errorCount > 0 ? 'error' : 'ok',
-            report: ev.report,
+            report,
             errorCount: ev.errorCount,
             executionTimeMs: ev.executionTimeMs,
           }));
