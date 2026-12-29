@@ -152,6 +152,7 @@ export interface UsePlaygroundReturn {
   /** Persist the latest completed run into history (explicit Save Run). */
   saveRun: () => void;
   /** 'none' when nothing is savable, 'ready' before saving, 'saved' after. */
+  completedWindow: RunCapture['requestedWindow'] | undefined;
   runSaveState: 'none' | 'ready' | 'saved';
   /** Lazily read a historical run's equity curve / trades / console tail. */
   loadRunArtifacts: (runId: string) => Promise<RunArtifacts | null>;
@@ -1153,6 +1154,7 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
     deleteRun: history.deleteRun,
     clearRunHistory: history.clearAll,
     saveRun,
+    completedWindow: runCaptureRef.current?.requestedWindow,
     runSaveState,
     loadRunArtifacts: history.loadArtifacts,
     renameRun: history.renameRun,
