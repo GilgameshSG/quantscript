@@ -1,3 +1,4 @@
+import { measureClosedLegs } from './trade-excursions';
 "use client";
 
 /**
@@ -397,14 +398,15 @@ export function usePlayground(config: LabsConfig): UsePlaygroundReturn {
         setJournalReady(ev.journalEventCount > 0);
         // Refresh the report pane on every completed strategy run, including
         // history-page re-executions, so it tracks the loaded window.
-        if (ev.report && ev.errorCount === 0) {
-          setBacktestSummary(ev.report);
+        const report = ev.report ? measureClosedLegs(ev.report, candlesRef.current?.candles ?? []) : null;
+        if (report && ev.errorCount === 0) {
+          setBacktestSummary(report);
         }
         if (ev.report || ev.errorCount > 0) {
           captureRun(makeCapture({
             reason: ev.reason,
             status: ev.errorCount > 0 ? 'error' : 'ok',
-            report: ev.report,
+            report,
             errorCount: ev.errorCount,
             executionTimeMs: ev.executionTimeMs,
           }));
