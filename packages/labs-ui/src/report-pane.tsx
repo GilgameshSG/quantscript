@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { LabsReportModel } from '@quantscript/sim-broker';
 import { ANNUALISATION_FOOTNOTE, fmtAnnualisedNumber, windowForRisk } from '@quantscript/analytics/annualisation';
 import { ReportCharts } from './report-charts';
+import { TradeDistribution } from './trade-distribution';
 import { ClosedTradesTable } from './closed-trades-table';
 import { OpenPositionsTable } from './open-positions-table';
 import type { RunManifest, RunRecordStatus } from './run-record';
@@ -356,6 +357,7 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
         {autoClosed > 0 && <p className="qs-bs-note">Recorded under the old end-of-data policy: the simulator force-closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
+        <TradeDistribution trades={summary.closedTrades} currency={currency} />
         <ClosedTradesTable trades={summary.closedTrades} currency={currency} symbol={summary.symbol} onLocate={onLocateTrade} />
         <OpenPositionsTable trades={openTrades} currency={currency} symbol={summary.symbol} />
 
