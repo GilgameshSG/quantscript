@@ -81,6 +81,7 @@ export interface RunRecord {
   startedAt: string;
   finishedAt: string;
   failureReason?: string;
+  rangeWarnings?: string[];
   errorCount: number;
   executionTimeMs: number;
   manifest: RunManifest;
@@ -204,6 +205,7 @@ export interface BuildRunRecordInput {
   executionTimeMs: number;
   status: RunRecordStatus;
   failureReason?: string;
+  rangeWarnings?: string[];
 }
 
 export function buildRunRecord(input: BuildRunRecordInput): RunRecord {
@@ -259,6 +261,7 @@ export function buildRunRecord(input: BuildRunRecordInput): RunRecord {
     startedAt: input.startedAt,
     finishedAt: input.finishedAt,
     failureReason: input.failureReason,
+    ...(input.rangeWarnings?.length ? { rangeWarnings: input.rangeWarnings } : {}),
     errorCount: input.errorCount,
     executionTimeMs: input.executionTimeMs,
     manifest,
@@ -325,14 +328,36 @@ export function serializeRunRecordForExport(record: RunRecord): string {
 }
 
 /** Browser-only anchor download of the self-contained manifest + summary. */
-export function downloadRunManifest(record: RunRecord): void {
+export function serializeRunSummaryCsv(record: RunRecord): string {
+  const { manifest, summary } = record;
+  const rows: Array<[string, string | number | undefined]> = [
+    ['run_id', record.id], ['run_number', record.seq],
+    ['requested_window', JSON.stringify(manifest.requestedWindow)],
+    ['loaded_from_epoch_seconds', manifest.actualRange.from], ['loaded_to_epoch_seconds', manifest.actualRange.to],
+    ['loaded_bars', manifest.actualRange.barCount],
+    ['range_warnings', record.rangeWarnings?.join(' | ')],
+    ['initial_capital', summary?.initialCapital], ['final_equity', summary?.finalEquity],
+    ['closed_net_pnl', summary?.netProfit], ['closed_trade_count', summary?.totalTrades],
+    ['open_price_pnl', summary?.openPnl], ['open_swap', summary?.openSwap],
+    ['open_entry_fees', summary?.openCommission], ['open_position_count', summary?.openPositionCount],
+    ['open_positions', summary?.openTrades ? JSON.stringify(summary.openTrades) : undefined],
+    ['end_of_data_auto_close_count', summary?.endOfDataAutoCloseCount],
+  ];
+  const cell = (value: string | number | undefined) => {
+    const text = typeof value === 'string' && /^[=+@\-\t\r]/.test(value) ? "'" + value : String(value ?? '');
+    return '"' + text.replaceAll('"', '""') + '"';
+  };
+  return [['field', 'value'], ...rows].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+export function downloadRunManifest(record: RunRecord, format: 'json' | 'csv' = 'json'): void {
   if (typeof document === 'undefined') return;
-  const json = serializeRunRecordForExport(record);
-  const blob = new Blob([json], { type: 'application/json' });
+  const content = format === 'csv' ? serializeRunSummaryCsv(record) : serializeRunRecordForExport(record);
+  const blob = new Blob([content], { type: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `run-${record.seq}-${record.manifest.codeHash}.json`;
+  a.download = `run-${record.seq}-${record.manifest.codeHash}.${format}`;
   document.body.appendChild(a);
   a.click();
   a.remove();

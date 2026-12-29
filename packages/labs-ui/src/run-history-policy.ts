@@ -70,6 +70,7 @@ export function buildSavedRun(
     executionTimeMs: capture.executionTimeMs,
     status: capture.status,
     failureReason: capture.failureReason,
+    rangeWarnings: capture.consoleLines.filter(({ level, line }) => level === 'warn' && /^⚠ Window /.test(line)).slice(-4).map(({ line }) => line),
   });
   const artifacts = buildRunArtifacts(base.id, capture.report, capture.consoleLines, capture.status);
   if (!artifacts) return { record: base, artifacts: null };
