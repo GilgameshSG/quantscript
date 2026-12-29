@@ -143,6 +143,43 @@ describe('broker() declaration', () => {
     const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
     expect(config.allocatedCapital).toBeUndefined();
   });
+
+  // ── inline exchange credential ───────────────────────────────────────────────
+  // A multi-venue gateway takes the venue credential at login, so the script
+  // declares it inline. Every field must survive extraction — a dropped one
+  // would look like a working declaration the gateway then refuses.
+
+  it('extracts an inline exchange credential with its secret fields', () => {
+    const source = `broker({ adapter: "test-gateway", exchange: "okx", accountKind: "paper", apiKey: "k", apiSecret: "s", passphrase: "p", hostname: "my.okx.com" });`;
+    const { ast, errors } = parse(source);
+    expect(errors).toHaveLength(0);
+    const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
+    expect(config.exchange).toBe('okx');
+    expect(config.accountKind).toBe('paper');
+    expect(config.apiKey).toBe('k');
+    expect(config.apiSecret).toBe('s');
+    expect(config.passphrase).toBe('p');
+    expect(config.hostname).toBe('my.okx.com');
+    expect(config.hasCredentials).toBe(true);
+    expect(config.hasAuthSecret).toBe(true);
+  });
+
+  it('drops an unknown accountKind so the gateway refuses rather than guesses', () => {
+    const source = `broker({ exchange: "okx", accountKind: "demo", apiKey: "k", apiSecret: "s" });`;
+    const { ast } = parse(source);
+    const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
+    expect(config.accountKind).toBeUndefined();
+    expect(config.apiKey).toBe('k');
+    expect(config.apiSecret).toBe('s');
+  });
+
+  it('counts apiSecret alone as an auth secret', () => {
+    const source = `broker({ exchange: "okx", accountKind: "real", apiSecret: "s" });`;
+    const { ast } = parse(source);
+    const config = extractBrokerConfigFromDecl(ast!.brokerDecls[0]);
+    expect(config.hasCredentials).toBe(true);
+    expect(config.hasAuthSecret).toBe(true);
+  });
 });
 
 describe('broker("sim") SimEngine config', () => {

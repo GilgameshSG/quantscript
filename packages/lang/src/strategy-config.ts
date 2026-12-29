@@ -490,6 +490,23 @@ export function brokerConfigFromFields(fields: Record<string, unknown>): BrokerC
       case 'apiKey':
         if (typeof val === 'string') result.apiKey = val;
         break;
+      case 'apiSecret':
+        if (typeof val === 'string') result.apiSecret = val;
+        break;
+      case 'passphrase':
+        if (typeof val === 'string') result.passphrase = val;
+        break;
+      case 'exchange':
+        if (typeof val === 'string') result.exchange = val;
+        break;
+      case 'accountKind':
+        // Only the kinds a gateway accepts. An unknown kind is dropped, so the
+        // login is refused rather than landing in some other environment.
+        if (val === 'paper' || val === 'real') result.accountKind = val;
+        break;
+      case 'hostname':
+        if (typeof val === 'string') result.hostname = val;
+        break;
       case 'login':
         if (typeof val === 'string') result.login = val;
         break;
@@ -505,8 +522,8 @@ export function brokerConfigFromFields(fields: Record<string, unknown>): BrokerC
     }
   }
 
-  result.hasCredentials = !!(result.identifier || result.email || result.password || result.token || result.apiKey || result.login);
-  result.hasAuthSecret = !!(result.password || result.token || result.apiKey);
+  result.hasCredentials = !!(result.identifier || result.email || result.password || result.token || result.apiKey || result.apiSecret || result.login);
+  result.hasAuthSecret = !!(result.password || result.token || result.apiKey || result.apiSecret);
   return result;
 }
 
@@ -815,6 +832,20 @@ export interface BrokerConfigExtract {
    *  bag (playground live runs, CLI live runs). The browser tab holds this for
    *  the duration of the run; the operational token it obtains expires in 1h. */
   apiKey?: string;
+  /** Exchange API secret accompanying `apiKey` on a multi-venue gateway that
+   *  takes the venue credential at login. */
+  apiSecret?: string;
+  /** Exchange API passphrase (OKX requires one; other venues do not). */
+  passphrase?: string;
+  /** Venue id the inline exchange credential belongs to (e.g. "okx"). */
+  exchange?: string;
+  /** Declared account kind for venues that cannot report one: "paper" or
+   *  "real". An unrecognised value is dropped so the gateway refuses the login
+   *  rather than guessing an environment. */
+  accountKind?: 'paper' | 'real';
+  /** Venue API host override for regional entities (e.g. OKX Singapore's
+   *  "my.okx.com"). Omit for the venue's default host. */
+  hostname?: string;
   /** Trading account PK (integer). Common to all brokers — selects which
    *  trading account to use. The MT5 Manager Web API admin login is NOT
    *  this field; it lives in the gateway's own env config. */
@@ -826,10 +857,10 @@ export interface BrokerConfigExtract {
    *  pushed to it and its script text is deliberately `{adapter, login}`. */
   hasCredentials: boolean;
   /** True only when the declaration carries a secret the gateway will accept
-   *  (`apiKey`, `password` or `token`) — so a host with no bag to fall back on
-   *  can tell "already authenticated" from "names an account". `identifier`,
-   *  `email` and `login` are selectors, not secrets: a declaration holding only
-   *  those cannot connect and still needs its credentials resolved. */
+   *  (`apiKey`, `apiSecret`, `password` or `token`) — so a host with no bag to
+   *  fall back on can tell "already authenticated" from "names an account".
+   *  `identifier`, `email` and `login` are selectors, not secrets: a declaration
+   *  holding only those cannot connect and still needs its credentials resolved. */
   hasAuthSecret: boolean;
 }
 

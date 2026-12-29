@@ -241,6 +241,7 @@ export function applyBrokerBinding(
     merged.password ||
     merged.token ||
     merged.apiKey ||
+    merged.apiSecret ||
     merged.login
   );
   return merged;
