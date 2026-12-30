@@ -117,6 +117,7 @@ describe('TradePeriods', () => {
     );
     expect(html).toContain('<td>2026-11</td><td>6.00</td><td>2</td><td>50.00%</td>');
     expect(html).toContain('<td>2026-12</td><td>5.00</td><td>1</td><td>100.00%</td>');
+    expect(html).toContain('<th>Exit month (UTC)</th>');
   });
 
   it('reports closed trades it cannot date', () => {

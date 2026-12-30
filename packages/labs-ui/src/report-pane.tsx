@@ -325,7 +325,7 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
           <dt>Requested range</dt><dd>{requested}</dd>
           <dt>Loaded range</dt><dd>{loaded}</dd>
         </dl>
-        <div id={`${sectionId}-overview`} className="qs-report-meta qs-bs-subtitle">
+        <div id={`${sectionId}-overview`} tabIndex={-1} className="qs-report-meta qs-bs-subtitle">
           {summary.symbol && <span>{summary.symbol}</span>}
           {summary.timeframe && <span> · {summary.timeframe}</span>}
           <span> · {summary.barCount} bars</span>
@@ -407,7 +407,7 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
         {autoClosed > 0 && <p className="qs-bs-note">Recorded under the old end-of-data policy: the simulator force-closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
-        <div id={`${sectionId}-trades`}>
+        <div id={`${sectionId}-trades`} tabIndex={-1}>
         <TradeDistribution trades={summary.closedTrades} currency={currency} />
         <TradeExcursions trades={summary.closedTrades} currency={currency} />
         <TradeStreaks trades={summary.closedTrades} />
@@ -417,7 +417,7 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
 
         </div>
 
-        <div id={`${sectionId}-details`}>
+        <div id={`${sectionId}-details`} tabIndex={-1}>
         {summary.runParameters && (
           <details className="qs-run-parameters">
             <summary>Run parameters</summary>

@@ -218,6 +218,12 @@ describe('report overview and charts', () => {
     expect(html).toContain('Backtest equity and drawdown');
     expect(html).toContain('Annualised ratios need at least one closed trade.');
   });
+
+  it('makes report section targets focusable for the section links', () => {
+    const html = renderSummary(makeSummary());
+    expect(html).toContain('aria-label="Report sections"');
+    expect(html.match(/<div id="[^"]*-(overview|trades|details)" tabindex="-1"/g)).toHaveLength(3);
+  });
 });
 
 describe('ReportPane open positions', () => {

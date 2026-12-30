@@ -28,7 +28,7 @@ export function TradePeriods({ trades }: { trades: LabsReportModel['closedTrades
     </select></label>
     {withoutTimestamp > 0 && <p>{withoutTimestamp} closed trades lack an exit timestamp and cannot be grouped.</p>}
     {!trades ? <p>Trade data unavailable.</p> : !groups.size ? <p>No dated closed trades.</p> :
-      <table><thead><tr><th>Period</th><th>Net P&amp;L</th><th>Closed trades</th><th>Win rate</th></tr></thead>
+      <table><thead><tr><th>{interval === 'Week' ? 'Week of (UTC)' : interval === 'Day' ? 'Exit date (UTC)' : 'Exit month (UTC)'}</th><th>Net P&amp;L</th><th>Closed trades</th><th>Win rate</th></tr></thead>
         <tbody>{[...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, group]) =>
           <tr key={key}><td>{key}</td><td>{group.pnl.toFixed(2)}</td><td>{group.count}</td><td>{(100 * group.wins / group.count).toFixed(2)}%</td></tr>)}</tbody>
       </table>}
