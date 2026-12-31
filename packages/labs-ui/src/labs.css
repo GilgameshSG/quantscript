@@ -1931,8 +1931,10 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
   margin-bottom: 8px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid rgba(48, 54, 61, 0.5);
+  padding: 4px 8px;
+  border-left: 3px solid var(--qs-accent);
+  border-bottom: 1px solid rgba(48, 54, 61, 0.8);
+  background: var(--qs-bg-secondary);
 }
 
 /* Label-value grid */
