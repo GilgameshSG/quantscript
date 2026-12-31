@@ -1,0 +1,44 @@
+// Example 3 — SPX daily SMA signal with two-close exit confirmation
+// SIGNAL: Enter long on the observation after SMA(50) exceeds SMA(15).
+// EXIT: Close after two consecutive closes with SMA(50) <= SMA(15),
+// executing on the next observed daily reference price.
+// MODEL: One unit, initial cash 10000, zero spread and slippage.
+// Daily close-only index data is a pricing proxy, not intraday execution.
+//
+// Reference input: FRED SP500 daily closing levels. Omit missing sessions;
+// split by calendar month into SPX_1d_YYYY-MM.csv in data/spx-reference.
+// Header: timestamp,open,high,low,close,volume. UTC Unix seconds at midnight,
+// put the observed level in all four OHLC columns and set volume to 0.
+// Run from the repository root after npm run build:
+// node packages/lang/dist/cli/index.js run1 mybacktests/qs/example-3-spx-exit-confirmation.qs --file data/spx-reference --from 1609459200 --to 1704067199 --jsonl-full --summary-json
+// For 2024–2025 use --from 1704067200 --to 1767225599.
+// Alternative provider sample (different instrument data and results):
+// node mybacktests/tools/fetch-ohlc.mjs --symbol US500 --timeframe 1d --from 2021-01 --to 2025-12 --out data/us500
+// US500 parquet is not the reference CSV. To use provider data, supply
+// monthly SPX-named daily CSVs with the schema above.
+
+// Daily SPX price-index proxy. One observed closing level per session.
+mode({ type: "backtest", name: "SPX SMA candidate group" });
+broker({ adapter: "sim", config: { initial_capital: 10000, spread: 0, slippage: 0 } });
+candles({ adapter: "csv", symbol: "SPX", resolution: "1d", instruments: {
+  SPX: { asset_class: "unknown", is_cfd: false, point: 0.01, digits: 2,
+    contract_size: 1, tick_value: 0.01, lot_step: 1, min_lot: 1, max_lot: 1, currency_profit: "USD" }
+} });
+
+let prior = null;
+let priorExit = false;
+let confirmedExit = false;
+event.onCandle((bar) => {
+ const fast=ta.sma(bar.close,50);
+ const slow=ta.sma(bar.close,15);
+ const target=prior;
+ const exit=confirmedExit;
+ prior=fast==null||slow==null||isNaN(fast)||isNaN(slow)?null:fast>slow;
+ const exitSignal=prior==false;
+ confirmedExit=priorExit && exitSignal;
+ priorExit=exitSignal;
+ if(target==null)return;
+ const positions=strategy.positions({tag:"DUAL_SMA"});
+ if(target&&positions.length==0)trade.buy({symbol:"SPX",qty:1,comment:"DUAL_SMA"});
+ else if(exit&&positions.length>0)trade.closeAll(positions,{reason:"Prior fast SMA at or below slow SMA"});
+});
