@@ -1244,9 +1244,13 @@ const summaryJsonValue = summaryJsonIdx !== -1;
 // --snapshot-freq (daily | monthly)
 const snapshotFreqIdx = args.indexOf('--snapshot-freq');
 let snapshotFreqValue: 'daily' | 'monthly' | undefined;
-if (snapshotFreqIdx !== -1 && snapshotFreqIdx + 1 < args.length) {
+if (snapshotFreqIdx !== -1) {
   const v = args[snapshotFreqIdx + 1];
-  if (v === 'daily' || v === 'monthly') snapshotFreqValue = v;
+  if (v !== 'daily' && v !== 'monthly') {
+    console.error('Invalid --snapshot-freq: expected daily or monthly.');
+    process.exit(2);
+  }
+  snapshotFreqValue = v;
 }
 
 // --input name=value (repeatable; name is the input title or registered id)

@@ -56,3 +56,12 @@ describe('CLI run1 --from/--to YYYY-MM error hint', () => {
     expect(from.output).toContain('did you mean 1735689600?');
   });
 });
+
+describe('CLI run1 --snapshot-freq validation', () => {
+  it.each([['bar'], []])('rejects an invalid or missing snapshot frequency (%s)', async (...values) => {
+    const flags = values.filter((value): value is string => typeof value === 'string');
+    const result = await runCli(['--snapshot-freq', ...flags]);
+    expect(result.code).toBe(2);
+    expect(result.output).toContain('Invalid --snapshot-freq: expected daily or monthly.');
+  });
+});
