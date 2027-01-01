@@ -129,4 +129,37 @@ describe('CLI run1 option value validation', () => {
     expect(res.code).not.toBe(2);
     expect(res.output).not.toContain('Invalid --');
   });
+
+  it('accepts --flag=value syntax and validates the value the same way', async () => {
+    const bad = await runCli(['--snapshot-freq=bar']);
+    expect(bad.code).toBe(2);
+    expect(bad.output).toContain('Invalid --snapshot-freq value "bar": expected one of daily, monthly.');
+    const ok = await runCli(['--snapshot-freq=monthly']);
+    expect(ok.code).not.toBe(2);
+    expect(ok.output).not.toContain('Invalid --snapshot-freq');
+  });
+
+  it('rejects a duplicate value flag', async () => {
+    const res = await runCli(['--bars', '10', '--bars', '20']);
+    expect(res.code).toBe(2);
+    expect(res.output).toContain('Duplicate option "--bars": pass it once.');
+  });
+
+  it('rejects both --log-level and --loglevel', async () => {
+    const res = await runCli(['--log-level', 'info', '--loglevel', 'warn']);
+    expect(res.code).toBe(2);
+    expect(res.output).toContain('Conflicting options "--log-level" and "--loglevel": pass one.');
+  });
+
+  it('rejects conflicting journal tier flags', async () => {
+    const res = await runCli(['--jsonl-full']);
+    expect(res.code).toBe(2);
+    expect(res.output).toContain('Conflicting journal tier options: --jsonl-none, --jsonl-full.');
+  });
+
+  it('rejects a boolean flag given a value with "="', async () => {
+    const res = await runCli(['--quiet=1']);
+    expect(res.code).toBe(2);
+    expect(res.output).toContain('Invalid --quiet: flag takes no value.');
+  });
 });

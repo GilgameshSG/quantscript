@@ -1070,12 +1070,51 @@ function buildBacktestReport(
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 
-const args = process.argv.slice(2);
+// --flag=value is accepted as sugar for --flag value; both normalize to the
+// two-token form so every validator and position stripper sees one shape.
+const VALUE_FLAGS = [
+  '--renderer', '--symbol', '--adapter', '--timeframe', '--bars', '--file', '--fill-file',
+  '--from', '--to', '--poll', '--max-polls', '--log-level', '--loglevel', '--journal-dir',
+  '--journal-name', '--jsonl-level', '--journal-level', '--snapshot-freq',
+] as const;
+const BOOLEAN_FLAGS = ['--quiet', '--jsonl-none', '--no-journal', '--jsonl-trades', '--jsonl-full', '--summary-json'] as const;
+
+function normalizeFlagArgs(rawArgs: string[]): string[] {
+  const out: string[] = [];
+  for (const token of rawArgs) {
+    const eq = token.indexOf('=');
+    if (eq > 0 && token.startsWith('--') && (VALUE_FLAGS as readonly string[]).includes(token.slice(0, eq))) {
+      out.push(token.slice(0, eq), token.slice(eq + 1));
+    } else {
+      out.push(token);
+    }
+  }
+  return out;
+}
+
+const args = normalizeFlagArgs(process.argv.slice(2));
 
 // Handle --version / -v flag
 if (args.includes('--version') || args.includes('-v')) {
   console.log(VERSION_STRING);
   process.exit(0);
+}
+
+// A value flag may be given once, and the two alias pairs may not both be
+// given: a second copy used to fall through as a confusing "Unknown option".
+for (const flag of VALUE_FLAGS) {
+  if (args.filter((a) => a === flag).length > 1) {
+    console.error(`Duplicate option "${flag}": pass it once.`);
+    process.exit(2);
+  }
+}
+if (args.includes('--log-level') && args.includes('--loglevel')) {
+  console.error('Conflicting options "--log-level" and "--loglevel": pass one.');
+  process.exit(2);
+}
+if (args.includes('--jsonl-level') && args.includes('--journal-level')) {
+  console.error('Conflicting options "--jsonl-level" and "--journal-level": pass one.');
+  process.exit(2);
 }
 
 // ── Option value validation ─────────────────────────────────────────────────
@@ -1268,6 +1307,14 @@ const jsonlTradesIdx = args.indexOf('--jsonl-trades');
 const jsonlTradesValue = jsonlTradesIdx !== -1;
 const jsonlFullIdx = args.indexOf('--jsonl-full');
 const jsonlFullValue = jsonlFullIdx !== -1;
+const journalTiers: string[] = [];
+if (jsonlNoneValue) journalTiers.push('--jsonl-none');
+if (jsonlTradesValue) journalTiers.push('--jsonl-trades');
+if (jsonlFullValue) journalTiers.push('--jsonl-full');
+if (journalTiers.length > 1) {
+  console.error(`Conflicting journal tier options: ${journalTiers.join(', ')}. Choose one of --jsonl-none, --jsonl-trades, --jsonl-full.`);
+  process.exit(2);
+}
 
 // --jsonl-level (replaces --journal-level; both accepted)
 const JSONL_LEVEL_NAMES = ['debug', 'info', 'notice', 'warn', 'error'] as const;
@@ -1373,7 +1420,12 @@ switch (subcommand) {
     // which is easy to miss and breaks reproducibility.
     const unknownOption = cleanArgs.slice(2).find((a) => a.startsWith('-'));
     if (unknownOption) {
-      console.error(`Unknown option "${unknownOption.split('=')[0]}". Run "quantscript run1 --help" to list supported options.`);
+      const optionName = unknownOption.split('=')[0];
+      if ((BOOLEAN_FLAGS as readonly string[]).includes(optionName) && unknownOption.includes('=')) {
+        console.error(`Invalid ${optionName}: flag takes no value.`);
+        process.exit(2);
+      }
+      console.error(`Unknown option "${optionName}". Run "quantscript run1 --help" to list supported options.`);
       process.exit(2);
     }
     // Stray non-option tokens after the script (e.g. a flag value left behind
