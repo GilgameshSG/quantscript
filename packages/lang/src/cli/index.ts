@@ -1078,54 +1078,92 @@ if (args.includes('--version') || args.includes('-v')) {
   process.exit(0);
 }
 
+// ── Option value validation ─────────────────────────────────────────────────
+// A value flag that is present must carry a usable value. An omitted trailing
+// value, a value that is actually the next flag, or a malformed value used to
+// be dropped silently and the script default kept (--snapshot-freq bar,
+// --bars abc, --symbol --timeframe 15m). Exit 2 instead, naming the expected
+// vocabulary.
+function looksLikeOptionToken(token: string): boolean {
+  return token.startsWith('--') || /^-[A-Za-z]/.test(token);
+}
+
+function requireFlagValue(flag: string, idx: number, expected: string): string {
+  const value = args[idx + 1];
+  if (value === undefined || value === '' || looksLikeOptionToken(value)) {
+    console.error(`Invalid ${flag}: missing value; expected ${expected}.`);
+    process.exit(2);
+  }
+  return value;
+}
+
+function parseIntegerFlag(flag: string, idx: number, min: number, expected: string): number {
+  const raw = requireFlagValue(flag, idx, expected);
+  const value = parseInt(raw, 10);
+  if (!/^-?\d+$/.test(raw) || value < min) {
+    console.error(`Invalid ${flag} value "${raw}": expected ${expected}.`);
+    process.exit(2);
+  }
+  return value;
+}
+
+function parseEnumFlag(flag: string, idx: number, allowed: readonly string[]): string {
+  const expected = `one of ${allowed.join(', ')}`;
+  const raw = requireFlagValue(flag, idx, expected);
+  if (!allowed.includes(raw.toLowerCase())) {
+    console.error(`Invalid ${flag} value "${raw}": expected ${expected}.`);
+    process.exit(2);
+  }
+  return raw.toLowerCase();
+}
+
 // Extract --renderer flag
 const rendererIdx = args.indexOf('--renderer');
 let rendererName: string | undefined;
-if (rendererIdx !== -1 && rendererIdx + 1 < args.length) {
-  rendererName = args[rendererIdx + 1];
+if (rendererIdx !== -1) {
+  rendererName = requireFlagValue('--renderer', rendererIdx, '<name>');
 }
 
 // Extract --symbol flag
 const symbolIdx = args.indexOf('--symbol');
 let symbolName: string | undefined;
-if (symbolIdx !== -1 && symbolIdx + 1 < args.length) {
-  symbolName = args[symbolIdx + 1];
+if (symbolIdx !== -1) {
+  symbolName = requireFlagValue('--symbol', symbolIdx, '<ticker>');
 }
 
 // Extract --adapter flag (provider name, e.g. demotrader.net, twelvedata)
 const adapterIdx = args.indexOf('--adapter');
 let adapterName: string | undefined;
-if (adapterIdx !== -1 && adapterIdx + 1 < args.length) {
-  adapterName = args[adapterIdx + 1];
+if (adapterIdx !== -1) {
+  adapterName = requireFlagValue('--adapter', adapterIdx, '<name>');
 }
 
 // Extract --timeframe flag
 const timeframeIdx = args.indexOf('--timeframe');
 let timeframeName: string | undefined;
-if (timeframeIdx !== -1 && timeframeIdx + 1 < args.length) {
-  timeframeName = args[timeframeIdx + 1];
+if (timeframeIdx !== -1) {
+  timeframeName = requireFlagValue('--timeframe', timeframeIdx, '<tf>');
 }
 
 // Extract --bars flag
 const barsIdx = args.indexOf('--bars');
 let barCount: number | undefined;
-if (barsIdx !== -1 && barsIdx + 1 < args.length) {
-  barCount = parseInt(args[barsIdx + 1], 10);
-  if (isNaN(barCount)) barCount = undefined;
+if (barsIdx !== -1) {
+  barCount = parseIntegerFlag('--bars', barsIdx, 1, 'a positive integer');
 }
 
 // Extract --file flag (CSV primary data file, cwd-relative)
 const fileIdx = args.indexOf('--file');
 let fileValue: string | undefined;
-if (fileIdx !== -1 && fileIdx + 1 < args.length) {
-  fileValue = args[fileIdx + 1];
+if (fileIdx !== -1) {
+  fileValue = requireFlagValue('--file', fileIdx, '<path>');
 }
 
 // Extract --fill-file flag (CSV intrabar fill file, cwd-relative)
 const fillFileIdx = args.indexOf('--fill-file');
 let fillFileValue: string | undefined;
-if (fillFileIdx !== -1 && fillFileIdx + 1 < args.length) {
-  fillFileValue = args[fillFileIdx + 1];
+if (fillFileIdx !== -1) {
+  fillFileValue = requireFlagValue('--fill-file', fillFileIdx, '<path>');
 }
 
 // Parse a --from/--to value as integer Unix seconds. parseInt would silently
@@ -1156,15 +1194,15 @@ function parseWindowSeconds(flag: string, raw: string): number {
 // Extract --from flag (window start, unix seconds)
 const fromIdx = args.indexOf('--from');
 let fromValue: number | undefined;
-if (fromIdx !== -1 && fromIdx + 1 < args.length) {
-  fromValue = parseWindowSeconds('--from', args[fromIdx + 1]);
+if (fromIdx !== -1) {
+  fromValue = parseWindowSeconds('--from', requireFlagValue('--from', fromIdx, 'integer Unix seconds'));
 }
 
 // Extract --to flag (window end, unix seconds)
 const toIdx = args.indexOf('--to');
 let toValue: number | undefined;
-if (toIdx !== -1 && toIdx + 1 < args.length) {
-  toValue = parseWindowSeconds('--to', args[toIdx + 1]);
+if (toIdx !== -1) {
+  toValue = parseWindowSeconds('--to', requireFlagValue('--to', toIdx, 'integer Unix seconds'));
 }
 
 // ── Poll flags ────────────────────────────────────────────────────────────────
@@ -1172,29 +1210,33 @@ if (toIdx !== -1 && toIdx + 1 < args.length) {
 // Extract --poll flag (polling interval in seconds)
 const pollIdx = args.indexOf('--poll');
 let pollInterval: number | undefined;
-if (pollIdx !== -1 && pollIdx + 1 < args.length) {
-  pollInterval = parseInt(args[pollIdx + 1], 10);
-  if (isNaN(pollInterval)) pollInterval = undefined;
+if (pollIdx !== -1) {
+  pollInterval = parseIntegerFlag('--poll', pollIdx, 0, 'a non-negative integer (seconds)');
 }
 
 // Extract --max-polls flag (max number of polling iterations, 0 = unlimited)
 const maxPollsIdx = args.indexOf('--max-polls');
 let maxPollsValue: number | undefined;
-if (maxPollsIdx !== -1 && maxPollsIdx + 1 < args.length) {
-  maxPollsValue = parseInt(args[maxPollsIdx + 1], 10);
-  if (isNaN(maxPollsValue)) maxPollsValue = undefined;
+if (maxPollsIdx !== -1) {
+  maxPollsValue = parseIntegerFlag('--max-polls', maxPollsIdx, 0, 'a non-negative integer (0 = unlimited)');
 }
 
 // Extract --log-level flag (supports both --log-level and --loglevel, plus LOG_LEVEL env var)
+const LOG_LEVEL_NAMES = ['debug', 'info', 'notice', 'warn', 'error'] as const;
 const logLevelIdx = args.indexOf('--log-level');
 const loglevelIdx = args.indexOf('--loglevel');
 let logLevelValue: string | undefined;
-if (logLevelIdx !== -1 && logLevelIdx + 1 < args.length) {
-  logLevelValue = args[logLevelIdx + 1];
-} else if (loglevelIdx !== -1 && loglevelIdx + 1 < args.length) {
-  logLevelValue = args[loglevelIdx + 1];
-} else {
-  logLevelValue = process.env.LOG_LEVEL;
+if (logLevelIdx !== -1) {
+  logLevelValue = parseEnumFlag('--log-level', logLevelIdx, LOG_LEVEL_NAMES);
+} else if (loglevelIdx !== -1) {
+  logLevelValue = parseEnumFlag('--loglevel', loglevelIdx, LOG_LEVEL_NAMES);
+} else if (process.env.LOG_LEVEL) {
+  const envValue = process.env.LOG_LEVEL;
+  if (!LOG_LEVEL_NAMES.includes(envValue.toLowerCase() as (typeof LOG_LEVEL_NAMES)[number])) {
+    console.error(`Invalid LOG_LEVEL value "${envValue}": expected one of ${LOG_LEVEL_NAMES.join(', ')}.`);
+    process.exit(2);
+  }
+  logLevelValue = envValue;
 }
 const effectiveLogLevel = logLevelValue ? parseLogLevel(logLevelValue) : LogLevel.INFO;
 
@@ -1203,15 +1245,15 @@ const effectiveLogLevel = logLevelValue ? parseLogLevel(logLevelValue) : LogLeve
 // Extract --journal-dir flag (JSONL run file directory)
 const journalDirIdx = args.indexOf('--journal-dir');
 let journalDirValue: string | undefined;
-if (journalDirIdx !== -1 && journalDirIdx + 1 < args.length) {
-  journalDirValue = args[journalDirIdx + 1];
+if (journalDirIdx !== -1) {
+  journalDirValue = requireFlagValue('--journal-dir', journalDirIdx, '<dir>');
 }
 
 // Extract --journal-name flag (override JSONL output filename)
 const journalNameIdx = args.indexOf('--journal-name');
 let journalNameValue: string | undefined;
-if (journalNameIdx !== -1 && journalNameIdx + 1 < args.length) {
-  journalNameValue = args[journalNameIdx + 1];
+if (journalNameIdx !== -1) {
+  journalNameValue = requireFlagValue('--journal-name', journalNameIdx, '<name>');
 }
 
 // --quiet flag (boolean: suppress strategy + engine stdout, keep report box)
@@ -1228,13 +1270,14 @@ const jsonlFullIdx = args.indexOf('--jsonl-full');
 const jsonlFullValue = jsonlFullIdx !== -1;
 
 // --jsonl-level (replaces --journal-level; both accepted)
+const JSONL_LEVEL_NAMES = ['debug', 'info', 'notice', 'warn', 'error'] as const;
 const jsonlLevelIdx = args.indexOf('--jsonl-level');
 const journalLevelIdx = args.indexOf('--journal-level'); // deprecated alias
 let jsonlLevelValue: string | undefined;
-if (jsonlLevelIdx !== -1 && jsonlLevelIdx + 1 < args.length) {
-  jsonlLevelValue = args[jsonlLevelIdx + 1];
-} else if (journalLevelIdx !== -1 && journalLevelIdx + 1 < args.length) {
-  jsonlLevelValue = args[journalLevelIdx + 1];
+if (jsonlLevelIdx !== -1) {
+  jsonlLevelValue = parseEnumFlag('--jsonl-level', jsonlLevelIdx, JSONL_LEVEL_NAMES);
+} else if (journalLevelIdx !== -1) {
+  jsonlLevelValue = parseEnumFlag('--journal-level', journalLevelIdx, JSONL_LEVEL_NAMES);
 }
 
 // Extract --summary-json flag (boolean: print machine-readable summary block)
@@ -1242,11 +1285,11 @@ const summaryJsonIdx = args.indexOf('--summary-json');
 const summaryJsonValue = summaryJsonIdx !== -1;
 
 // --snapshot-freq (daily | monthly)
+const SNAPSHOT_FREQ_NAMES = ['daily', 'monthly'] as const;
 const snapshotFreqIdx = args.indexOf('--snapshot-freq');
 let snapshotFreqValue: 'daily' | 'monthly' | undefined;
-if (snapshotFreqIdx !== -1 && snapshotFreqIdx + 1 < args.length) {
-  const v = args[snapshotFreqIdx + 1];
-  if (v === 'daily' || v === 'monthly') snapshotFreqValue = v;
+if (snapshotFreqIdx !== -1) {
+  snapshotFreqValue = parseEnumFlag('--snapshot-freq', snapshotFreqIdx, SNAPSHOT_FREQ_NAMES) as 'daily' | 'monthly';
 }
 
 // --input name=value (repeatable; name is the input title or registered id)
@@ -1331,6 +1374,13 @@ switch (subcommand) {
     const unknownOption = cleanArgs.slice(2).find((a) => a.startsWith('-'));
     if (unknownOption) {
       console.error(`Unknown option "${unknownOption.split('=')[0]}". Run "quantscript run1 --help" to list supported options.`);
+      process.exit(2);
+    }
+    // Stray non-option tokens after the script (e.g. a flag value left behind
+    // by a typo) used to be ignored too; reject them the same way.
+    const unexpectedArgument = cleanArgs.slice(2).find((a) => !a.startsWith('-'));
+    if (unexpectedArgument) {
+      console.error(`Unexpected argument "${unexpectedArgument}". Run "quantscript run1 --help" to list supported options.`);
       process.exit(2);
     }
     if (cleanArgs.length < 2) {
