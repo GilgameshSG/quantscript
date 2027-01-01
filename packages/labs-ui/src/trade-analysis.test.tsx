@@ -1,3 +1,4 @@
+import { CumulativeRealized, cumulativeRealized } from './cumulative-realized';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '@quantscript/data';
@@ -144,5 +145,22 @@ describe('TradeDistribution', () => {
       .toContain('Trade distribution unavailable for this report.');
     expect(renderToStaticMarkup(<TradeDistribution trades={[]} currency="USD" />))
       .toContain('No closed trades to plot.');
+  });
+});
+
+describe('cumulative realized P&L', () => {
+  it('accumulates individual closed legs in exit order and excludes open positions', () => {
+    const trades = [
+      trade({ exitBar: 9, pnl: -4 }),
+      trade({ exitBar: 2, seqId: 3, pnl: 3 }),
+      trade({ exitBar: 2, seqId: 2, pnl: 8 }),
+      trade({ status: 'open', pnl: 999 }),
+    ];
+    expect(cumulativeRealized(trades).map(point => point.total)).toEqual([8, 11, 7]);
+    expect(renderToStaticMarkup(<CumulativeRealized trades={trades} currency="USD" />)).toContain('7.00 USD');
+  });
+
+  it('shows the empty state', () => {
+    expect(renderToStaticMarkup(<CumulativeRealized trades={[]} currency="USD" />)).toContain('No closed trades.');
   });
 });

@@ -7,6 +7,7 @@ import { ReportCharts } from './report-charts';
 import { TradeDistribution } from './trade-distribution';
 import { TradeExcursions } from './trade-excursions';
 import { TradeStreaks } from './trade-streaks';
+import { CumulativeRealized } from './cumulative-realized';
 import { TradePeriods } from './trade-periods';
 import { ClosedTradesTable } from './closed-trades-table';
 import { OpenPositionsTable } from './open-positions-table';
@@ -408,6 +409,7 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
         <div id={`${sectionId}-trades`} tabIndex={-1}>
+        <CumulativeRealized trades={summary.closedTrades} currency={currency} />
         <TradeDistribution trades={summary.closedTrades} currency={currency} />
         <TradeExcursions trades={summary.closedTrades} currency={currency} />
         <TradeStreaks trades={summary.closedTrades} />
