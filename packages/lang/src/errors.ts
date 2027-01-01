@@ -97,6 +97,28 @@ export class QuantScriptTransientError extends QuantScriptRuntimeError {
   }
 }
 
+/**
+ * A mutating trade call — place, cancel, close, modify — was dispatched and its
+ * outcome cannot be known: the request timed out, the connection failed with no
+ * answer, or the gateway returned 5xx after possibly forwarding it.
+ *
+ * This is deliberately neither of its two neighbours. It is not a business
+ * failure: `{ success: false }` asserts the venue rejected the order, and a
+ * script that believes it trades on a false view of its own position. It is not
+ * transient either: retrying re-executes the bar and can dispatch the same order
+ * a second time. Acting twice is worse than not acting, so the host logs a
+ * warning, advances past the bar without retrying it, and lets the next cycle's
+ * broker read settle what actually happened.
+ *
+ * See docs/adr/0013-no-retry-on-unknown-trade-outcome.md.
+ */
+export class QuantScriptTradeOutcomeUnknownError extends QuantScriptRuntimeError {
+  constructor(message: string, frameIndex?: number) {
+    super(message, frameIndex);
+    this.name = 'QuantScriptTradeOutcomeUnknownError';
+  }
+}
+
 export class QuantScriptAbortError extends Error {
   constructor(message: string) {
     super(message);

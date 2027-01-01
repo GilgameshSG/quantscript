@@ -101,6 +101,7 @@ export {
   QuantScriptUnknownVariableError,
   QuantScriptUnknownSymbolError,
   QuantScriptTransientError,
+  QuantScriptTradeOutcomeUnknownError,
   QuantScriptAbortError,
   BreakSignal,
   ContinueSignal,

@@ -6,7 +6,7 @@
 import type { QSValue, QSCallable, ExecutionContext } from '../environment.ts';
 import type { Environment } from '../environment.ts';
 import { qsNumber, qsNull, qsString, toNumber } from '../environment.ts';
-import { ExitSignal, QuantScriptFailClosedError, QuantScriptUnknownFunctionError, QuantScriptUnknownVariableError, QuantScriptTransientError } from '../errors.ts';
+import { ExitSignal, QuantScriptFailClosedError, QuantScriptUnknownFunctionError, QuantScriptUnknownVariableError, QuantScriptTransientError, QuantScriptTradeOutcomeUnknownError } from '../errors.ts';
 import type { LogLevel, LogTag } from '../logger.ts';
 import type { QSOrder, QSFill, QSPosition } from '../trading/canonical-types.ts';
 import type { MqlCandle } from '../trading/event-types.ts';
@@ -48,6 +48,10 @@ function rethrowIfFatal(e: unknown): void {
   // Transient broker/data outages must reach the host so it can retry the
   // cycle on backoff — swallowing them per-handler would mask the outage.
   if (e instanceof QuantScriptTransientError) throw e;
+  // An unknown trade outcome reaches the host, which advances past the bar
+  // instead of retrying it — swallowing it per-handler would let the remaining
+  // handlers trade on a position nobody can confirm.
+  if (e instanceof QuantScriptTradeOutcomeUnknownError) throw e;
 }
 
 // ── Tick Payload ─────────────────────────────────────────────────────────────────

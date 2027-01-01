@@ -17,7 +17,7 @@ import {
   qsNumber, qsBool, qsString, qsNull,
   toNumber, toBool, toString as qsToString, isNull, resolveValue,
 } from './environment.ts';
-import { QuantScriptAbortError, QuantScriptFailClosedError, QuantScriptUnknownFunctionError, QuantScriptUnknownVariableError, QuantScriptTransientError, BreakSignal, ContinueSignal, ReturnSignal, ExitSignal } from './errors.ts';
+import { QuantScriptAbortError, QuantScriptFailClosedError, QuantScriptUnknownFunctionError, QuantScriptUnknownVariableError, QuantScriptTransientError, QuantScriptTradeOutcomeUnknownError, BreakSignal, ContinueSignal, ReturnSignal, ExitSignal } from './errors.ts';
 import { LogLevel, type LogTag } from './logger.ts';
 import { resolveArrayMemberAccess, resolveStringMemberAccess } from './builtins/index.ts';
 import { RuntimeContext } from './runtime-context.ts';
@@ -1047,6 +1047,10 @@ export class StatementExprEvaluator {
       // doing so turns a recoverable outage into a misleading "method on null"
       // fail-closed halt at the next use. Propagate it to the host instead.
       if (e instanceof QuantScriptTransientError) throw e;
+      // An unknown trade outcome must reach the host as well. Laundering it into
+      // `null` would let the script keep trading the same bar on a position it
+      // cannot know, and the host must not replay the bar either.
+      if (e instanceof QuantScriptTradeOutcomeUnknownError) throw e;
       if (e instanceof ReturnSignal) throw e;
       if (e instanceof ExitSignal) throw e;
       if (e instanceof BreakSignal) throw e;

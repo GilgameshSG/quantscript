@@ -20,6 +20,7 @@ import {
   type CanonicalSymbolSessions,
 } from '@quantscript/data';
 import { LogLevel, type LogTag } from '../logger.ts';
+import { QuantScriptTradeOutcomeUnknownError } from '../errors.ts';
 import type { RiskGuardLike } from '../live-runtime.ts';
 import type { IRiskManagement } from '../trading/trade-engine.ts';
 import type { Direction, RiskValueType } from '../trading/types.ts';
@@ -1185,6 +1186,11 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
           takeProfit: numVal(fields.takeProfit),
         });
       } catch (e) {
+        // An unknown trade outcome must reach the host, not become a false
+        // "failed" result: the order may exist, and a script told it failed
+        // trades on a position it does not have.
+        // (docs/adr/0013-no-retry-on-unknown-trade-outcome.md)
+        if (e instanceof QuantScriptTradeOutcomeUnknownError) throw e;
         return errorResult('BROKER_ERROR', e instanceof Error ? e.message : String(e));
       }
       return qsTradeResultToQSValue(result);
@@ -1209,6 +1215,11 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
       try {
         result = await broker.cancelOrder({ orderId });
       } catch (e) {
+        // An unknown trade outcome must reach the host, not become a false
+        // "failed" result: the order may exist, and a script told it failed
+        // trades on a position it does not have.
+        // (docs/adr/0013-no-retry-on-unknown-trade-outcome.md)
+        if (e instanceof QuantScriptTradeOutcomeUnknownError) throw e;
         return errorResult('BROKER_ERROR', e instanceof Error ? e.message : String(e));
       }
       return qsTradeResultToQSValue(result);
@@ -1321,6 +1332,11 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
           tags: closeMeta.tags.length > 0 ? closeMeta.tags : undefined,
         });
       } catch (e) {
+        // An unknown trade outcome must reach the host, not become a false
+        // "failed" result: the order may exist, and a script told it failed
+        // trades on a position it does not have.
+        // (docs/adr/0013-no-retry-on-unknown-trade-outcome.md)
+        if (e instanceof QuantScriptTradeOutcomeUnknownError) throw e;
         return errorResult('BROKER_ERROR', e instanceof Error ? e.message : String(e));
       }
       if (!result.success) return qsTradeResultToQSValue(result);
@@ -1398,6 +1414,11 @@ export function getTradeBuiltins(broker: CanonicalBroker, runLoggerRef?: { curre
       try {
         result = await broker.modifyPosition({ positionId, stopLoss: sl, takeProfit: tp });
       } catch (e) {
+        // An unknown trade outcome must reach the host, not become a false
+        // "failed" result: the order may exist, and a script told it failed
+        // trades on a position it does not have.
+        // (docs/adr/0013-no-retry-on-unknown-trade-outcome.md)
+        if (e instanceof QuantScriptTradeOutcomeUnknownError) throw e;
         return errorResult('BROKER_ERROR', e instanceof Error ? e.message : String(e));
       }
       return qsTradeResultToQSValue(result);
