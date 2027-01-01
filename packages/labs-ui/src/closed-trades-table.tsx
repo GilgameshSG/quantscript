@@ -43,7 +43,15 @@ export function ClosedTradesTable({ trades, symbol, currency, onLocate }: {
   const [locationStatus, setLocationStatus] = useState('');
   const [locatedSeqId, setLocatedSeqId] = useState<number | null>(null);
   const all = trades?.filter(trade => trade.status === 'closed') ?? [];
-  const rows = selectClosedTrades(all, direction, sort);
+  const [outcome, setOutcome] = useState('all');
+  const [limit, setLimit] = useState(25);
+  const rows = selectClosedTrades(all, direction, sort).filter(trade =>
+    outcome === 'all' || (outcome === 'win' && trade.pnl > 0) ||
+    (outcome === 'loss' && trade.pnl < 0) || (outcome === 'even' && trade.pnl === 0));
+  const visibleRows = rows.slice(0, limit);
+  const matchingPnl = rows.reduce((sum, trade) => sum + trade.pnl, 0);
+  const hasFilters = direction !== 'all' || outcome !== 'all';
+  const showLocation = rows.some(trade => trade.seqId === locatedSeqId) || locatedSeqId === null;
 
   const locateCell = (
     time: number | undefined,
@@ -94,16 +102,24 @@ export function ClosedTradesTable({ trades, symbol, currency, onLocate }: {
   return (
     <section className="qs-closed-trades" aria-labelledby={titleId}>
       <h3 id={titleId}>Closed trades</h3>
-      {onLocate && locationStatus && <p role="status">{locationStatus}</p>}
+      {onLocate && locationStatus && showLocation && <p role="status">{locationStatus}</p>}
       {!trades ? <p>Trade details are unavailable for this report.</p>
         : all.length === 0 ? <p>No trades closed in this run.</p> : (
           <>
             <div className="qs-closed-trades-controls">
               <label>Direction
-                <select value={direction} onChange={event => setDirection(event.currentTarget.value as DirectionFilter)}>
+                <select value={direction} onChange={event => { setDirection(event.currentTarget.value as DirectionFilter); setLimit(25); }}>
                   <option value="all">All directions</option>
                   <option value="buy">Long</option>
                   <option value="sell">Short</option>
+                </select>
+              </label>
+              <label>Outcome
+                <select value={outcome} onChange={event => { setOutcome(event.currentTarget.value); setLimit(25); }}>
+                  <option value="all">All outcomes</option>
+                  <option value="win">Wins</option>
+                  <option value="loss">Losses</option>
+                  <option value="even">Breakeven</option>
                 </select>
               </label>
               <label>Sort by
@@ -114,16 +130,20 @@ export function ClosedTradesTable({ trades, symbol, currency, onLocate }: {
                   <option value="lowest-pnl">Net P&amp;L (lowest first)</option>
                 </select>
               </label>
-              <span role="status">{rows.length} of {all.length} trades</span>
+              {hasFilters && <button type="button" onClick={() => { setDirection('all'); setOutcome('all'); setLimit(25); }}>Clear filters</button>}
+              <span className="qs-filtered-pnl">Matching net P&amp;L: {money.format(matchingPnl)} {currency}</span>
+              <span role="status">Showing {visibleRows.length} of {rows.length} matching trades ({all.length} total)</span>
             </div>
-            {rows.length === 0 ? <p>No closed trades match this direction.</p> : (
+            {rows.length === 0 ? <p>No closed trades match these filters.</p> : (
               <div className="qs-closed-trades-scroll" role="region" aria-label="Closed trade records" tabIndex={0}>
                 <table>
                   <thead><tr>
                     <th scope="col">Symbol</th>
                     <th scope="col">Direction</th>
                     <th scope="col">Entry (UTC)</th>
-                    <th scope="col" aria-sort={sort === 'latest' ? 'descending' : sort === 'earliest' ? 'ascending' : undefined}>Exit (UTC)</th>
+                    <th scope="col" aria-sort={sort === 'latest' ? 'descending' : sort === 'earliest' ? 'ascending' : undefined}>
+                      <button type="button" onClick={() => setSort(sort === 'latest' ? 'earliest' : 'latest')}>Exit (UTC)</button>
+                    </th>
                     <th scope="col">Entry price</th>
                     <th scope="col">Exit price</th>
                     <th scope="col">Closed quantity</th>
@@ -131,7 +151,7 @@ export function ClosedTradesTable({ trades, symbol, currency, onLocate }: {
                       Net P&amp;L{currency && ` (${currency})`}
                     </th>
                   </tr></thead>
-                  <tbody>{rows.map(trade => {
+                  <tbody>{visibleRows.map(trade => {
                     const instrument = trade.symbol ?? symbol;
                     const rowClass = [
                       onLocate ? 'qs-trade-row-locatable' : '',
@@ -165,6 +185,7 @@ export function ClosedTradesTable({ trades, symbol, currency, onLocate }: {
                 </table>
               </div>
             )}
+            {visibleRows.length < rows.length && <button type="button" onClick={() => setLimit(limit + 25)}>Show 25 more</button>}
           </>
         )}
     </section>
