@@ -1705,12 +1705,13 @@
   font: inherit;
 }
 .qs-labs .qs-closed-trades-controls [role="status"] { color: var(--qs-text-secondary); }
-.qs-labs .qs-closed-trades-scroll { overflow-x: auto; }
+.qs-labs .qs-closed-trades-scroll { overflow: auto; max-height: 25rem; border: 1px solid var(--qs-border); border-radius: 6px; }
 .qs-labs .qs-closed-trades-scroll:focus-visible { outline: 2px solid var(--qs-accent); outline-offset: -2px; }
 .qs-labs .qs-closed-trades table { width: 100%; border-collapse: collapse; }
 .qs-labs .qs-closed-trades th,
 .qs-labs .qs-closed-trades td { padding: .45rem .5rem; border-bottom: 1px solid var(--qs-border); text-align: left; white-space: nowrap; }
-.qs-labs .qs-closed-trades th { background: var(--qs-bg-secondary); }
+.qs-labs .qs-closed-trades th { position: sticky; top: 0; z-index: 1; background: var(--qs-bg-secondary); }
+.qs-labs .qs-closed-trades th button { color: var(--qs-accent); font: inherit; background: transparent; border: 0; cursor: pointer; }
 .qs-labs .qs-closed-trades :is(th, td):nth-child(n+5) { text-align: right; }
 .qs-labs .qs-trade-locate { color: var(--qs-accent); background: transparent; border: 0; padding: 0; font: inherit; text-decoration: underline; cursor: pointer; }
 .qs-labs .qs-closed-trades tr.qs-trade-row-locatable { cursor: pointer; }
@@ -2018,3 +2019,4 @@
 .qs-labs .qs-run-context { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.25rem 0.75rem; margin: 0.5rem 0 1rem; }
 .qs-labs .qs-run-context dd { margin: 0; overflow-wrap: anywhere; }
 .qs-labs .qs-report-benchmark { stroke: #dca94f; stroke-dasharray: 7 4; fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.qs-labs .qs-filtered-pnl { color: var(--qs-text-secondary); font-variant-numeric: tabular-nums; }
