@@ -10,6 +10,9 @@ import { TradeStreaks } from './trade-streaks';
 import { CumulativeRealized } from './cumulative-realized';
 import { TradePeriods } from './trade-periods';
 import { TradeSeasonality } from './trade-seasonality';
+import { DirectionBreakdown } from './trade-direction';
+import { DrawdownDuration } from './trade-drawdown-duration';
+import { PnlPeriods } from './trade-pnl-periods';
 import { BenchmarkPeriods } from './benchmark-periods';
 import { downloadTradesCsv } from './trade-export';
 import { ClosedTradesTable } from './closed-trades-table';
@@ -409,6 +412,9 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
 
         {closedCount === 0 && <p className="qs-bs-note">No closed trades. Win rate and profit factor are unavailable.</p>}
         {autoClosed > 0 && <p className="qs-bs-note">Recorded under the old end-of-data policy: the simulator force-closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
+        <DirectionBreakdown trades={summary.closedTrades} currency={currency} />
+        <DrawdownDuration curve={summary.equityCurve} />
+        <PnlPeriods trades={summary.closedTrades} initialCapital={summary.initialCapital} currency={currency} />
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
         <BenchmarkPeriods curve={summary.equityCurve} initialCapital={summary.initialCapital} />

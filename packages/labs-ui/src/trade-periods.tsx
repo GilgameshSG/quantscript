@@ -4,8 +4,7 @@ import type { LabsReportModel } from '@quantscript/sim-broker';
 const intervals = ['Day', 'Week', 'Month'] as const;
 type Interval = typeof intervals[number];
 
-export function TradePeriods({ trades }: { trades: LabsReportModel['closedTrades'] }) {
-  const [interval, setInterval] = useState<Interval>('Month');
+export function groupClosedTrades(trades: LabsReportModel['closedTrades'], interval: Interval) {
   const groups = new Map<string, { pnl: number; count: number; wins: number }>();
   let withoutTimestamp = 0;
   for (const trade of trades ?? []) {
@@ -20,6 +19,12 @@ export function TradePeriods({ trades }: { trades: LabsReportModel['closedTrades
     if (trade.pnl > 0) group.wins++;
     groups.set(period, group);
   }
+  return { groups, withoutTimestamp };
+}
+
+export function TradePeriods({ trades }: { trades: LabsReportModel['closedTrades'] }) {
+  const [interval, setInterval] = useState<Interval>('Month');
+  const { groups, withoutTimestamp } = groupClosedTrades(trades, interval);
   return <section aria-label="Closed trades by period" className="qs-bs-section">
     <h3>Closed trades by period</h3>
     <p>Grouped by UTC exit date. Weeks start Monday. Open positions are excluded.</p>
