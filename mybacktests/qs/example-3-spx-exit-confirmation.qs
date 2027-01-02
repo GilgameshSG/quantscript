@@ -5,10 +5,11 @@
 // MODEL: One unit, initial cash 10000, zero spread and slippage.
 // Daily close-only index data is a pricing proxy, not intraday execution.
 //
-// Reference input: FRED SP500 daily closing levels. Omit missing sessions;
-// split by calendar month into SPX_1d_YYYY-MM.csv in data/spx-reference.
-// Header: timestamp,open,high,low,close,volume. UTC Unix seconds at midnight,
-// put the observed level in all four OHLC columns and set volume to 0.
+// Bundled input: data/spx-reference/SPX_1d_YYYY-MM.csv — 60 monthly files
+// (2021-01 to 2025-12, 1,255 sessions) built from FRED SP500 daily closing
+// levels; sessions without an observation are omitted. Header:
+// timestamp,open,high,low,close,volume. UTC Unix seconds at midnight, the
+// observed level in all four OHLC columns, volume 0.
 // Run from the repository root after npm run build:
 // node packages/lang/dist/cli/index.js run1 mybacktests/qs/example-3-spx-exit-confirmation.qs --file data/spx-reference --from 1609459200 --to 1704067199 --jsonl-full --summary-json
 // For 2024–2025 use --from 1704067200 --to 1767225599.
