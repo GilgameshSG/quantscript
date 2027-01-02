@@ -2020,3 +2020,33 @@
 .qs-labs .qs-run-context dd { margin: 0; overflow-wrap: anywhere; }
 .qs-labs .qs-report-benchmark { stroke: #dca94f; stroke-dasharray: 7 4; fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .qs-labs .qs-filtered-pnl { color: var(--qs-text-secondary); font-variant-numeric: tabular-nums; }
+
+/* Closed-trade distribution histogram */
+.qs-labs .qs-dist-hist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 3px; }
+.qs-labs .qs-dist-row { display: grid; grid-template-columns: 10rem minmax(0, 1fr) 2.25rem 3.75rem; align-items: center; gap: 6px; font-size: 11px; }
+.qs-labs .qs-dist-label { color: var(--qs-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qs-labs .qs-dist-track { height: 8px; background: var(--qs-bg-tertiary); border-radius: 2px; overflow: hidden; }
+.qs-labs .qs-dist-bar { display: block; height: 100%; background: var(--qs-accent); border-radius: 2px; }
+.qs-labs .qs-dist-count { text-align: right; font-variant-numeric: tabular-nums; color: var(--qs-text-primary); }
+.qs-labs .qs-dist-share { text-align: right; font-variant-numeric: tabular-nums; color: var(--qs-text-secondary); }
+
+/* Entry-time seasonality bars */
+.qs-labs .qs-seasonality-bar { display: inline-block; height: 8px; border-radius: 2px; vertical-align: middle; }
+.qs-labs .qs-seasonality-pos { background: var(--qs-green); }
+.qs-labs .qs-seasonality-neg { background: var(--qs-red); }
+
+/* Per-trade CSV export row */
+.qs-labs .qs-trade-export-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 11px; color: var(--qs-text-secondary); }
+.qs-labs .qs-trade-export-row .qs-accordion-action { margin-left: 0; }
+
+/* Closed-trade streak timeline */
+.qs-labs .qs-streak-timeline { list-style: none; display: flex; gap: 2px; padding: 0; margin: 8px 0 0; height: 22px; }
+.qs-labs .qs-streak-seg { display: flex; align-items: center; justify-content: center; flex-basis: 0; min-width: 12px; border-radius: 2px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; color: #0d1117; overflow: hidden; }
+.qs-labs .qs-streak-win { background: var(--qs-green); }
+.qs-labs .qs-streak-loss { background: var(--qs-red); }
+
+/* Closed-trade streak timeline */
+.qs-labs .qs-streak-timeline { list-style: none; display: flex; gap: 2px; padding: 0; margin: 8px 0 0; height: 22px; }
+.qs-labs .qs-streak-seg { display: flex; align-items: center; justify-content: center; flex-basis: 0; min-width: 12px; border-radius: 2px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; color: #0d1117; overflow: hidden; }
+.qs-labs .qs-streak-win { background: var(--qs-green); }
+.qs-labs .qs-streak-loss { background: var(--qs-red); }
