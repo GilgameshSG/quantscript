@@ -2045,12 +2045,6 @@
 .qs-labs .qs-streak-win { background: var(--qs-green); }
 .qs-labs .qs-streak-loss { background: var(--qs-red); }
 
-/* Closed-trade streak timeline */
-.qs-labs .qs-streak-timeline { list-style: none; display: flex; gap: 2px; padding: 0; margin: 8px 0 0; height: 22px; }
-.qs-labs .qs-streak-seg { display: flex; align-items: center; justify-content: center; flex-basis: 0; min-width: 12px; border-radius: 2px; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; color: #0d1117; overflow: hidden; }
-.qs-labs .qs-streak-win { background: var(--qs-green); }
-.qs-labs .qs-streak-loss { background: var(--qs-red); }
-
 /* Performance by direction table */
 .qs-labs .qs-dir-table { border-collapse: collapse; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .qs-labs .qs-dir-table th, .qs-labs .qs-dir-table td { padding: 4px 18px 4px 0; text-align: right; white-space: nowrap; }

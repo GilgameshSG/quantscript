@@ -39,6 +39,11 @@ describe('monthlyBenchmarkComparison', () => {
     expect(monthlyBenchmarkComparison(curve, 0)).toBeNull();
   });
 
+  it('returns null when a curve point lacks a finite timestamp', () => {
+    expect(monthlyBenchmarkComparison([{ time: NaN, equity: 105, netProfit: 5, benchmarkEquity: 102 }], 100)).toBeNull();
+    expect(monthlyBenchmarkComparison([...curve, { time: Infinity, equity: 110, netProfit: 10, benchmarkEquity: 104 }], 100)).toBeNull();
+  });
+
   it('renders the relative table and the dividend boundary note', () => {
     const html = renderToStaticMarkup(<BenchmarkPeriods curve={curve} initialCapital={100} />);
     expect(html).toContain('<th>Month (UTC)</th><th>Strategy</th><th>Buy &amp; Hold</th><th>Difference</th>');

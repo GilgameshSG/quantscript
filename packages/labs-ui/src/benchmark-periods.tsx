@@ -16,10 +16,11 @@ export interface BenchmarkBucket {
 const pct = (end: number, start: number) => (end / start - 1) * 100;
 
 /** Chain month-end equity vs month-end Buy & Hold. Returns null when the run
- * carries no benchmark series; every bucket starts where the previous ended. */
+ * carries no usable benchmark series or a curve point lacks a finite
+ * timestamp; every bucket starts where the previous ended. */
 export function monthlyBenchmarkComparison(curve: readonly Point[] | undefined, initialCapital: number): BenchmarkBucket[] | null {
   if (!curve?.length || !(initialCapital > 0)) return null;
-  if (!curve.every(point => point.benchmarkEquity !== undefined && Number.isFinite(point.benchmarkEquity))) return null;
+  if (!curve.every(point => Number.isFinite(point.time) && point.benchmarkEquity !== undefined && Number.isFinite(point.benchmarkEquity))) return null;
   const monthEnds: { month: string; equity: number; benchmark: number }[] = [];
   for (const point of curve) {
     const month = new Date(point.time * 1000).toISOString().slice(0, 7);
