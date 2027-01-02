@@ -3,13 +3,13 @@
 // EXIT: Close after two consecutive closes with SMA(50) <= SMA(15),
 // executing on the next observed daily reference price.
 // MODEL: One unit, initial cash 10000, zero spread and slippage.
-// Daily close-only index data is a pricing proxy, not intraday execution.
+// Signals use daily closes.
 //
-// Bundled input: data/spx-reference/SPX_1d_YYYY-MM.csv — 60 monthly files
-// (2021-01 to 2025-12, 1,255 sessions) built from FRED SP500 daily closing
-// levels; sessions without an observation are omitted. Header:
-// timestamp,open,high,low,close,volume. UTC Unix seconds at midnight, the
-// observed level in all four OHLC columns, volume 0.
+// Bundled input: deterministic synthetic data in data/spx-reference/SPX_1d_YYYY-MM.csv.
+// The 60 monthly files cover 1,304 weekday sessions from 2021-01 through 2025-12.
+// Schema: timestamp,open,high,low,close,volume (UTC midnight Unix seconds, zero volume).
+// Regenerate with node mybacktests/tools/generate-spx-synthetic.mjs.
+// S&P DJI licensing restricts redistribution of real index levels (see data/spx-reference/README.md).
 // Run from the repository root after npm run build:
 // node packages/lang/dist/cli/index.js run1 mybacktests/qs/example-3-spx-exit-confirmation.qs --file data/spx-reference --from 1609459200 --to 1704067199 --jsonl-full --summary-json
 // For 2024–2025 use --from 1704067200 --to 1767225599.
@@ -18,7 +18,7 @@
 // US500 parquet is not the reference CSV. To use provider data, supply
 // monthly SPX-named daily CSVs with the schema above.
 
-// Daily SPX price-index proxy. One observed closing level per session.
+// Daily SPX price-index proxy. One synthetic candle per weekday.
 mode({ type: "backtest", name: "SPX SMA candidate group" });
 broker({ adapter: "sim", config: { initial_capital: 10000, spread: 0, slippage: 0 } });
 candles({ adapter: "csv", symbol: "SPX", resolution: "1d", instruments: {
