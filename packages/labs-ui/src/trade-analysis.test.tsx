@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Candle } from '@quantscript/data';
 import type { LabsReportModel } from '@quantscript/sim-broker';
-import { TradeDistribution } from './trade-distribution';
+import { summarizeDistribution, TradeDistribution } from './trade-distribution';
 import { TradeExcursions, measureClosedLegs } from './trade-excursions';
 import { TradePeriods } from './trade-periods';
 import { TradeStreaks } from './trade-streaks';
@@ -90,21 +90,32 @@ describe('TradeStreaks', () => {
   const legs = (pnls: number[]) => pnls.map((pnl, i) => trade({ pnl, exitBar: i, seqId: i + 1 }));
 
   it('reports the longest runs in exit order', () => {
-    const html = renderToStaticMarkup(<TradeStreaks trades={legs([1, 2, -1, -2, -3, 4])} />);
+    const html = renderToStaticMarkup(<TradeStreaks trades={legs([1, 2, -1, -2, -3, 4])} currency="USD" />);
     expect(html).toContain('<dt>Longest winning streak</dt><dd>2</dd>');
     expect(html).toContain('<dt>Longest losing streak</dt><dd>3</dd>');
     expect(html).toContain('<dt>Latest streak</dt><dd>1 wins</dd>');
   });
 
   it('resets a streak on breakeven', () => {
-    const html = renderToStaticMarkup(<TradeStreaks trades={legs([1, 0, 1])} />);
+    const html = renderToStaticMarkup(<TradeStreaks trades={legs([1, 0, 1])} currency="USD" />);
     expect(html).toContain('<dt>Longest winning streak</dt><dd>1</dd>');
     expect(html).toContain('<dt>Longest losing streak</dt><dd>0</dd>');
   });
 
+  it('reports streak amounts and renders the timeline', () => {
+    const html = renderToStaticMarkup(<TradeStreaks trades={legs([1, 2, -1, -2, -3, 4])} currency="USD" />);
+    expect(html).toContain('<dt>Longest winning streak net P&amp;L</dt><dd>3.00 USD</dd>');
+    expect(html).toContain('<dt>Longest losing streak net P&amp;L</dt><dd>-6.00 USD</dd>');
+    expect(html).toContain('<dt>Largest winning streak by net P&amp;L</dt><dd>1 trade · 4.00 USD</dd>');
+    expect(html).toContain('<dt>Largest losing streak by net P&amp;L</dt><dd>3 trades · -6.00 USD</dd>');
+    expect(html.match(/qs-streak-seg/g)).toHaveLength(3);
+    expect(html).toContain('3 streaks over 6 closed trades');
+    expect(html).toContain('flex-grow:3');
+  });
+
   it('separates missing trade data from an empty run', () => {
-    expect(renderToStaticMarkup(<TradeStreaks trades={undefined} />)).toContain('Trade data unavailable.');
-    expect(renderToStaticMarkup(<TradeStreaks trades={[]} />)).toContain('No closed trades.');
+    expect(renderToStaticMarkup(<TradeStreaks trades={undefined} currency="USD" />)).toContain('Trade data unavailable.');
+    expect(renderToStaticMarkup(<TradeStreaks trades={[]} currency="USD" />)).toContain('No closed trades.');
   });
 });
 
@@ -135,9 +146,27 @@ describe('TradeDistribution', () => {
     const html = renderToStaticMarkup(<TradeDistribution trades={legs([-30, -10, -0.5, 0, 0.4, 5, 20])} currency="USD" />);
     expect(html).toContain('<dt>Wins / losses / breakeven</dt><dd>3 / 3 / 1</dd>');
     expect(html).toContain('<dt>Win rate</dt><dd>42.8571%</dd>');
-    const counts = [...html.matchAll(/<meter[^>]*><\/meter> (\d+)/g)].map(m => Number(m[1]));
+    const counts = [...html.matchAll(/<span class="qs-dist-count">(\d+)<\/span>/g)].map(m => Number(m[1]));
     expect(counts).toEqual([1, 2, 1, 2, 1]);
     expect(counts.reduce((a, b) => a + b, 0)).toBe(7);
+    const shares = [...html.matchAll(/<span class="qs-dist-share">([\d.]+)%<\/span>/g)].map(m => Number(m[1]));
+    expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 3);
+  });
+
+  it('reports outlier statistics on closed trades only', () => {
+    const series = [1, 1, -1, 1, 1, 50];
+    const completed = series.map((pnl, i) => trade({ pnl, seqId: i + 1 }));
+    const withOpen = summarizeDistribution([...completed, trade({ pnl: 999, seqId: 9, status: 'open' })])!;
+    expect(withOpen.closed).toBe(6);
+    expect(withOpen.largestWin).toBe(50);
+    expect(withOpen.largestLoss).toBe(-1);
+    expect(withOpen.median).toBe(1);
+    expect(withOpen.outliers).toEqual([{ seqId: 6, pnl: 50 }]);
+    expect(renderToStaticMarkup(<TradeDistribution trades={completed} currency="USD" />))
+      .toContain('<dt>Outliers beyond 2σ</dt><dd>1 of 6</dd>');
+    const concentrated = summarizeDistribution([10, 1, 1, 1, 1, -5].map((pnl, i) => trade({ pnl, seqId: i + 1 })))!;
+    expect(concentrated.top3WinShare).toBeCloseTo(100 * 12 / 14, 6);
+    expect(concentrated.top3LossShare).toBeCloseTo(100, 6);
   });
 
   it('separates missing trade data from a run with no closed trades', () => {

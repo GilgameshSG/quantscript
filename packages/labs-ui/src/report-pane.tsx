@@ -9,6 +9,12 @@ import { TradeExcursions } from './trade-excursions';
 import { TradeStreaks } from './trade-streaks';
 import { CumulativeRealized } from './cumulative-realized';
 import { TradePeriods } from './trade-periods';
+import { TradeSeasonality } from './trade-seasonality';
+import { DirectionBreakdown } from './trade-direction';
+import { DrawdownDuration } from './trade-drawdown-duration';
+import { PnlPeriods } from './trade-pnl-periods';
+import { BenchmarkPeriods } from './benchmark-periods';
+import { downloadTradesCsv } from './trade-export';
 import { ClosedTradesTable } from './closed-trades-table';
 import { OpenPositionsTable } from './open-positions-table';
 import type { RunManifest, RunRecordStatus } from './run-record';
@@ -406,14 +412,26 @@ export function ReportPane({ summary, onLocateTrade, onEditCode, hasCode = false
 
         {closedCount === 0 && <p className="qs-bs-note">No closed trades. Win rate and profit factor are unavailable.</p>}
         {autoClosed > 0 && <p className="qs-bs-note">Recorded under the old end-of-data policy: the simulator force-closed {autoClosed} {autoClosed === 1 ? 'position' : 'positions'} at the end of the data. These exits are included in the results.</p>}
+        <DirectionBreakdown trades={summary.closedTrades} currency={currency} />
+        <DrawdownDuration curve={summary.equityCurve} />
+        <PnlPeriods trades={summary.closedTrades} initialCapital={summary.initialCapital} currency={currency} />
         {summary.equityCurve && <ReportCharts
           curve={summary.equityCurve} initialCapital={summary.initialCapital} currency={currency || 'Account currency'} />}
+        <BenchmarkPeriods curve={summary.equityCurve} initialCapital={summary.initialCapital} />
         <div id={`${sectionId}-trades`} tabIndex={-1}>
         <CumulativeRealized trades={summary.closedTrades} currency={currency} />
         <TradeDistribution trades={summary.closedTrades} currency={currency} />
         <TradeExcursions trades={summary.closedTrades} currency={currency} />
-        <TradeStreaks trades={summary.closedTrades} />
+        <TradeStreaks trades={summary.closedTrades} currency={currency} />
         <TradePeriods trades={summary.closedTrades} />
+        <TradeSeasonality trades={summary.closedTrades} currency={currency} />
+        <div className="qs-trade-export-row">
+          <button type="button" className="qs-accordion-action"
+            onClick={() => downloadTradesCsv([...(summary.closedTrades ?? []), ...openTrades], summary.symbol)}>
+            Export trades CSV
+          </button>
+          <span>{(summary.closedTrades?.length ?? 0) + openTrades.length} rows · closed and open</span>
+        </div>
         <ClosedTradesTable trades={summary.closedTrades} currency={currency} symbol={summary.symbol} onLocate={onLocateTrade} />
         <OpenPositionsTable trades={openTrades} currency={currency} symbol={summary.symbol} />
 
